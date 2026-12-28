@@ -218,10 +218,13 @@ dispatch with `repeat_desktop_tests`:
 - the address/undefined and thread sanitizers, the five fuzzers, and the GCC and Clang CEF browser integration.
 
 A pull request into `develop` also runs the GCC and Clang CEF browser integration (`web-integration`, about 20 minutes each) when it
-changes the bridge (`js/core/`, `weblink/`, the bridge headers, `WebFront.hpp`), what the server serves to a page (`http/`,
-`system/`), the frontend contract or the CEF frontend, or the Jasmine assets: the paths are in
+changes the bridge (`js/core/`, `weblink/`, the bridge headers, `WebFront.hpp`), what the server serves to a page and how (`http/`,
+`system/`, `networking/`, the pinned dependencies), the frontend contract, `FrontendLifecycle.cpp` or the CEF frontend, the Jasmine
+assets, or the workflow: the paths are in
 `.github/scripts/pull-request-jobs.cmake` and the case `PullRequestJobs` checks them. `AGENTS.md` asked for a manual dispatch
-for these changes, which ran both sanitizer jobs too: 135 minutes of runner time against 40 (run 52383534389).
+for these changes, which ran both sanitizer jobs too: 135 minutes of runner time against 40 (run 52383534389). What is given up:
+such a pull request no longer has the sanitizers before the weekly run or the pull request into `master`, unless its author
+dispatches the workflow on the branch.
 
 Every pull request also runs the `webkitgtk-sandbox` job (#827): the `WebKitGTKSharedImages-*` cases on an Ubuntu 26.04
 host, where WebKit's sandbox can start; it fails if the sandboxed case does not pass.

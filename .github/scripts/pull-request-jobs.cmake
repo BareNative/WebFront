@@ -21,7 +21,8 @@
 # and every pull request would run the macOS jobs this rule spares.
 #
 # `cef` is the browser integration under CEF with GCC and Clang (job `web-integration`), which AGENTS.md asks of a change of
-# the bridge, of the browser lifecycle, of what the server serves to a page, of the Jasmine assets or of the CEF frontend.
+# the bridge, of the browser lifecycle, of what the server serves to a page and of the network under it, of the Jasmine assets
+# or of the CEF frontend; the workflow itself counts, since it holds that job.
 #
 # A path that enters no compilation (docs/, Markdown) never counts. What only a phone would show in the rest appears on the
 # push to develop, which runs every mobile job (#966).
@@ -41,7 +42,7 @@ set(ANDROID_NAME "[Aa]ndroid|[Gg]radle|Emulator")
 set(IOS_CODE "WEBFRONT_TARGET_(IOS|MOBILE)|TARGET_OS_(IOS|IPHONE)|UIKit|SYSTEM_NAME STREQUAL \"iOS\"")
 set(ANDROID_CODE "WEBFRONT_TARGET_(ANDROID|MOBILE)|__ANDROID__|ANDROID")
 set(DESKTOP_ENGINE "^include/webfront/frontend/(WebView2|WKWebView|WebKitGTK|CEF)")
-set(CEF "^(js/core/|include/webfront/(weblink|http|system)/|include/webfront/(Bridge|BridgeHost|BridgeState|BridgeError|JsFunction|JsFunctionSender|DeferredCalls|Stream|WebFront)\\.hpp|include/webfront/frontend/(CEF|Frontend\\.hpp|EmbeddedFrontend\\.hpp)|include/webfront/testing/Jasmine|cmake/CEF|test/web/suite/|test/web/Jasmine|\\.github/scripts/pull-request-jobs\\.cmake)")
+set(CEF "^(js/core/|include/webfront/(weblink|http|system|networking)/|include/webfront/(Bridge|BridgeHost|BridgeState|BridgeError|JsFunction|JsFunctionSender|DeferredCalls|Stream|WebFront)\\.hpp|include/webfront/frontend/(CEF|Frontend\\.hpp|EmbeddedFrontend\\.hpp)|include/webfront/testing/Jasmine|cmake/(CEF|WebFrontDependencies\\.cmake|CPM\\.cmake)|test/web/suite/|test/web/Jasmine|test/web/FrontendLifecycle\\.cpp|\\.github/workflows/BuildAndTest\\.yml|\\.github/scripts/pull-request-jobs\\.cmake)")
 
 # The files that these files include with quotes, as paths of the repository.
 function(quoted_includes result)
