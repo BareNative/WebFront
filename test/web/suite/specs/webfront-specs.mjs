@@ -609,9 +609,9 @@ describe('WebFront browser integration', () => {
     });
 
     it('reads a C++ stream in order to its end, far past its window', async () => {
-        // A direct view's channel carries one message for each round trip of the page, by design (ADR-017): 180 µs a value
-        // was measured there, against 13 µs over the WebSocket, and a hundred thousand passed this delay on a slow runner.
-        const count = webFront.channel ? 20000 : 100000;
+        // More than a thousand times the window. A hundred thousand took 1.3 s over the WebSocket on an idle machine, but 33 s in the jobs
+        // of CI, a third of the suite, and passed this delay on a slow runner.
+        const count = 20000;
         let expected = 0;
         for await (const value of webFront.cppStream('countingStream')(count, '')) {
             if (value !== expected) break;
