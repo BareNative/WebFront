@@ -244,22 +244,23 @@ int frozenBrowser() {
     require(id != 0, "the runtime started no browser process");
     struct Frozen {
         HANDLE process;
+        bool   suspended{false};
         explicit Frozen(DWORD which) : process(OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, which)) {
-            call("NtSuspendProcess");
+            suspended = call("NtSuspendProcess");
         }
         ~Frozen() {
-            call("NtResumeProcess");
+            if (suspended)
+                call("NtResumeProcess");
             if (process)
                 CloseHandle(process);
         }
         Frozen(const Frozen&)            = delete;
         Frozen& operator=(const Frozen&) = delete;
-        void    call(const char* name) const {
+        bool    call(const char* name) const {
             using Function     = LONG(NTAPI*)(HANDLE);
             const auto library = GetModuleHandleW(L"ntdll.dll");
             const auto address = library ? GetProcAddress(library, name) : nullptr;
-            if (process && address)
-                reinterpret_cast<Function>(reinterpret_cast<void*>(address))(process);
+            return process && address && reinterpret_cast<Function>(reinterpret_cast<void*>(address))(process) >= 0;
         }
     };
     const auto directory = std::filesystem::temp_directory_path() / ("webfront-stall-" + std::to_string(GetCurrentProcessId()));
@@ -273,10 +274,13 @@ int frozenBrowser() {
     std::string report;
     {
         const Frozen frozen{id};
+        require(frozen.suspended, "the browser process could not be suspended");
         report = webfront::testdriver::browserReport(directory);
     }
-    require(report.contains("WebView2 browser " + std::to_string(id) + ", started by this process"), "the report does not name the browser: " + report);
-    require(report.contains(", 0 ms in the last half second"), "the report does not show that the browser is frozen: " + report);
+    const auto line = report.find("WebView2 browser " + std::to_string(id) + ", started by this process");
+    require(line != std::string::npos, "the report does not name the browser: " + report);
+    require(report.substr(line, report.find('\n', line) - line).contains(", 0 ms in the last half second"),
+            "the report does not show that the browser is frozen: " + report);
     const auto      dump = directory / ("stall-" + std::to_string(GetCurrentProcessId()) + "-browser-" + std::to_string(id) + ".dmp");
     std::error_code missing;
     require(std::filesystem::file_size(dump, missing) > 0 && !missing, "the browser was not dumped: " + report);
