@@ -190,6 +190,7 @@ browser without its GPU: shared images are then refused with that reason, and `-
 
 Observed on an Apple M2 (macOS 27.2.1, scale 2), with the validation layer of Metal and no error from it: both paths, 60 frames a second, no
 copy while the page is still, 42 frames presented during 0.7 s of held JavaScript, and images again after CEF's GPU process was killed. The
+window gives its mouse and keyboard to the page; `--popup` goes through them with events posted to the application. The
 image that is checked is the one given to the window, read back, not a capture of the screen. The four `NativeRenderingInterface*` cases of
 CTest run it by hand: CI does not build CEF on macOS. The input method, the measures and the loss of the device belong to the Linux program.
 

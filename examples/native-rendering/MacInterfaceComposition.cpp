@@ -121,6 +121,7 @@ struct Window {
             return "no window: a WindowServer session is required";
         metal::send<void>(window, "setReleasedWhenClosed:", static_cast<BOOL>(false));
         metal::send<void>(window, "setTitle:", metal::send(metal::classNamed("NSString"), "stringWithUTF8String:", "WebFront - scene and interface"));
+        metal::send<void>(window, "setAcceptsMouseMovedEvents:", static_cast<BOOL>(true));
         layer           = metal::send(metal::classNamed("CAMetalLayer"), "new");
         const auto view = metal::send(window, "contentView");
         metal::send<void>(view, "setLayer:", layer);
@@ -138,14 +139,53 @@ struct Window {
         result.scale  = metal::send<CGFloat>(window, "backingScaleFactor");
         return result;
     }
-    /// Gives AppKit the events that wait.
-    static void events() {
+    /// Gives the events that wait to `page`, a windowless view, then to AppKit, which moves and closes the window.
+    void events(webfront::cef::OffscreenContainer& page) {
         const metal::Pool scope;
         const auto        application = metal::send(metal::classNamed("NSApplication"), "sharedApplication");
         const auto        mode        = metal::send(metal::classNamed("NSString"), "stringWithUTF8String:", "kCFRunLoopDefaultMode");
         while (const auto event =
                    metal::send(application, "nextEventMatchingMask:untilDate:inMode:dequeue:", ~0UL, static_cast<id>(nullptr), mode, static_cast<BOOL>(true)))
-            metal::send<void>(application, "sendEvent:", event);
+            if (metal::send(event, "window") != window || !give(event, page))
+                metal::send<void>(application, "sendEvent:", event);
+        if (const bool now = metal::send<BOOL>(window, "isKeyWindow"); now != focused) {
+            focused = now;
+            page.focus(now);
+        }
+    }
+    /// Posts a click or a key as the system would, at a place of the page: for the checks.
+    void postClick(double x, double y) const {
+        const metal::Pool scope;
+        const auto        height = geometry().bounds.height;
+        for (const unsigned long type : {leftDown, leftUp})
+            post(metal::send(metal::classNamed("NSEvent"),
+                             "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:",
+                             type,
+                             CGPoint{x, height - y},
+                             0UL,
+                             0.0,
+                             metal::send<long>(window, "windowNumber"),
+                             static_cast<id>(nullptr),
+                             0L,
+                             1L,
+                             1.0F));
+    }
+    void postKey(unsigned short code, const char* character) const {
+        const metal::Pool scope;
+        const auto        text = metal::send(metal::classNamed("NSString"), "stringWithUTF8String:", character);
+        for (const unsigned long type : {keyDown, keyUp})
+            post(metal::send(metal::classNamed("NSEvent"),
+                             "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:",
+                             type,
+                             CGPoint{},
+                             0UL,
+                             0.0,
+                             metal::send<long>(window, "windowNumber"),
+                             static_cast<id>(nullptr),
+                             text,
+                             text,
+                             static_cast<BOOL>(false),
+                             code));
     }
     Window()                         = default;
     Window(const Window&)            = delete;
@@ -154,6 +194,107 @@ struct Window {
         metal::send<void>(window, "close");
         metal::send<void>(layer, "release");
         metal::send<void>(window, "release");
+    }
+
+private:
+    static constexpr unsigned long leftDown = 1, leftUp = 2, rightDown = 3, rightUp = 4, moved = 5, leftDragged = 6, rightDragged = 7;  // NSEventType
+    static constexpr unsigned long keyDown = 10, keyUp = 11, scrolled = 22;
+
+    bool          focused{false};
+    std::uint32_t buttons{0};  ///< Held in the page.
+
+    static void post(id event) {
+        metal::send<void>(metal::send(metal::classNamed("NSApplication"), "sharedApplication"), "postEvent:atStart:", event, static_cast<BOOL>(false));
+    }
+    /// The Windows code of a key that types nothing, which the view needs beside the system's.
+    [[nodiscard]] static int windowsCode(unsigned short code) {
+        switch (code) {
+            case 36:
+                return 0x0d;                 // enter
+            case 48:
+                return 0x09;                 // tab
+            case 51:
+                return 0x08;                 // backspace
+            case 53:
+                return 0x1b;                 // escape
+            case 115:
+                return 0x24;                 // home
+            case 117:
+                return 0x2e;                 // delete
+            case 119:
+                return 0x23;                 // end
+            case 123:
+                return 0x25;                 // left
+            case 124:
+                return 0x27;                 // right
+            case 125:
+                return 0x28;                 // down
+            case 126:
+                return 0x26;                 // up
+            default:
+                return code == 0 ? 'A' : 0;  // a system code of 0 reads as unknown: that key is A on an ANSI keyboard
+        }
+    }
+    /// Gives an event of the window to the page. False when AppKit has to see it too.
+    bool give(id event, webfront::cef::OffscreenContainer& page) {
+        const auto                        type  = metal::send<unsigned long>(event, "type");
+        const auto                        flags = metal::send<unsigned long>(event, "modifierFlags");
+        const webfront::cef::KeyModifiers keys{.shift   = (flags & 1UL << 17) != 0,
+                                               .control = (flags & 1UL << 18) != 0,
+                                               .alt     = (flags & 1UL << 19) != 0,
+                                               .meta    = (flags & 1UL << 20) != 0};
+        if (type == keyDown || type == keyUp) {
+            if (keys.meta)
+                return false;  // the system's shortcuts
+            const auto     text  = metal::send(event, "characters");
+            const char32_t typed = metal::send<unsigned long>(text, "length") > 0 ? static_cast<char32_t>(metal::send<char16_t>(text, "characterAtIndex:", 0UL))
+                                                                                  : U'\0';
+            const auto     code  = metal::send<unsigned short>(event, "keyCode");
+            // AppKit gives the arrows a character of its private area, which types nothing.
+            const bool types = typed == U'\r' || (typed >= 0x20 && typed != 0x7f && (typed < 0xf700 || typed > 0xf8ff));
+            auto       held  = keys;
+            held.altGraph    = keys.alt && types;  // Option makes a character: text, not a shortcut
+            page.key({.down = type == keyDown, .code = windowsCode(code), .nativeCode = code, .character = types ? typed : U'\0', .modifiers = held});
+            return true;
+        }
+        const auto view  = metal::send(window, "contentView");
+        const auto point = metal::send<CGPoint>(view, "convertPoint:fromView:", metal::send<CGPoint>(event, "locationInWindow"), static_cast<id>(nullptr));
+        const auto size  = geometry().bounds;
+        const graphics::Point at{point.x, size.height - point.y};
+        const bool            inside = at.x >= 0 && at.y >= 0 && at.x < size.width && at.y < size.height;
+        if (type == scrolled && inside) {
+            // AppKit counts a positive delta upwards and to the left, by lines without a precise device.
+            const double unit = metal::send<BOOL>(event, "hasPreciseScrollingDeltas") ? 1 : 16;
+            page.wheel({.position = at,
+                        .deltaX   = -unit * metal::send<CGFloat>(event, "scrollingDeltaX"),
+                        .deltaY   = -unit * metal::send<CGFloat>(event, "scrollingDeltaY")},
+                       keys);
+            return false;
+        }
+        const auto before = buttons;
+        auto       phase  = before == 0 ? graphics::PointerPhase::hover : graphics::PointerPhase::moved;
+        if (type == leftDown || type == rightDown) {
+            if (!inside)
+                return false;  // the title bar
+            buttons |= type == leftDown ? 1U : 2U;
+            if (before == 0)
+                phase = graphics::PointerPhase::began;
+        } else if (type == leftUp || type == rightUp) {
+            buttons &= type == leftUp ? ~1U : ~2U;
+            if (before == buttons)
+                return false;  // pressed elsewhere
+            if (buttons == 0)
+                phase = graphics::PointerPhase::ended;
+        } else if ((type != moved && type != leftDragged && type != rightDragged) || (before == 0 && !inside))
+            return false;
+        page.pointer({.contact  = 1,
+                      .type     = graphics::PointerType::mouse,
+                      .phase    = phase,
+                      .position = at,
+                      .buttons  = buttons,
+                      .time     = std::chrono::steady_clock::now().time_since_epoch()},
+                     keys);
+        return false;
     }
 };
 
@@ -309,7 +450,7 @@ int run(const Options& options) {
     Presenter presenter{view->session.surface(), engine, controls, presenting};
     presenter.start();
     loop.turn = [&] {
-        Window::events();
+        window.events(*view->container);
         if (const auto now = window.geometry(); now.bounds != geometry.bounds || now.scale != geometry.scale) {
             geometry = now;
             view->container->hostGeometry(geometry);
@@ -342,19 +483,9 @@ int run(const Options& options) {
 
     // A drop-down list is composed above the page at its place, and leaves with it.
     if (options.popup) {
-        const auto click = [&](graphics::PointerPhase phase, std::uint32_t buttons) {
-            view->container->pointer({
-                .contact  = 1,
-                .type     = graphics::PointerType::mouse,
-                .phase    = phase,
-                .position = {100, 274},
-                .buttons  = buttons,
-                .time     = std::chrono::steady_clock::now().time_since_epoch()
-            });
-        };
+        // Through the window, as a user's: this checks its inputs too.
         view->container->focus(true);
-        click(graphics::PointerPhase::began, 1);
-        click(graphics::PointerPhase::ended, 0);
+        window.postClick(100, 274);
         const bool shown = loop.until(
             [&] {
                 const auto last = overlay.capture();
@@ -366,8 +497,7 @@ int run(const Options& options) {
                 return last.composed[at] != last.scene[at];  // the centre of the list is opaque
             },
             5s);
-        view->container->key({.down = true, .code = 0x1b});  // Escape
-        view->container->key({.down = false, .code = 0x1b});
+        window.postKey(53, "\x1b");  // Escape
         const bool gone = loop.until(
             [&] {
                 return overlay.capture().popup.size.width == 0;
