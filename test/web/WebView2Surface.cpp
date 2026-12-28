@@ -231,13 +231,15 @@ int conformance() {
 /// the process goes on.
 int frozenBrowser() {
     needBackend();
-    auto  run  = start();
-    auto  html = run.window->mountHtml("<!doctype html><body>page</body>");
+    // No session, whose own view would start the browser first: the only process is the one of the view below.
+    const auto window = win32::Window::create({});
+    settle(*window);
+    auto  html = window->mountHtml("<!doctype html><body>page</body>");
     auto& view = static_cast<win32::detail::View&>(*html);
     DWORD id   = 0;
     // One turn of the loop at a time, with no wait in it: the process exists as soon as the runtime asked for it, long before it can answer.
     for (const auto limit = std::chrono::steady_clock::now() + 10s; id == 0 && std::chrono::steady_clock::now() < limit;) {
-        run.window->pump();
+        window->pump();
         for (const auto& browser : webfront::testdriver::browserProcesses())
             if (browser.parent == GetCurrentProcessId())
                 id = browser.id;
@@ -286,7 +288,7 @@ int frozenBrowser() {
     const auto      dump = directory / ("stall-" + std::to_string(GetCurrentProcessId()) + "-browser-" + std::to_string(id) + ".dmp");
     std::error_code missing;
     require(std::filesystem::file_size(dump, missing) > 0 && !missing, "the browser was not dumped: " + report);
-    awaitPage(*run.window, view);
+    awaitPage(*window, view);
     return 0;
 }
 
