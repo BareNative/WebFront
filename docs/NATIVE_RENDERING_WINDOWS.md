@@ -231,6 +231,7 @@ window and the real WebView2, and the real Vulkan engine where a frame is needed
 | Mode (`ctest -R WebView2Surface`) | What it proves |
 | --- | --- |
 | `conformance` | the fixture of the desktop adapters: deferred creation, refusal and recovery, loss of the target, resize, closing during a borrow, two windows |
+| `frozen-browser` | a browser process suspended while the view is made is named and dumped by the report of a stalled test (#1253) |
 | `scene` | the surface is a child window of its own, of the class of the adapter, distinct from the web view's window and not overlapping it; the geometry is the scene in pixels |
 | `resize` | the panel keeps its width, the scene takes the rest, the geometry is republished at each size, the page is laid out in the panel (`innerWidth`) |
 | `zero-size` | a scene of no width is not presentable, borrows are refused for that reason, the generation survives |
@@ -262,6 +263,9 @@ the other modes, `display-times` on its monitor turned upright (1080 x 1920) inc
 `target-lost` hung there at each run (#1274): with a frame held on the GPU, `CreateWindowExW` of the new scene window did not
 return until that frame was released, here from another thread to prove it (the call returned after 3040 ms for a release at
 3 s). The adapter now makes the window after the release, and the test passes.
+
+With that change, `target-lost` also passes on the first machine, the NVIDIA GeForce RTX 4060 Ti (driver 32.0.16.1742), with
+WebView2 runtime 159.0.4402.78: ten runs out of ten on 2026-12-28, 0.6 to 1.3 s each (commit 87b56b62, Release).
 
 What this does not prove:
 

@@ -50,7 +50,6 @@ import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
-import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -336,12 +335,16 @@ public final class WebFrontView {
             final Map<String, String> asked = request.getRequestHeaders();
             final String[] fields = new String[asked.size() * 2];
             int index = 0;
+            String range = null;
             for (Map.Entry<String, String> field : asked.entrySet()) {
                 fields[index++] = field.getKey();
                 fields[index++] = field.getValue();
+                if (field.getKey().equalsIgnoreCase("Range")) {
+                    range = field.getValue();
+                }
             }
             final byte[] answer = nativeResource(id, request.getMethod(), request.getUrl().toString(), fields);
-            return answer == null ? null : responseOf(answer, request.getUrl().toString());
+            return answer == null ? null : responseOf(answer, range);
         }
 
         @Override
@@ -541,7 +544,7 @@ public final class WebFrontView {
             String told;
             try {
                 final byte[] answer = nativeResource(id, "GET", url, new String[0]);
-                final WebResourceResponse response = answer == null ? null : responseOf(answer, url);
+                final WebResourceResponse response = answer == null ? null : responseOf(answer, null);
                 if (response == null || response.getStatusCode() != 200) {
                     throw new IOException("the application answered " + (response == null ? "nothing" : response.getStatusCode()));
                 }
@@ -682,7 +685,7 @@ public final class WebFrontView {
     }
 
     /** The answer of the native session: a status line, header fields, an empty line, the body (HTTP/1.1 without framing). */
-    private static WebResourceResponse responseOf(byte[] answer, String url) {
+    private static WebResourceResponse responseOf(byte[] answer, String range) {
         int end = 0;
         while (end + 3 < answer.length && !(answer[end] == '\r' && answer[end + 1] == '\n' && answer[end + 2] == '\r' && answer[end + 3] == '\n')) {
             ++end;
@@ -692,6 +695,7 @@ public final class WebFrontView {
         final Map<String, String> headers = new HashMap<>();
         String mime = "application/octet-stream";
         String charset = null;
+        int length = -1;
         for (int line = 1; line < lines.length; ++line) {
             final int colon = lines[line].indexOf(':');
             if (colon <= 0) {
@@ -708,6 +712,8 @@ public final class WebFrontView {
                         charset = parameter.substring(8).trim();
                     }
                 }
+            } else if (name.equalsIgnoreCase("Content-Length")) {
+                length = (int) Math.min(Integer.MAX_VALUE, Long.parseLong(value));  // of a HEAD answer only: the engine writes the field itself, from the size of the stream
             } else {
                 headers.put(name, value);
             }
@@ -715,7 +721,7 @@ public final class WebFrontView {
         final byte[] body = java.util.Arrays.copyOfRange(answer, Math.min(end + 4, answer.length), answer.length);
         // The engine refuses a redirection as the answer of an interception: the page gets what it says, and a server that redirects is a limit.
         final int given = status >= 300 && status < 400 ? 502 : status;
-        return new WebResourceResponse(mime, charset, given, reasonOf(given), headers, new ByteArrayInputStream(body));
+        return new WebResourceResponse(mime, charset, given, reasonOf(given), headers, new InterceptedBody(body, range, length));
     }
 
     private static String reasonOf(int status) {

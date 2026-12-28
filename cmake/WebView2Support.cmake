@@ -88,7 +88,8 @@ function(webfront_add_webview2_tests)
         webfront_vulkan_headers(_webview2_vulkan_include)
         add_executable(webview2_surface "${webtest_source_dir}/WebView2Surface.cpp")
         target_link_libraries(webview2_surface PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)
-        set(_webview2_surface_modes conformance scene window-controls resize zero-size hide scale page controller-failure replaced-session absent
+        target_compile_definitions(webview2_surface PRIVATE WEBFRONT_STALL_DUMP_DIRECTORY="${CMAKE_BINARY_DIR}/diagnostics")
+        set(_webview2_surface_modes conformance frozen-browser scene window-controls resize zero-size hide scale page controller-failure replaced-session absent
                                     overlay-qualify overlay-refused overlay-control overlay-remembered overlay-input
                                     input-regression input-regression-overlay
                                     input-regression-regions)

@@ -17,6 +17,7 @@
 #include <webfront/components/graphics/AdapterConformance.hpp>
 #include <webfront/frontend/WKWebViewSurface.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <format>
@@ -294,12 +295,15 @@ int present(nativerender::MetalEngine::Shading shading = nativerender::MetalEngi
     require(env.metal, "no Metal device: " + env.diagnostic);
     const auto first = run.session.surface().snapshot();
     require(first.geometry && first.geometry->scale == env.scale, "the geometry does not carry the scale factor of the window");
+    // One frame per refresh, as an engine presents. The system may show none of twelve frames sent in one burst: 16 times out of 106
+    // on an Apple M2 in a visible window, never out of 106 at this rate (#1115).
+    const auto interval = std::chrono::milliseconds(1000 / std::clamp(static_cast<int>(env.maxFramesPerSecond), 30, 240) + 1);
     for (std::uint64_t sequence = 1; sequence <= 12; ++sequence) {
         auto lease = run.session.surface().borrow();
         require(lease.has_value(), "no borrow of a presentable surface");
         require(lease->current(), "the borrow is not of the current generation");
         submitLeased(engine, std::make_shared<gfx::Lease>(std::move(*lease)), sequence);
-        run.window->pump();
+        run.window->pumpFor(interval);
     }
     require(pumpUntil(*run.window,
                       [&] {
@@ -320,8 +324,12 @@ int present(nativerender::MetalEngine::Shading shading = nativerender::MetalEngi
         std::cout << "NOT VERIFIED: "
                   << (virtualGpu ? "this machine has a paravirtual GPU" : "this session shows no window (a locked screen, a sleeping display)")
                   << ", so no display frame is counted\n";
-    else
-        require(engine.presentedFrames() > 0, "the display took no frame: the window is hidden or occluded, or the layer is not on screen");
+    else if (engine.presentedFrames() == 0) {
+        const auto dropped = engine.unshownFrames();
+        throw Failure{"the display took no frame in 5 s: " + std::to_string(dropped) + " answered for but not shown, "
+                      + std::to_string(engine.completedFrames() - dropped) + " without an answer; window "
+                      + (run.window->environment().occluded ? "occluded" : "visible")};
+    }
     // The layer is the one the session lent, and its drawable size is the scene in pixels.
     const auto size                      = cocoa::msg<CGSize>(run.window->sceneLayer(), "drawableSize");
     const auto [sceneWidth, sceneHeight] = run.window->sceneSize();

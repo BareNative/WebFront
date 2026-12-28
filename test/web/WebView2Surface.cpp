@@ -7,10 +7,11 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: modes overlay-qualify, overlay-refused, overlay-control, overlay-remembered (#1183), overlay-input, static-hud, animated-hud (#927), conformance, scene,
 // window-controls, resize, zero-size, hide, scale, page, controller-failure, replaced-session, absent (no GPU), present, present-cpu, gpu-frame, display-times,
-// measured-modes, swapchain, minimized-frame, close-in-flight, target-lost, command (Vulkan), input-latency (by hand); exit 77 when the machine lacks the
-// WebView2 runtime or a Vulkan device
+// measured-modes, swapchain, minimized-frame, close-in-flight, target-lost, command (Vulkan), input-latency (by hand), frozen-browser (#1253); exit 77 when the
+// machine lacks the WebView2 runtime or a Vulkan device
 
 #include "../../examples/native-rendering/WinWindow.hpp"
+#include "../driver/BrowserStall.hpp"
 #include "../driver/TestPort.hpp"
 #include "InputRegression.hpp"
 #if defined(WEBFRONT_VULKAN_ENGINE)
@@ -32,6 +33,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -76,6 +78,8 @@ void awaitPage(win32::Window& window, win32::detail::View& view) {
             return (view.created() && !view.loading()) || !view.failure().empty();
         },
         win32::detail::View::makeTimeout + 10s);
+    if (!view.failure().empty() && !view.created())
+        webfront::testdriver::stallReport();  // a frozen browser process answers nothing, not even a refusal (#1253)
     require(view.failure().empty(), "the page never loaded: " + view.failure());
     require(loaded, view.created() ? "the page never loaded: its controller was made" : "the page never loaded: no controller was made");
 }
@@ -213,6 +217,19 @@ Running start(win32::Options options = {}) {
     return {std::move(window), std::move(session)};
 }
 
+/// Ends the browser processes this test started. The conformance leaves about eight of them, one for each window, which go on closing beside the
+/// next test: on a hosted runner, they made it wait for the disk, up to its time limits (#1253).
+void endOwnBrowsers() {
+    for (const auto& browser : webfront::testdriver::browserProcesses()) {
+        if (browser.parent != GetCurrentProcessId())
+            continue;
+        if (const auto process = OpenProcess(PROCESS_TERMINATE, FALSE, browser.id)) {
+            TerminateProcess(process, EXIT_FAILURE);
+            CloseHandle(process);
+        }
+    }
+}
+
 int conformance() {
     needBackend();
     const auto failures = gfx::adapterConformance([](gfx::AdapterKind kind) {
@@ -220,7 +237,81 @@ int conformance() {
     });
     for (const auto& failure : failures)
         std::cerr << failure << '\n';
+    endOwnBrowsers();
     return failures.empty() ? 0 : 1;
+}
+
+/// A browser process that stops answering while the view is made, as in #1253: the report names it and dumps it. The process is then ended, not
+/// resumed: the view counts its time from before the freeze, and a busy hosted runner may need more than what is left of it to start a browser.
+int frozenBrowser() {
+    needBackend();
+    // No session, whose own view would start the browser first: the only process is the one of the view below.
+    const auto window = win32::Window::create({});
+    settle(*window);
+    auto       html    = window->mountHtml("<!doctype html><body>page</body>");
+    auto&      view    = static_cast<win32::detail::View&>(*html);
+    DWORD      id      = 0;
+    bool       running = false;
+    const auto limit   = std::chrono::steady_clock::now() + 10s;
+    // One turn of the loop at a time, with no wait in it, until the process exists; then none, so that no answer of the runtime is taken while
+    // the process starts. One suspended before it has a second thread cannot be dumped, only named.
+    while (!running && std::chrono::steady_clock::now() < limit) {
+        if (id == 0)
+            window->pump();
+        for (const auto& browser : webfront::testdriver::browserProcesses())
+            if (browser.parent == GetCurrentProcessId()) {
+                id      = browser.id;
+                running = browser.threads > 1;
+            }
+    }
+    require(running, id == 0 ? "the runtime started no browser process" : "the browser process never ran");
+    struct Frozen {
+        HANDLE process;
+        bool   suspended{false};
+        explicit Frozen(DWORD which) : process(OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_TERMINATE, FALSE, which)) {
+            suspended = suspend();
+        }
+        ~Frozen() {
+            if (!process)
+                return;
+            TerminateProcess(process, EXIT_FAILURE);
+            CloseHandle(process);
+        }
+        Frozen(const Frozen&)            = delete;
+        Frozen& operator=(const Frozen&) = delete;
+        bool    suspend() const {
+            using Function     = LONG(NTAPI*)(HANDLE);
+            const auto library = GetModuleHandleW(L"ntdll.dll");
+            const auto address = library ? GetProcAddress(library, "NtSuspendProcess") : nullptr;
+            return process && address && reinterpret_cast<Function>(reinterpret_cast<void*>(address))(process) >= 0;
+        }
+    };
+    const auto directory = std::filesystem::temp_directory_path() / (L"webfront-stall-\u65e5-" + std::to_wstring(GetCurrentProcessId()));
+    struct Remove {
+        std::filesystem::path path;
+        ~Remove() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } const remove{directory};
+    std::string report;
+    {
+        const Frozen frozen{id};
+        require(frozen.suspended, "the browser process could not be suspended");
+        // Only a turn of the loop makes the view, and none ran since the process was found.
+        require(!view.created(), "the view was made before the browser process was suspended");
+        std::ostringstream text;
+        webfront::testdriver::browserReport(text, directory);
+        report = text.str();
+    }
+    const auto line = report.find("WebView2 browser " + std::to_string(id) + ", started by this process");
+    require(line != std::string::npos, "the report does not name the browser: " + report);
+    require(report.substr(line, report.find('\n', line) - line).contains(", 0 ms in the last half second"),
+            "the report does not show that the browser is frozen: " + report);
+    const auto      dump = directory / ("stall-" + std::to_string(GetCurrentProcessId()) + "-browser-" + std::to_string(id) + ".dmp");
+    std::error_code missing;
+    require(std::filesystem::file_size(dump, missing) > 0 && !missing, "the browser was not dumped: " + report);
+    return 0;
 }
 
 /// The surface is a child window of its own, distinct from the web view's window, and the two do not overlap.
@@ -848,15 +939,15 @@ int displayTimes() {
                       }),
             "the frames did not all complete: " + engine->lastFailure());
     run.window->pumpFor(300ms);
-    const bool seen = nativerender::winstage::whyUnseen(run.window->nativeWindow(), run.window->sceneWindow()).empty();
+    const auto unseen = nativerender::winstage::whyUnseen(run.window->nativeWindow(), run.window->sceneWindow());
     capture.stop();
     require(engine->failedFrames() == 0, "a frame failed: " + engine->lastFailure());
     const std::scoped_lock lock{mutex};
     require(gpu.size() == 30, "the GPU did not time every frame");
     for (const auto& [sequence, seconds] : gpu)
-        require(seconds > 0 && seconds < 1, "a GPU time is not one of a frame");
-    if (!seen)
-        throw Skip{"no window can be seen in this session (locked screen): the display shows none of the frames"};
+        require(seconds > 0 && seconds < 1, "the GPU time of frame " + std::to_string(sequence) + " is not one of a frame: " + std::to_string(seconds) + " s");
+    if (!unseen.empty())
+        throw Skip{unseen + ": the display shows none of the frames"};
     if (const auto why = capture.report().unavailable; !why.empty())
         throw Skip{why};
     std::cout << shown.size() << " of 30 frames were seen on the desktop, " << capture.report().missedUpdates << " updates missed\n";
@@ -1614,6 +1705,27 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
     const HWND top   = window->nativeWindow();
     const HWND sink  = over ? top : renderWindow(*window);
     require(sink != nullptr, "the web view has no render window to receive events");
+    // Over the scene, the window follows the pointer itself: with the real one elsewhere, Windows answers each posted move with WM_MOUSELEAVE,
+    // which ends the page's drags. It stays above the scene meanwhile, then goes back.
+    struct Pointer {
+        POINT before{};
+        bool  moved{false};
+        explicit Pointer(HWND window, double scale) {
+            POINT                 inside{static_cast<LONG>(392 * scale), static_cast<LONG>(269 * scale)};
+            const win32::DpiScope dpiScope;
+            moved = GetCursorPos(&before) && ClientToScreen(window, &inside) && SetCursorPos(inside.x, inside.y);
+        }
+        Pointer(const Pointer&)            = delete;
+        Pointer& operator=(const Pointer&) = delete;
+        ~Pointer() {
+            const win32::DpiScope dpiScope;
+            if (moved)
+                SetCursorPos(before.x, before.y);
+        }
+    };
+    std::optional<Pointer> held;
+    if (over)
+        held.emplace(top, scale);
     const auto at = [&](double x, double y) {
         return MAKELPARAM(static_cast<int>(x * scale), static_cast<int>(y * scale));
     };
@@ -1751,10 +1863,17 @@ int overlayHud(bool animated) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (const auto dumped = webfront::testdriver::dumpRequested(argc, argv))
+        return *dumped;
     const std::string_view mode = argc == 2 || (argc == 3 && std::string_view{argv[1]} == "input-latency") ? argv[1] : "";
     try {
+        std::optional<webfront::testdriver::StallWatch> watch;
+        if (mode != "input-latency" && !mode.starts_with("input-by-hand"))
+            watch.emplace(70s);  // CTest ends a mode at 90 s
         if (mode == "conformance")
             return conformance();
+        if (mode == "frozen-browser")
+            return frozenBrowser();
         if (mode == "scene")
             return scene();
         if (mode == "window-controls")
@@ -1840,7 +1959,8 @@ int main(int argc, char** argv) {
             throw Skip{"built without the Vulkan headers"};
 #endif
         std::cerr << "usage: webview2_surface "
-                     "conformance|scene|window-controls|resize|zero-size|hide|scale|page|controller-failure|replaced-session|absent|overlay-qualify|overlay-"
+                     "conformance|frozen-browser|scene|window-controls|resize|zero-size|hide|scale|page|controller-failure|replaced-session|absent|overlay-"
+                     "qualify|overlay-"
                      "refused|overlay-"
                      "control|overlay-remembered|overlay-input|input-regression|input-regression-overlay|input-regression-regions|static-hud|animated-hud|"
                      "present|present-cpu|gpu-"

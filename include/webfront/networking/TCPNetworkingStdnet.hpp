@@ -76,6 +76,49 @@ Task sendAll(std::vector<ConstBuffer> buffers, SendSome sendSome, Pause pause) {
     }
 }
 
+/// A sender without a value that completes stopped when its receiver's stop was requested before it completes. A timer of stdnet
+/// that expired in the same turn of the loop as its stop request completes with a value otherwise, and what follows it would run.
+/// A task that awaits it goes back to its own scheduler first, one more turn of the loop: `affine()`, which the task asks for, makes
+/// the check after that hop.
+template <typename Inner>
+struct StoppedFirst {
+    using sender_concept        = ::stdnet::ex::sender_t;
+    using completion_signatures = ::stdnet::ex::completion_signatures<::stdnet::ex::set_value_t(), ::stdnet::ex::set_stopped_t()>;
+
+    Inner inner;
+
+    template <typename Receiver>
+    struct Forward {
+        using receiver_concept = ::stdnet::ex::receiver_t;
+
+        Receiver receiver;
+
+        void set_value() noexcept {
+            if (::stdnet::ex::get_stop_token(::stdnet::ex::get_env(receiver)).stop_requested())
+                ::stdnet::ex::set_stopped(std::move(receiver));
+            else
+                ::stdnet::ex::set_value(std::move(receiver));
+        }
+        void set_stopped() noexcept {
+            ::stdnet::ex::set_stopped(std::move(receiver));
+        }
+        auto get_env() const noexcept {
+            return ::stdnet::ex::get_env(receiver);
+        }
+    };
+
+    template <typename Receiver>
+    auto connect(Receiver receiver) const {
+        return ::stdnet::ex::connect(inner, Forward<Receiver>{std::move(receiver)});
+    }
+    auto get_env() const noexcept {
+        return ::stdnet::ex::get_env(inner);
+    }
+    auto affine() const {
+        return StoppedFirst<decltype(::stdnet::ex::affine(inner))>{::stdnet::ex::affine(inner)};
+    }
+};
+
 }  // namespace detail
 
 class TCPStdnet : public BasicNetworking<::stdnet::const_buffer, ::stdnet::mutable_buffer> {
@@ -138,10 +181,11 @@ public:
             return socket;
         });
     }
-    /// Completes on the context of a socket or an acceptor once the duration has elapsed, or stops first on a stop request.
+    /// Completes on the context of a socket or an acceptor once the duration has elapsed, or stops on a stop request, even one
+    /// made while the expired timer waits for its turn on the context.
     template <typename Rep, typename Period>
     static auto ResumeAfter(auto& ioObject, std::chrono::duration<Rep, Period> duration) {
-        return ::stdnet::async_resume_after(Scheduler(ioObject), duration);
+        return detail::StoppedFirst{::stdnet::async_resume_after(Scheduler(ioObject), duration)};
     }
 };
 

@@ -25,6 +25,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
@@ -122,6 +123,41 @@ const std::string upgradeRequest = "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade
                                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
 
 }  // namespace
+
+namespace {
+Task blocksTheContext(std::chrono::milliseconds duration) {
+    std::this_thread::sleep_for(duration);
+    co_return;
+}
+template <typename App>
+Task afterDelay(App& app, std::chrono::milliseconds delay, std::function<void()> then) {
+    co_await app.resumeAfter(delay);
+    then();
+}
+}  // namespace
+
+const Scenario expiredTimerStopped{"A task stopped once its timer has expired does not go on", [] {
+                                       using App = BasicWF<Stdnet, fs::DefaultFS>;
+                                       App        app{WebFrontConfig{.port = "0"}};
+                                       TaskHandle second;
+                                       bool       stopped = false, wentOn = false;
+                                       // The context is held until both timers have expired: they complete in one turn of its loop,
+                                       // and the first asks for the stop of the second.
+                                       const auto first = app.spawn(afterDelay(app, 10ms, [&] {
+                                           second.requestStop();
+                                           stopped = true;
+                                       }));
+                                       second           = app.spawn(afterDelay(app, 20ms, [&] {
+                                           wentOn = true;
+                                       }));
+                                       const auto hold  = app.spawn(blocksTheContext(60ms));
+                                       const auto end   = app.spawn(afterDelay(app, 100ms, [&] {
+                                           app.stop();
+                                       }));
+                                       app.run();
+                                       require(stopped);
+                                       require(!wentOn);
+                                   }};
 
 const Scenario hTTPListener{"The HTTP listener is ready before its event loop starts", [] {
                                 const auto                          port = freePort();

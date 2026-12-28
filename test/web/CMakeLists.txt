@@ -42,7 +42,9 @@ function(webfront_add_test_program target source)
         # Where the driver dumps itself when its window does not close (#888); CI retains build/diagnostics/.
         target_compile_definitions(${target} PRIVATE WEBFRONT_DRIVER_DUMP_DIRECTORY="${CMAKE_BINARY_DIR}/diagnostics")
     endif()
-    target_compile_definitions(${target} PRIVATE ${frontend}=${WEBFRONT_WEBTEST_FRONTEND_TYPE} ${ARG_DEFINITIONS})
+    # Where a stalled test dumps itself and its browser (BrowserStall.hpp, #1253).
+    target_compile_definitions(${target} PRIVATE ${frontend}=${WEBFRONT_WEBTEST_FRONTEND_TYPE} ${ARG_DEFINITIONS}
+        WEBFRONT_STALL_DUMP_DIRECTORY="${CMAKE_BINARY_DIR}/diagnostics")
     webfront_setup_frontends_for_target(${target})
     if(ARG_WITH_WEBTEST)
         add_dependencies(webtest ${target})
@@ -288,12 +290,14 @@ if(_browser_tests_available)
         add_test(NAME CodeSandbox COMMAND ${_code_engine_runner} $<TARGET_FILE:code_engine_tests> sandbox)
         webfront_set_browser_test_properties(CodeSandbox "${CMAKE_CURRENT_SOURCE_DIR}" 180)
         webfront_use_own_profile(CodeSandbox code-sandbox)
+        set_property(TEST CodeSandbox APPEND PROPERTY ENVIRONMENT "WEBFRONT_STARTUP_TRACE=1")  # the step a stalled start stops at (#1115)
         # The same cases in a window that is never shown, on the frontends that have such a mode.
         if(WEBFRONT_WEBTEST_FRONTEND MATCHES "^(WebView2|WKWebView)$")
             target_compile_definitions(code_engine_tests PRIVATE WEBFRONT_TEST_HIDDEN_VIEW)
             add_test(NAME CodeSandbox-hidden COMMAND ${_code_engine_runner} $<TARGET_FILE:code_engine_tests> sandbox --hidden)
             webfront_set_browser_test_properties(CodeSandbox-hidden "${CMAKE_CURRENT_SOURCE_DIR}" 180)
             webfront_use_own_profile(CodeSandbox-hidden code-sandbox)
+            set_property(TEST CodeSandbox-hidden APPEND PROPERTY ENVIRONMENT "WEBFRONT_STARTUP_TRACE=1")
             set_tests_properties(CodeSandbox-hidden PROPERTIES SKIP_RETURN_CODE 77)
         endif()
         # The loss of the web process while a script runs (#994), provoked in each engine.

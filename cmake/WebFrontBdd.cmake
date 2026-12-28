@@ -67,7 +67,9 @@ if(CMAKE_SCRIPT_MODE_FILE)
         bdd_unescape(PREFIX "${bdd_prefix}")
     endif()
     # With CMAKE_CROSSCOMPILING_EMULATOR the executable cannot run alone: the emulator lists the scenarios and runs each case.
-    execute_process(COMMAND ${EMULATOR} "${EXECUTABLE}" --list OUTPUT_VARIABLE titles ERROR_VARIABLE errors RESULT_VARIABLE result)
+    # The titles are UTF-8. Without ENCODING, a script that sets no policy (CMP0176) reads them in the code page of the console.
+    execute_process(COMMAND ${EMULATOR} "${EXECUTABLE}" --list OUTPUT_VARIABLE titles ERROR_VARIABLE errors RESULT_VARIABLE result
+                    ENCODING UTF-8)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "${EMULATOR} ${EXECUTABLE} --list failed (${result}): ${errors}")
     endif()

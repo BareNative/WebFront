@@ -6,7 +6,7 @@ to the standard tier.
 | Tier | Label | Content | When it runs |
 | --- | --- | --- | --- |
 | Fast | `fast` | C++ unit tests (`include/webfront/testing/Bdd.hpp`) and the Python tool tests; no browser, no nested build | Locally on demand, and as the first test step of every Linux/Windows/macOS desktop job |
-| Standard | none, or `web-integration` | Everything but the portability tests: unit tests, real-browser integration, `wf` commands, embedded builds, the iOS simulator jobs `ios-simulator` (`test/mobile/`, docs/IOS.md) and `ios-life` (the iOS examples, Game of Life included) and the Android emulator jobs `android-emulator` (`test/mobile/`, docs/CROSS_COMPILING.md), `android-direct-view` (a real application, docs/ANDROID.md) and `android-life` (the Game of Life example) | Every pull request and every push to `develop` or `master` |
+| Standard | none, or `web-integration` | Everything but the portability tests: unit tests, real-browser integration, `wf` commands, embedded builds, the iOS simulator jobs `ios-simulator` (`test/mobile/`, docs/IOS.md) and `ios-life` (the iOS examples, Game of Life included) and the Android emulator jobs `android-emulator` (`test/mobile/`, docs/CROSS_COMPILING.md), `android-direct-view` (a real application, docs/ANDROID.md) and `android-life` (the Game of Life example, then the shared Jasmine specs over the direct view) | Every pull request and every push to `develop` or `master` |
 | Portability | `portability` | The library consumed from another project: `AddSubdirectoryConsumer`, `BddConsumer`, `InstalledPackageConsumer`, the iOS consumer `ios-consumer`, the Android consumer `android-consumer` and the riscv64 scenarios `riscv64-qemu` | Weekly, and on every pull request into `master` |
 
 ```sh
@@ -148,8 +148,10 @@ label `repository` (`ctest -N -L repository`): their verdict does not depend on 
 The developer environment is the same scripts on Linux, Windows and macOS. The cases that check it, and not the system under it,
 carry the label `one-system` (`ctest -N -L one-system`, which also lists the steps their fixtures need): the `Journey*` and
 `StoreStarter*` cases, the parts `scripts`, `typescript`, `jasmine`, `workspace` and `hot` of the developer journey, the
-packages, the site, the reference host of MCP Apps, the driver's refusals, and `AddSubdirectoryNativeConsumer`. In 26 Windows
-jobs of pull requests they took 440 s of the 1437 s of worker time, and 454 s of 1510 s in 19 macOS jobs (medians).
+packages, the site, the reference host of MCP Apps, the driver's refusals, `AddSubdirectoryNativeConsumer`, and
+`WebFrontDistribution`, whose subject is the sandbox of WebKitGTK. In 26 Windows
+jobs of pull requests, before `WebFrontDistribution` joined them, they took 440 s of the 1437 s of worker time, and 454 s of 1510 s in
+19 macOS jobs (medians).
 
 A pull request into `develop` runs them in the Linux job, and on Windows and macOS only when it changes one of their inputs: the
 scripts and the starters (`js/`, `examples/life/`), their specs and fixtures, the C++ side of the developer environment and of the
