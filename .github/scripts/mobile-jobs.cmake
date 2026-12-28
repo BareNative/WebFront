@@ -15,6 +15,9 @@
 # phone: any other header of the library, unless it is named for a desktop engine. The desktop macOS job compiles those headers
 # with the compiler and the standard library of iOS.
 #
+# Only the direct includes of the mobile headers count for a system: followed at any depth they reach the whole library,
+# and every pull request would run the macOS jobs this rule spares.
+#
 # A path that enters no compilation (docs/, Markdown) never counts. What only a phone would show in the rest appears on the
 # push to develop, which runs every mobile job (#966).
 cmake_minimum_required(VERSION 3.20)
