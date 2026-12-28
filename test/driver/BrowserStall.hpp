@@ -27,9 +27,11 @@
     #include <vector>
 
     #include <dbghelp.h>
+    #include <shellapi.h>
     #include <tlhelp32.h>
     #include <windows.h>
     #pragma comment(lib, "dbghelp.lib")
+    #pragma comment(lib, "shell32.lib")
 #endif
 
 namespace webfront::testdriver {
@@ -118,7 +120,8 @@ inline void browserReport(std::ostream& out, const std::filesystem::path& direct
     const auto self = GetCurrentProcessId();
     const auto dump = [&](DWORD id, std::string_view role) {
         const auto path = directory / ("stall-" + std::to_string(self) + "-" + std::string(role) + "-" + std::to_string(id) + ".dmp");
-        return dumpFromAnotherProcess(id, path) ? "dumped to " + path.string() : std::string("not dumped");
+        const auto name = path.u8string();  // string() throws for what the code page does not have
+        return dumpFromAnotherProcess(id, path) ? "dumped to " + std::string(name.begin(), name.end()) : std::string("not dumped");
     };
     out << "this process " << self << ": " << std::flush << dump(self, "test") << std::endl;
     struct Sample {
@@ -162,7 +165,11 @@ inline std::optional<int> dumpRequested([[maybe_unused]] int argc, [[maybe_unuse
     const auto process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE, FALSE, id);
     if (!process)
         return EXIT_FAILURE;
-    const auto written = dumpThreads(process, id, argv[3]);
+    // The path in UTF-16: the narrow arguments lose the characters that the code page does not have.
+    int        count     = 0;
+    auto*      arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+    const auto written   = arguments && count == 4 && dumpThreads(process, id, arguments[3]);
+    LocalFree(arguments);
     CloseHandle(process);
     return written ? EXIT_SUCCESS : EXIT_FAILURE;
 #else

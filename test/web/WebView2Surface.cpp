@@ -272,7 +272,7 @@ int frozenBrowser() {
             return process && address && reinterpret_cast<Function>(reinterpret_cast<void*>(address))(process) >= 0;
         }
     };
-    const auto directory = std::filesystem::temp_directory_path() / ("webfront-stall-" + std::to_string(GetCurrentProcessId()));
+    const auto directory = std::filesystem::temp_directory_path() / (L"webfront-stall-\u65e5-" + std::to_wstring(GetCurrentProcessId()));
     struct Remove {
         std::filesystem::path path;
         ~Remove() {
