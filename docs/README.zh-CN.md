@@ -1,14 +1,14 @@
 <div align="center">
 
-# <img src="images/webfront-icon.svg" width="24" height="24" alt=""> WebFront
+# <img src="images/webfront-icon.svg" width="24" height="24" alt=""> BareNative WebFront
 
-**原生 GPU 速度，现代 TypeScript 界面，一个纯头文件的 C++23 库。**
+**C++ 一直缺少的原生图形界面。GPU 速度，现代界面，一个纯头文件的 C++23 库。**
 
-你的引擎按自己的节奏在原生窗口中绘制。上层是透明、带动画的 TypeScript 界面，<br>可使用 React 或你选择的浏览器软件包。无需安装任何依赖或开发环境：WebFront 不使用 Node.js，也不使用 npm。
+它不是制作网站的工具，而是你的 C++ 应用的窗口。你的引擎使用 Vulkan 或 Metal，按自己的节奏在其中绘制。<br>场景之上或旁边是带动画的 TypeScript 界面，可使用 React 或你选择的浏览器软件包，由系统自带的 Web 引擎显示。<br>无需安装任何依赖或开发环境：WebFront 不使用 Node.js，也不使用 npm。
 
 [English](../README.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
 
-[效果展示](#效果展示) · [工作原理](#工作原理) · [用智能体构建](#描述界面让智能体来构建) · [Hello World](#hello-world) · [平台](#平台与部署) · [网站与书籍](https://webfront.fr/zh/)
+[效果展示](#效果展示) · [性能](#实测的高性能) · [谁在使用](#使用-webfront-的项目) · [工作原理](#工作原理) · [用智能体构建](#描述界面让智能体来构建) · [Hello World](#hello-world) · [平台](#平台与部署) · [网站与书籍](https://webfront.fr/zh/)
 
 <a href="https://github.com/ambroise-leclerc/ScanForge"><img src="https://raw.githubusercontent.com/ambroise-leclerc/ScanForge/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/media/hero.webp" width="100%" alt="WebFront 应用 ScanForge：卡片画廊悬浮在点云星系之上，圣米歇尔山由点云逐渐组成，随后颜色从中心向外波浪式变化"></a>
 
@@ -35,7 +35,43 @@
 </tr>
 </table>
 
-在 1600 × 1000 的窗口中旋转旧金山视图时，ScanForge **每帧绘制 2500 万个点，GPU 用时 9.5 毫秒，帧率为每秒 60 帧**。这是 [ScanForge 自己的测量结果](https://github.com/ambroise-leclerc/ScanForge/blob/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/README.md#how-it-works)，环境为 Linux、Radeon AI PRO R9700 和 60 Hz 虚拟屏幕，因此 60 帧就是上限。WebFront 自身的[实测结果](#原生-gpu-渲染)涵盖 Windows、macOS 和 Linux。
+在 1600 × 1000 的窗口中旋转旧金山视图时，ScanForge **每帧绘制 2500 万个点，GPU 用时 9.5 毫秒，帧率为每秒 60 帧**。这是 [ScanForge 自己的测量结果](https://github.com/ambroise-leclerc/ScanForge/blob/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/README.md#how-it-works)，环境为 Linux、Radeon AI PRO R9700 和 60 Hz 虚拟屏幕，因此 60 帧就是上限。WebFront 自身的实测结果涵盖 Windows、macOS 和 Linux。
+
+## 实测的高性能
+
+你的引擎直接写入窗口的表面，而不是网页：图像不会被编码，不会复制到 JavaScript，也不经过桥接。
+
+| | 实测结果 | 环境 |
+| --- | --- | --- |
+| **集成显卡上每秒 120 帧** | 实际显示 119.9 至 120.1 帧，每帧 GPU 用时 0.8 毫秒；界面在场景旁边、之上或不显示时均如此 | Intel Iris Plus 655，Windows 11，120 Hz 屏幕 |
+| **页面繁忙不会使场景停止** | JavaScript 阻塞一秒：60 帧全部显示；120 Hz 下 120 帧全部显示 | Apple M2（60 Hz）；Windows 11（两种刷新率） |
+| **处理器留给你的应用** | 每秒 60 帧时，整个进程占用一个核心的 1% 至 3% | RTX 4060 Ti，Windows 11 |
+| **页面调用 C++ 并收到结果** | 中位数 0.14 毫秒 | WebKitGTK，Ryzen 9 3900X，机器有负载 |
+| **嵌入的页面立即显示** | 从导航开始到首次绘制约 20 毫秒 | WebKitGTK，同一处理器，机器空闲 |
+| **可执行文件很小** | 最小的窗口连同界面共 1.5 MB；Web 引擎由系统提供 | Linux x86-64 |
+
+以上是所列机器在[示例](NATIVE_RENDERING_EXAMPLE.md)的轻量场景下测得的数据；更复杂的场景，开销取决于你的引擎。测试条件、其他系统以及未达到的目标，见[原生 GPU 渲染](#原生-gpu-渲染)、[矩阵](NATIVE_RENDERING_MATRIX.md)、[桥接测量](BUILD_TIME_STUDY.md#a-lower-optimization-level-for-the-application-unit-1228)以及[启动与内存](PERFORMANCE.md)。后者也说明了系统 Web 引擎的内存占用：在 Linux 上，一个空窗口约 195 MiB。
+
+## 使用 WebFront 的项目
+
+<table>
+<tr>
+<td width="50%"><a href="https://github.com/UnusMundusWave/Halo"><img src="https://raw.githubusercontent.com/UnusMundusWave/Halo/443a473090a344365953df6ff08ade560bd2deb3/docs/images/galaxy.webp" width="100%" alt="Halo：回答中的词在由 4,864 个词组成的星系中亮起，并以连线与文本相连"></a><br><b><a href="https://github.com/UnusMundusWave/Halo">Halo</a>.</b> 从内部实时观察一个 950 亿参数的语言模型如何作答。C++ 与 Vulkan 引擎承载探针，页面实时绘制探针读到的内容。</td>
+<td width="50%"><a href="https://github.com/james-smith-not-an-ia/fractal-explorer"><img src="https://raw.githubusercontent.com/james-smith-not-an-ia/fractal-explorer/929f7c5d0fd53413231a7bba34bd112a7983d3ba/docs/images/mandelbulb.jpg" width="100%" alt="FractalExplorer：半透明面板下的 Mandelbulb"></a><br><b><a href="https://github.com/james-smith-not-an-ia/fractal-explorer">FractalExplorer</a>.</b> 十二种二维和三维分形，随你的移动由 Vulkan 实时计算，上层是玻璃质感的面板。</td>
+</tr>
+<tr>
+<td width="50%"><a href="https://github.com/camille-martin-paris/ImpactSim"><img src="https://raw.githubusercontent.com/camille-martin-paris/ImpactSim/8a90b05e80a681af211fa8c4f6691a72b5857a8f/docs/interface.gif" width="100%" alt="ImpactSim：轿车与 SUV 相撞，以多种视图回放"></a><br><b><a href="https://github.com/camille-martin-paris/ImpactSim">ImpactSim</a>.</b> 用于教学的汽车碰撞模拟器：四种求解器、关节式假人和 Vulkan 渲染器。</td>
+<td width="50%"><a href="https://github.com/ambroise-leclerc/VoxelKit"><img src="https://raw.githubusercontent.com/ambroise-leclerc/VoxelKit/689b22cf3cc8c9a0221ec32aa98d4d557aafba86/docs/images/vortex.jpg" width="100%" alt="VoxelKit：空间中的体数据及其三个联动切面"></a><br><b><a href="https://github.com/ambroise-leclerc/VoxelKit">VoxelKit</a>.</b> 随时间变化的医学与科学体数据，可沿任意方向切割、标注和测量。</td>
+</tr>
+<tr>
+<td width="50%"><a href="https://github.com/james-smith-not-an-ia/BeamFormers"><img src="https://raw.githubusercontent.com/james-smith-not-an-ia/BeamFormers/6af5b2834dfb1522f4570e90eeb70700a539fdfc/docs/images/matrix.jpg" width="100%" alt="BeamFormers：由 144 个阵元组成的矩阵形成一个体图像"></a><br><b><a href="https://github.com/james-smith-not-an-ia/BeamFormers">BeamFormers</a>.</b> 展示超声换能器阵列如何成像，在你调整参数的同时由 GPU 模拟。</td>
+<td width="50%"><a href="https://github.com/ambroise-leclerc/SiliconForge"><img src="https://raw.githubusercontent.com/ambroise-leclerc/SiliconForge/9179e443ca332bf3fd31fd7af443ab651187da76/docs/images/counter.png" width="100%" alt="SiliconForge：面包板上的计数器、其信号以及处理器的寄存器"></a><br><b><a href="https://github.com/ambroise-leclerc/SiliconForge">SiliconForge</a>.</b> 微控制器仿真器：周期精确的内核、面包板、逻辑分析仪和串口监视器。</td>
+</tr>
+</table>
+
+<sub>图片来自各项目，遵循其各自的许可证；点击图片可进入对应的仓库。</sub>
+
+此外还有上文的 [ScanForge](https://github.com/ambroise-leclerc/ScanForge)、[LocalMind](https://github.com/BareNative/LocalMind)（在自己的机器上运行大语言模型）、[Partition](https://github.com/ambroise-leclerc/Partition)（用跟随演奏的乐谱学习钢琴）和 [WorldBolt](https://github.com/ambroise-leclerc/WorldBolt)（世界模型研究工作台）。[公开项目列表](WEBFRONT_USERS.md)给出了每个项目的构建文件和所用版本。欢迎加入你的项目。
 
 ## 工作原理
 
