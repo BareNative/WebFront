@@ -106,6 +106,33 @@ jobs:
         if: always()
         run: rm -rf -- build-jetson-core build-jetson-webkitgtk
 
+  # The mobile jobs of a pull request into develop (#966): those of a system when the pull request changes what that system
+  # alone compiles or runs, and the unit scenarios of the Android emulator when it changes the rest of the library
+  # (.github/scripts/mobile-jobs.cmake says which paths). A push, the weekly run and the full tier run them all.
+  changes:
+    if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ios: ${{ steps.mobile.outputs.ios }}
+      android: ${{ steps.mobile.outputs.android }}
+      units: ${{ steps.mobile.outputs.units }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A pull request is checked out as a merge commit: its first parent is the base, so the changed files are one diff away.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Decide which mobile jobs run
+        id: mobile
+        run: |
+          if [ "$FULL_TIER" != true ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
+            cmake -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -P .github/scripts/mobile-jobs.cmake | tee -a "$GITHUB_OUTPUT"
+          else
+            printf 'ios=true\nandroid=true\nunits=true\n' | tee -a "$GITHUB_OUTPUT"
+          fi
+
   # The Linux toolchain image is tagged with the hash of its Dockerfile and built only when that tag is missing from ghcr.io,
   # so a change of the Dockerfile is validated by the very run that carries it. A pull request from a fork cannot push it
   # (read-only token): its Linux job then fails at the pull, which a maintainer re-run on a branch of this repository fixes.
@@ -590,10 +617,12 @@ jobs:
     steps: *desktop-steps
 
   # iOS and iPadOS on the simulator (#1098, docs/IOS.md): the unit scenarios that need nothing of a desktop, and real applications
-  # that load their page and bridge without any socket, lose their web content process and go to the background. Standard tier.
+  # that load their page and bridge without any socket, lose their web content process and go to the background. Standard tier;
+  # a pull request into develop runs it when it changes iOS code (job `changes`).
   # Nothing here runs on a device; docs/PROJECT_STATUS.md says what that leaves unqualified.
   ios-simulator:
-    if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
+    needs: changes
+    if: (github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests) && needs.changes.outputs.ios == 'true'
     permissions:
       contents: read
     runs-on: ${{ fromJSON(vars.WEBFRONT_MACOS_RUNNER || '{}')[github.run_id] || 'macos-26' }}
@@ -634,8 +663,8 @@ jobs:
   # The iOS examples on the simulator (docs/IOS.md): Hello World, and the Game of Life with the interface that the developer journey of
   # the Linux desktop job embedded. A job of its own, so that ios-simulator does not wait for that one.
   ios-life:
-    needs: desktop
-    if: ${{ !cancelled() && needs.desktop.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests) }}
+    needs: [desktop, changes]
+    if: ${{ !cancelled() && needs.desktop.result == 'success' && needs.changes.outputs.ios == 'true' && (github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests) }}
     permissions:
       contents: read
     runs-on: ${{ fromJSON(vars.WEBFRONT_MACOS_RUNNER || '{}')[github.run_id] || 'macos-26' }}
@@ -674,8 +703,10 @@ jobs:
 
   # The library and its unit scenarios with the Android NDK, run on an x86_64 emulator (API 35) with the library's API 28 floor
   # (ADR-022, docs/CROSS_COMPILING.md). Each scenario runs in a process of its own, as CTest does on a desktop.
+  # A pull request into develop runs it when it changes the library or Android code (job `changes`).
   android-emulator:
-    if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
+    needs: changes
+    if: (github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests) && needs.changes.outputs.units == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -931,9 +962,10 @@ jobs:
           test/mobile/RunAndroidConsumer.sh "${{ steps.emulator.outputs.serial }}"
 
   # The page, resources and bridge of AndroidWebViewFrontend in a real application on the emulator, with no socket and no permission
-  # (ADR-017): the counterpart of the iOS simulator's direct view, on every pull request.
+  # (ADR-017): the counterpart of the iOS simulator's direct view, on a pull request that changes Android code (job `changes`).
   android-direct-view:
-    if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
+    needs: changes
+    if: (github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests) && needs.changes.outputs.android == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -987,8 +1019,8 @@ jobs:
   # The Game of Life of examples/android, with the interface that the developer journey of the desktop job embedded: built from the
   # published AAR and started on the emulator, then the shared Jasmine specs of the desktop job over the direct view (docs/ANDROID.md).
   android-life:
-    needs: desktop
-    if: ${{ !cancelled() && needs.desktop.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests) }}
+    needs: [desktop, changes]
+    if: ${{ !cancelled() && needs.desktop.result == 'success' && needs.changes.outputs.android == 'true' && (github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:

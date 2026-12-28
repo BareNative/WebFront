@@ -1,0 +1,131 @@
+# Which mobile jobs a pull request into develop runs (BuildAndTest.yml, job `changes`; docs/TEST_TIERS.md):
+#   cmake -DCHANGED_FILES=<file with one path per line> [-DROOT=<checkout>] -P .github/scripts/mobile-jobs.cmake
+# Prints `ios=true|false`, `android=true|false` and `units=true|false`.
+#
+# `ios` and `android` are the jobs of one system. A path counts for a system when:
+#   - it is an input of both: the build system of the mobile projects, the bridge script, the pages and the example they embed;
+#   - its name is that system's (UIKit, Swift, the simulator; Android, Gradle, the emulator);
+#   - it is a file of include/, cmake/ or examples/ with code that only that system compiles (WEBFRONT_TARGET_ANDROID,
+#     WEBFRONT_TARGET_IOS and the like);
+#   - a header that only that system compiles (frontend/Android*.hpp, frontend/UIKit*.hpp) includes it directly, or it is part
+#     of the example's engine that the scene test of that system draws with;
+#   - test/mobile/CMakeLists.txt compiles it, or it is a header of the unit tests, which those sources share.
+#
+# `units` is the unit scenarios on the Android emulator alone, the cheapest proof that the library still compiles and runs on a
+# phone: any other header of the library, unless it is named for a desktop engine. The desktop macOS job compiles those headers
+# with the compiler and the standard library of iOS.
+#
+# A path that enters no compilation (docs/, Markdown) never counts. What only a phone would show in the rest appears on the
+# push to develop, which runs every mobile job (#966).
+cmake_minimum_required(VERSION 3.20)
+
+if(NOT CHANGED_FILES)
+    message(FATAL_ERROR "CHANGED_FILES is required")
+endif()
+if(NOT ROOT)
+    get_filename_component(ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+endif()
+
+set(DOCUMENTS "^docs/|\\.md$")
+set(BOTH "^(CMakeLists\\.txt|cmake/Frontends\\.cmake|cmake/toolchains/|js/core/|js/regions/|examples/life/|test/web/suite/|test/unit/[^/]*\\.hpp|include/webfront/Platform\\.hpp|\\.github/workflows/BuildAndTest\\.yml|\\.github/scripts/mobile-jobs\\.cmake|\\.github/actions/(remove-node|setup-cmake)/)")
+set(IOS_NAME "(^|/)ios/|Ios|UIKit|uikit|[Ss]wift|Simulator")
+set(ANDROID_NAME "[Aa]ndroid|[Gg]radle|Emulator")
+set(IOS_CODE "WEBFRONT_TARGET_(IOS|MOBILE)|TARGET_OS_(IOS|IPHONE)|UIKit|SYSTEM_NAME STREQUAL \"iOS\"")
+set(ANDROID_CODE "WEBFRONT_TARGET_(ANDROID|MOBILE)|__ANDROID__|ANDROID")
+set(DESKTOP_ENGINE "^include/webfront/frontend/(WebView2|WKWebView|WebKitGTK|CEF)")
+
+# The files that these files include with quotes, as paths of the repository.
+function(quoted_includes result)
+    set(found "")
+    foreach(file IN LISTS ARGN)
+        get_filename_component(directory "${file}" DIRECTORY)
+        file(STRINGS "${file}" lines REGEX "^ *#include \"")
+        foreach(line IN LISTS lines)
+            string(REGEX REPLACE "^ *#include \"([^\"]+)\".*" "\\1" included "${line}")
+            get_filename_component(included "${directory}/${included}" ABSOLUTE)
+            file(RELATIVE_PATH included "${ROOT}" "${included}")
+            list(APPEND found "${included}")
+        endforeach()
+    endforeach()
+    set(${result} "${found}" PARENT_SCOPE)
+endfunction()
+
+# The engine of the example that a scene test draws with: this header and what it includes from its own directory, at any depth.
+function(example_engine header result)
+    set(engine "examples/native-rendering/${header}")
+    set(pending "${ROOT}/${engine}")
+    while(pending)
+        quoted_includes(included ${pending})
+        set(pending "")
+        foreach(path IN LISTS included)
+            if(path MATCHES "^examples/native-rendering/" AND NOT path IN_LIST engine AND EXISTS "${ROOT}/${path}")
+                list(APPEND engine "${path}")
+                list(APPEND pending "${ROOT}/${path}")
+            endif()
+        endforeach()
+    endwhile()
+    set(${result} "${engine}" PARENT_SCOPE)
+endfunction()
+
+file(GLOB ios_headers "${ROOT}/include/webfront/frontend/UIKit*.hpp")
+file(GLOB android_headers "${ROOT}/include/webfront/frontend/Android*.hpp")
+quoted_includes(ios_includes ${ios_headers})
+quoted_includes(android_includes ${android_headers})
+example_engine(MetalSceneEngine.hpp ios_engine)
+example_engine(VulkanSceneEngine.hpp android_engine)
+file(READ "${ROOT}/test/mobile/CMakeLists.txt" mobile_project)
+
+set(ios false)
+set(android false)
+set(units false)
+file(STRINGS "${CHANGED_FILES}" paths)
+foreach(path IN LISTS paths)
+    if(path MATCHES "${DOCUMENTS}")
+        continue()
+    endif()
+    get_filename_component(name "${path}" NAME)
+    string(FIND "${mobile_project}" "${name}" compiled)
+    if(path MATCHES "${BOTH}" OR (path MATCHES "^test/(unit|web)/[^/]*\\.cpp$" AND NOT compiled EQUAL -1))
+        set(ios true)
+        set(android true)
+        continue()
+    endif()
+    set(for_ios false)
+    set(for_android false)
+    if(path MATCHES "${IOS_NAME}" OR path IN_LIST ios_includes OR path IN_LIST ios_engine)
+        set(for_ios true)
+    endif()
+    if(path MATCHES "${ANDROID_NAME}" OR path IN_LIST android_includes OR path IN_LIST android_engine)
+        set(for_android true)
+    endif()
+    if(path MATCHES "^(include|cmake|examples)/.*\\.(hpp|h|cpp|mm|cmake|txt|in)$" AND EXISTS "${ROOT}/${path}")
+        file(STRINGS "${ROOT}/${path}" code REGEX "${IOS_CODE}" LIMIT_COUNT 1)
+        if(code)
+            set(for_ios true)
+        endif()
+        file(STRINGS "${ROOT}/${path}" code REGEX "${ANDROID_CODE}" LIMIT_COUNT 1)
+        if(code)
+            set(for_android true)
+        endif()
+    endif()
+    # A file of the mobile test project that names neither system serves both.
+    if(path MATCHES "^test/mobile/" AND NOT for_ios AND NOT for_android)
+        set(for_ios true)
+        set(for_android true)
+    endif()
+    if(for_ios)
+        set(ios true)
+    endif()
+    if(for_android)
+        set(android true)
+    endif()
+    if(path MATCHES "^include/webfront/" AND NOT path MATCHES "${DESKTOP_ENGINE}")
+        set(units true)
+    endif()
+endforeach()
+if(android)
+    set(units true)
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "ios=${ios}")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "android=${android}")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "units=${units}")
