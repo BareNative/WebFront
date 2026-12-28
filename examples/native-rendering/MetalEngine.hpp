@@ -155,6 +155,11 @@ public:
     [[nodiscard]] std::uint64_t presentedFrames() const noexcept {
         return shared->presented.load();
     }
+    /// Frames the system answered for without a presentation time: it never showed them. Those it has not answered for are in
+    /// neither count.
+    [[nodiscard]] std::uint64_t unshownFrames() const noexcept {
+        return shared->unshown.load();
+    }
     [[nodiscard]] std::uint64_t completedFrames() const noexcept {
         return shared->completed.load();
     }
@@ -175,6 +180,7 @@ private:
         bool                       interrupted{false};
         std::string                failure;
         std::atomic<std::uint64_t> presented{0};
+        std::atomic<std::uint64_t> unshown{0};
         std::atomic<std::uint64_t> completed{0};
         std::atomic<std::uint64_t> failed{0};
 
@@ -353,8 +359,10 @@ private:
         const auto sequence         = frame.sequence;
         auto       presentedHandler = ^(id shown) {
             const auto at = send<double>(shown, "presentedTime");
-            if (at <= 0)
+            if (at <= 0) {
+                ++state->unshown;
                 return;
+            }
             ++state->presented;
             if (observer)
                 observer(sequence, at);
