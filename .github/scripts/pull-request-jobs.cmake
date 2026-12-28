@@ -1,6 +1,6 @@
 # Which jobs a pull request into develop runs beyond the desktop ones (BuildAndTest.yml, job `changes`; docs/TEST_TIERS.md):
 #   cmake -DCHANGED_FILES=<file with one path per line> [-DROOT=<checkout>] -P .github/scripts/pull-request-jobs.cmake
-# Prints `ios=true|false`, `android=true|false`, `units=true|false` and `cef=true|false`.
+# Prints `ios=true|false`, `android=true|false`, `units=true|false`, `cef=true|false` and `sanitizers=true|false`.
 #
 # `ios` and `android` are the jobs of one system. A path counts for a system when:
 #   - it is an input of both: the build system of the mobile projects, the bridge script, the pages and the example they embed;
@@ -24,6 +24,10 @@
 # the bridge, of the browser lifecycle, of what the server serves to a page and of the network under it, of the Jasmine assets
 # or of the CEF frontend; the workflow itself counts, since it holds that job.
 #
+# `sanitizers` is the address, undefined-behaviour and thread sanitizers (job `sanitizers`): the bridge, the server and the
+# network under them, where lifetimes and threads meet, and what pins stdnet and stdexec. Not the Jasmine assets, the CEF
+# frontend nor the script of the page, which no sanitizer instruments.
+#
 # A path that enters no compilation (docs/, Markdown) never counts. What only a phone would show in the rest appears on the
 # push to develop, which runs every mobile job (#966).
 cmake_minimum_required(VERSION 3.20)
@@ -43,6 +47,7 @@ set(IOS_CODE "WEBFRONT_TARGET_(IOS|MOBILE)|TARGET_OS_(IOS|IPHONE)|UIKit|SYSTEM_N
 set(ANDROID_CODE "WEBFRONT_TARGET_(ANDROID|MOBILE)|__ANDROID__|ANDROID")
 set(DESKTOP_ENGINE "^include/webfront/frontend/(WebView2|WKWebView|WebKitGTK|CEF)")
 set(CEF "^(js/core/|include/webfront/(weblink|http|system|networking)/|include/webfront/(Bridge|BridgeHost|BridgeState|BridgeError|JsFunction|JsFunctionSender|DeferredCalls|Stream|WebFront)\\.hpp|include/webfront/frontend/(CEF|Frontend\\.hpp|EmbeddedFrontend\\.hpp)|include/webfront/testing/Jasmine|cmake/(CEF|WebFrontDependencies\\.cmake|CPM\\.cmake)|test/web/suite/|test/web/Jasmine|test/web/FrontendLifecycle\\.cpp|\\.github/workflows/BuildAndTest\\.yml|\\.github/scripts/pull-request-jobs\\.cmake)")
+set(SANITIZERS "^(include/webfront/(weblink|http|networking)/|include/webfront/(Bridge|BridgeHost|BridgeState|BridgeError|JsFunction|JsFunctionSender|DeferredCalls|Stream|WebFront)\\.hpp|cmake/(WebFrontDependencies|CPM)\\.cmake|\\.github/scripts/pull-request-jobs\\.cmake)")
 
 # The files that these files include with quotes, as paths of the repository.
 function(quoted_includes result)
@@ -96,6 +101,7 @@ set(ios false)
 set(android false)
 set(units false)
 set(cef false)
+set(sanitizers false)
 file(STRINGS "${CHANGED_FILES}" paths)
 foreach(path IN LISTS paths)
     if(path MATCHES "${DOCUMENTS}")
@@ -103,6 +109,9 @@ foreach(path IN LISTS paths)
     endif()
     if(path MATCHES "${CEF}")
         set(cef true)
+    endif()
+    if(path MATCHES "${SANITIZERS}")
+        set(sanitizers true)
     endif()
     get_filename_component(name "${path}" NAME)
     string(FIND "${mobile_project}" "${name}" compiled)
@@ -152,3 +161,4 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "ios=${ios}")
 execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "android=${android}")
 execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "units=${units}")
 execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "cef=${cef}")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "sanitizers=${sanitizers}")

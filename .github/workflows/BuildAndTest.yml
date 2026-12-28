@@ -120,6 +120,7 @@ jobs:
       android: ${{ steps.mobile.outputs.android }}
       units: ${{ steps.mobile.outputs.units }}
       cef: ${{ steps.mobile.outputs.cef }}
+      sanitizers: ${{ steps.mobile.outputs.sanitizers }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -133,7 +134,7 @@ jobs:
             git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
             cmake -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -P .github/scripts/pull-request-jobs.cmake | tee -a "$GITHUB_OUTPUT"
           else
-            printf 'ios=true\nandroid=true\nunits=true\ncef=true\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'ios=true\nandroid=true\nunits=true\ncef=true\nsanitizers=true\n' | tee -a "$GITHUB_OUTPUT"
           fi
 
   # The Linux toolchain image is tagged with the hash of its Dockerfile and built only when that tag is missing from ghcr.io,
@@ -1413,8 +1414,10 @@ jobs:
             build-webkitgtk/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
 
+  # A pull request into develop runs them when it changes the bridge, the server or the network (job `changes`, #966).
   sanitizers:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'master')
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (github.base_ref == 'master' || needs.changes.outputs.sanitizers == 'true'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60  # a build with an empty compiler cache alone takes 43 minutes
     strategy:

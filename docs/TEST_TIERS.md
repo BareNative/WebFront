@@ -222,9 +222,11 @@ changes the bridge (`js/core/`, `weblink/`, the bridge headers, `WebFront.hpp`),
 `system/`, `networking/`, the pinned dependencies), the frontend contract, `FrontendLifecycle.cpp` or the CEF frontend, the Jasmine
 assets, or the workflow: the paths are in
 `.github/scripts/pull-request-jobs.cmake` and the case `PullRequestJobs` checks them. `AGENTS.md` asked for a manual dispatch
-for these changes, which ran both sanitizer jobs too: 135 minutes of runner time against 40 (run 52383534389). What is given up:
-such a pull request no longer has the sanitizers before the weekly run or the pull request into `master`, unless its author
-dispatches the workflow on the branch.
+for these changes, which ran both sanitizer jobs too (135 minutes of runner time, run 52383534389). The two `sanitizers` jobs
+still run by themselves when the pull request changes the bridge, the server or the network (`weblink/`, `http/`,
+`networking/`, the bridge headers, `WebFront.hpp`, the pinned dependencies), where lifetimes and threads meet. What is given up:
+a pull request that only changes the script of the page, the Jasmine assets or the CEF frontend no longer has the sanitizers
+before the weekly run or the pull request into `master`, unless its author dispatches the workflow on the branch.
 
 Every pull request also runs the `webkitgtk-sandbox` job (#827): the `WebKitGTKSharedImages-*` cases on an Ubuntu 26.04
 host, where WebKit's sandbox can start; it fails if the sandboxed case does not pass.
