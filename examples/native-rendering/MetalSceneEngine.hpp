@@ -25,6 +25,7 @@
 #include <cstring>
 #include <expected>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -40,8 +41,8 @@ public:
         interrupt();
         presenter.reset();  // waits for its frames: nothing reads the buffers any more
         for (auto& slot : slots)
-            for (const auto buffer : {slot.buffer, slot.copy})
-                metal::send<void>(buffer, "release");
+            for (const auto each : {slot.buffer, slot.copy, slot.commands})
+                metal::send<void>(each, "release");
         metal::send<void>(glassPipeline, "release");
         metal::send<void>(pipeline, "release");
         metal::send<void>(queue, "release");
@@ -77,6 +78,19 @@ public:
     }
     void presentAs(webfront::graphics::Presentation) { }
 
+    /// Draws over the image of a frame, B, G, R, A in `buffer`, with commands of the frame's own. What it returns is kept until the GPU
+    /// is done with the frame, then destroyed on any thread.
+    using Overlay = std::function<std::shared_ptr<void>(id commands, id buffer, int width, int height)>;
+    /// What the next frames are drawn under; empty for the scene alone. Any thread; called on that of the frames.
+    void drawOver(Overlay draw) {
+        const std::scoped_lock lock{mutex};
+        overlay = std::move(draw);
+    }
+    /// The `id<MTLDevice>` of the engine, once prepared.
+    [[nodiscard]] id nativeDevice() const noexcept {
+        return device;
+    }
+
     /// The panels of the page under which the next frames have frosted glass. Any thread.
     void setGlass(std::vector<GlassPanel> panels) {
         const std::scoped_lock lock{mutex};
@@ -91,9 +105,10 @@ public:
         const auto index = freeSlot();
         if (!index)
             return done();
-        auto&      slot  = slots[*index];
-        const auto width = static_cast<std::uint32_t>(frame.ball.width), height = static_cast<std::uint32_t>(frame.ball.height);
-        if (width == 0 || height == 0 || !record(slot, frame, false)) {
+        auto&                 slot  = slots[*index];
+        const auto            width = static_cast<std::uint32_t>(frame.ball.width), height = static_cast<std::uint32_t>(frame.ball.height);
+        std::shared_ptr<void> held;
+        if (width == 0 || height == 0 || !record(slot, frame, false, &held)) {
             fail("the frame could not be drawn");
             giveBack(*index);
             return done();
@@ -101,7 +116,8 @@ public:
         // The same queue as the presenter's, which copies the buffer after this command.
         const auto shown = presenter->present(std::move(lease),
                                               webfront::graphics::MetalBuffer{.buffer = slot.buffer, .width = width, .height = height},
-                                              [this, index = *index, scene = frame.ball, done] {
+                                              [this, index = *index, scene = frame.ball, held, done]() mutable {
+                                                  held.reset();
                                                   {
                                                       const std::scoped_lock lock{mutex};
                                                       latest = scene;
@@ -110,6 +126,8 @@ public:
                                                   done();
                                               });
         if (!shown) {  // its reason stays in the presenter
+            if (held)  // drawn all the same: what the overlay lent is still read
+                metal::send<void>(slot.commands, "waitUntilCompleted");
             giveBack(*index);
             done();
         }
@@ -164,7 +182,8 @@ private:
         id          copy{nullptr};  ///< Of the image, for the glass: only once a panel needs it.
         std::size_t bytes{0};
         bool        readable{false};
-        bool        busy{false};  ///< Under `mutex`: lent to the presenter.
+        bool        busy{false};        ///< Under `mutex`: lent to the presenter.
+        id          commands{nullptr};  ///< Of the latest image.
     };
 
     /// A slot nobody uses, waited for; nothing once the engine is interrupted.
@@ -197,7 +216,7 @@ private:
 
     /// Commits the drawing of `frame` in the buffer of the slot, and waits for it when it is to be read. A buffer that is replaced stays
     /// alive in the command buffers that use it.
-    [[nodiscard]] bool record(Slot& slot, const Frame& frame, bool readable) {
+    [[nodiscard]] bool record(Slot& slot, const Frame& frame, bool readable, std::shared_ptr<void>* held = nullptr) {
         const metal::Pool scope;
         const auto        bytes = static_cast<std::size_t>(frame.ball.width) * static_cast<std::size_t>(frame.ball.height) * 4;
         if (!slot.buffer || slot.bytes != bytes || slot.readable != readable) {
@@ -219,6 +238,16 @@ private:
             return false;
         metal::drawScene(commands, pipeline, slot.buffer, frame, frame.ball.width, frame.ball.height);
         metal::drawGlass(commands, glassPipeline, slot.buffer, slot.copy, panels);
+        if (held) {
+            Overlay draw;
+            {
+                const std::scoped_lock lock{mutex};
+                draw = overlay;
+            }
+            if (draw)
+                *held = draw(commands, slot.buffer, frame.ball.width, frame.ball.height);
+        }
+        metal::send<void>(std::exchange(slot.commands, metal::send(commands, "retain")), "release");
         metal::send<void>(commands, "commit");
         if (!readable)
             return true;
@@ -239,6 +268,7 @@ private:
     std::string                 why{};
     std::optional<boing::Scene> latest{};
     std::vector<GlassPanel>     glass{};
+    Overlay                     overlay{};
 
     std::optional<webfront::graphics::MetalPresenter> presenter{};
 };

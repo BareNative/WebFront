@@ -12,6 +12,7 @@
 
 #include "BoingShaderSpirv.hpp"
 #include "Engine.hpp"
+#include "InterfaceCapture.hpp"
 #include "InterfaceComposeSpirv.hpp"
 #include <webfront/components/graphics/UiTexture.hpp>
 
@@ -638,16 +639,6 @@ public:
 };
 
 }  // namespace detail
-
-/// The pixels of a composed frame and of its scene alone, B, G, R, A, to check the composition.
-struct ComposedCapture {
-    std::uint32_t              width{0};
-    std::uint32_t              height{0};
-    std::vector<std::uint32_t> composed;
-    std::vector<std::uint32_t> scene;
-    webfront::graphics::UiSize interface{};
-    webfront::graphics::UiRect popup{};  ///< Where a drop-down list was composed; empty without one.
-};
 
 /// The engine of the example: scene and interface in one GPU frame. The `target` of submit() is the X11 window it was opened
 /// on, which the engine presents into itself (`Presentation::nativeTarget`).
