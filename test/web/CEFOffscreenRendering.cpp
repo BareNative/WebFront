@@ -5,7 +5,8 @@
 // WebFront — tests/web
 // Role: What a windowless view gives to compose: premultiplied colours at several scales, drop-down lists, sizes and losses.
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: requires WEBFRONT_EMBED_CEF and a display; images painted in memory (no GPU), one program runs every step in order
+// LLM: requires WEBFRONT_EMBED_CEF and a display; images painted in memory (no GPU), or shared with the argument "shared" (macOS); one program runs every step
+// in order
 
 #include "OffscreenFixture.hpp"
 #include <webfront/components/graphics/Session.hpp>
@@ -62,7 +63,7 @@ Colour pixel(const Pixels& texture, std::uint32_t x, std::uint32_t y) {
     return {at[2], at[1], at[0], at[3]};
 }
 
-int run() {
+int run(bool shared) {
     struct Folder {
         std::filesystem::path path = std::filesystem::temp_directory_path() / ("webfront-cef-rendering-" + std::to_string(::getpid()));
         ~Folder() {
@@ -107,15 +108,17 @@ int run() {
                                                               [&loop] {
                                                                   loop.wake();
                                                               },
-                                                          .profile = folder.path / "profile"});
-    const std::string           origin = "http://127.0.0.1:" + std::string(app.port());
-    graphics::UiTextureExchange exchange{std::make_shared<PixelFactory>(), {.composition = graphics::Composition::uiTextureUpload}};
+                                                          .profile     = folder.path / "profile",
+                                                          .accelerated = shared});
+    const auto                  composition = shared ? graphics::Composition::uiTexture : graphics::Composition::uiTextureUpload;
+    const std::string           origin      = "http://127.0.0.1:" + std::string(app.port());
+    graphics::UiTextureExchange exchange{textures(shared), {.composition = composition}};
     auto       container = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, exchange, webfront::detail::BoundContentPolicy{origin + "/", {}});
     const auto attach    = [&] {
         auto session = graphics::Session::attach(
             loop.runtime->executor(),
             container,
-            {.capabilities = {.preferred = {graphics::Composition::uiTextureUpload, graphics::Presentation::nativeTarget, graphics::InputRouting::page}},
+            {.capabilities = {.preferred = {composition, graphics::Presentation::nativeTarget, graphics::InputRouting::page}},
              .url          = origin + "/index.html",
              .proofs       = app.viewProofs()});
         require(session.has_value(), session ? "" : session.error().message);
@@ -146,6 +149,14 @@ int run() {
     };
 
     auto session = attach();
+    if (shared) {
+        surface(1.0);
+        require(loop.until([&] {
+            return container->sharedImagesProof() != graphics::UiProofState::pending;
+        }),
+                "the proof of the shared images did not end");
+        require(container->sharedImagesProof() == graphics::UiProofState::confirmed, "the shared images were refused: " + container->sharedImagesRefusal());
+    }
     // Premultiplied sRGB as the page paints it, with no second conversion, at several scales.
     for (const double scale : {1.0, 1.25, 2.0}) {
         surface(scale);
@@ -224,7 +235,7 @@ int run() {
         }
         // The engine loses its device with the list open: the list is painted again, not only the page.
         const auto copied = exchange.statistics().copies;
-        exchange.replaceFactory(std::make_shared<PixelFactory>());
+        exchange.replaceFactory(textures(shared));
         require(loop.until([&] {
             const auto frame = exchange.acquire();
             return exchange.statistics().copies > copied && frame && frame->page() && frame->popup();
@@ -282,7 +293,7 @@ int run() {
 
     // The engine lost its device: a new factory, and the view is asked to paint again.
     const auto before = exchange.statistics().copies;
-    exchange.replaceFactory(std::make_shared<PixelFactory>());
+    exchange.replaceFactory(textures(shared));
     require(loop.until([&] {
         return exchange.statistics().copies > before;
     }),
@@ -361,10 +372,10 @@ int run() {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     try {
         webfront::cef::initialize();
-        return run();
+        return run(argc > 1 && std::string_view(argv[1]) == "shared");
     } catch (const webfront::cef::CEFSubprocessExit& exit) {
         return exit.exit_code();
     } catch (const std::exception& error) {

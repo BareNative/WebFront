@@ -590,6 +590,26 @@ if(WEBFRONT_EMBED_CEF AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endif()
 endif()
 
+# The windowless view on macOS, in application bundles as CEF asks: pixels in memory, then the IOSurface that Metal reads (#1074).
+# On the machine's own GPU and session; CEF is not built on macOS by CI.
+if(WEBFRONT_EMBED_CEF AND APPLE)
+    foreach(case "cef_offscreen|CEFOffscreenTest|upload|shared" "cef_offscreen_rendering|CEFOffscreenRendering|upload|shared"
+            "cef_offscreen_input|CEFOffscreenInput|page|regions")
+        string(REPLACE "|" ";" case "${case}")
+        list(POP_FRONT case target source)
+        string(REGEX REPLACE "Test$" "" name "${source}")
+        webfront_add_test_program(${target} ${source}.cpp)
+        string(REPLACE "_" "-" identifier "${target}")
+        set_target_properties(${target} PROPERTIES MACOSX_BUNDLE TRUE MACOSX_BUNDLE_GUI_IDENTIFIER "org.webfront.tests.${identifier}")
+        target_link_libraries(${target} PRIVATE "-framework AppKit" "-framework Metal" "-framework IOSurface")
+        foreach(mode IN LISTS case)
+            add_test(NAME ${name}-${mode} COMMAND ${target} ${mode})
+            webfront_set_browser_test_properties(${name}-${mode} "${CMAKE_CURRENT_SOURCE_DIR}" 180)
+        endforeach()
+    endforeach()
+    set_tests_properties(CEFOffscreenRendering-upload PROPERTIES SKIP_RETURN_CODE 77)  # the loss of the GPU process needs one to stop
+endif()
+
 if(_browser_tests_available)
     webfront_add_test_program(developer_integration DeveloperTest.cpp)
     # The programs that open a window run under Xvfb on Linux for the frontends that need it.

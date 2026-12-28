@@ -444,8 +444,8 @@ CEF is a last resort: see [before you choose it](INTERFACE_TEXTURE.md#before-you
 that the application asks for by name, with an exchange of that composition:
 
 - `Composition::uiTextureUpload`: the page is painted in memory and the engine uploads the pixels;
-- `Composition::uiTexture` (Linux, Wayland session): the runtime is started with `OffscreenSettings::accelerated`, the browser lends each
-  image as a DMA-BUF during `OnAcceleratedPaint` and the engine copies it before the call returns; nothing of it, a
+- `Composition::uiTexture` (Linux on a Wayland session, macOS): the runtime is started with `OffscreenSettings::accelerated`, the browser lends each
+  image as a DMA-BUF or an IOSurface during `OnAcceleratedPaint` and the engine copies it before the call returns; nothing of it, a
   descriptor included, is kept. Where the browser paints in memory after all (no accelerated painting), or the engine
   cannot import the image (another GPU, a layout it cannot read), the view offers nothing and `failure()` says why. The
   adapter never changes path by itself: the application that lists the CPU path detaches and asks for it.
@@ -488,7 +488,7 @@ What is supported, what it costs and when to choose a texture: [INTERFACE_TEXTUR
 | Linux, Wayland, NVIDIA or Intel drivers | **untested** (no hardware) | the offer, **provisional** until the proof below; a refused proof gives no image and the cause |
 | Linux, two GPUs | **untested** (one physical GPU) | the same; a GPU and a software device were tried in their place: refused at import, with that cause (`NativeRenderingInterfaceSharedRefused`) |
 | Windows, D3D11 shared handle to Vulkan | **untested** (no hardware to qualify it) | no offer: the handle is not read |
-| macOS, IOSurface to Metal | **observed with a probe** on an Apple M2 ([images complete and in order](CEF_OFFSCREEN.md#macos-an-iosurface-read-by-metal)) | no offer: the adapter does not read the handle |
+| macOS, IOSurface to Metal, Apple M2 | **tested** with the real browser and a Metal engine that reads back what it copied (`CEFOffscreen-shared`, `CEFOffscreenRendering-shared`, run by hand: CI does not build CEF there); no example composes it with a scene yet | the offer, **provisional** until the proof below |
 
 **The proof (#1075).** The offer of `uiTexture` is provisional until a 64 x 64 test image of four colours, painted by a small
 view opened beside the interface's, was imported by the engine, read back and compared (2 per channel;
@@ -600,7 +600,8 @@ and scrolling, and route the reader's actions back. WebFront does not do it, and
 **When accessibility is required, use another composition**: a windowed view beside the scene (`adjacentViewport`, the
 system's web view or `CEFFrontend`'s window), or an `overlay` whose accessibility was checked.
 
-The `CEFOffscreen` test runs the CPU path with the real engine under Xvfb, on Linux; other systems are untested. The
+The `CEFOffscreen` test runs the CPU path with the real engine under Xvfb, on Linux; on macOS it was run by hand, in memory and with
+shared images, in an application bundle; Windows is untested. The
 accelerated path is run on a physical GPU with [the example](NATIVE_RENDERING_EXAMPLE.md#scene-and-interface-in-one-gpu-frame).
 
 ## Diagnostics

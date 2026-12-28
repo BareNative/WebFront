@@ -3,7 +3,7 @@
 // Created: 2026-12-24
 //
 // WebFront — examples
-// Role: Ends the subprocesses of CEF that this program started, to see what their loss does (Linux).
+// Role: Ends the subprocesses of CEF that this program started, to see what their loss does (Linux, macOS).
 // Thread: worker-safe | Alloc: unrestricted
 // LLM: for the checks of the example and of test/web only; never a process that is not a descendant of this one
 
@@ -17,9 +17,32 @@
 #include <vector>
 
 #include <unistd.h>
+#ifdef __APPLE__
+    #include <libproc.h>
+    #include <sys/sysctl.h>
+#endif
 
 namespace nativerender {
 
+#ifdef __APPLE__
+/// SIGKILLs the processes of `type` this program started (macOS): "renderer" or "gpu-process". CEF starts them itself, without a zygote.
+inline int killProcesses(const std::string& type) {
+    std::vector<pid_t> children(1024);
+    const int          count = proc_listchildpids(::getpid(), children.data(), static_cast<int>(children.size() * sizeof(pid_t)));
+    children.resize(static_cast<std::size_t>(count > 0 ? count : 0));
+    int killed = 0;
+    for (const auto process : children) {
+        int         query[]{CTL_KERN, KERN_PROCARGS2, process};
+        std::size_t size = 0;
+        if (process <= 0 || sysctl(query, 3, nullptr, &size, nullptr, 0) != 0)
+            continue;
+        std::string line(size, '\0');  // the number of arguments, the path, then the arguments, separated by zero bytes
+        if (sysctl(query, 3, line.data(), &size, nullptr, 0) == 0 && line.find("--type=" + type) != std::string::npos)
+            killed += ::kill(process, SIGKILL) == 0;
+    }
+    return killed;
+}
+#else
 /// The parent of a process, 0 when it is gone (Linux).
 inline int parentOf(int process) {
     std::ifstream file("/proc/" + std::to_string(process) + "/stat");
@@ -66,5 +89,6 @@ inline int killProcesses(const std::string& type) {
         killed += ::kill(process, SIGKILL) == 0;
     return killed;
 }
+#endif
 
 }  // namespace nativerender

@@ -229,6 +229,10 @@ function(configure_cef_for_target target_name)
             "${CMAKE_BINARY_DIR}/_deps/cef_binaries-src/Debug/libcef.lib"
             comctl32.lib rpcrt4.lib shlwapi.lib ws2_32.lib winmm.lib winspool.lib psapi.lib
         )
+    elseif(APPLE)
+        # Never the framework itself: the wrapper opens it (CefScopedLibraryLoader). Linked as well, it was loaded a second time in
+        # a subprocess Chromium started from the copy it makes of the bundle, since the two paths differ (#1074).
+        target_link_libraries(${target_name} PRIVATE "-framework Cocoa" "-framework AppKit")
     else()
         target_link_libraries(${target_name} PRIVATE cef)
     endif()

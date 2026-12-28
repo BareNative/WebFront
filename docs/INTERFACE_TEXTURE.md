@@ -28,7 +28,7 @@ before the download.
 | Linux, Wayland session, DMA-BUF to Vulkan, AMD RADV | **supported** | **supported** |
 | Linux, X11 (Xvfb included) | refused, not offered | **supported** (run under Xvfb) |
 | Linux, NVIDIA or Intel drivers, two GPUs | untested; offered only after [the proof](NATIVE_RENDERING.md#shared-images-by-system-and-api) | untested |
-| macOS (IOSurface to Metal) | [observed with a probe](CEF_OFFSCREEN.md#macos-an-iosurface-read-by-metal), not offered | painted by the probe, the adapter was not run |
+| macOS (IOSurface to Metal) | offered, [tested on an Apple M2](CEF_OFFSCREEN.md#macos-an-iosurface-read-by-metal); no example composes it with a scene yet | tested on the same machine |
 | Windows (D3D11) | untested, not offered | not built nor run with CEF |
 
 The causes are in [the verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api). Limits of
@@ -42,7 +42,7 @@ both paths.
 |---|---|
 | Nothing below in particular | **the web view of the system**: a [proven overlay](NATIVE_RENDERING_LINUX.md#overlay-the-page-over-the-scene), or the page beside the scene |
 | A screen reader, the system's input method and gestures without a relay of your own | the web view of the system |
-| Windows or macOS | the web view of the system: the texture is not offered there |
+| Windows or macOS | the web view of the system: the texture is not offered on Windows, and no example composes it on macOS yet |
 | The interface in the engine's own image (capture, 3D placement, one presentation whose pace the engine owns), on Linux | the texture, [at the cost of CEF](#before-you-choose-cef); on X11, uploaded pixels only |
 
 On the one machine where both were measured ([below](#measures)), neither path missed the pace of the display because of the page:
@@ -123,7 +123,7 @@ in separate runs traced with `WAYLAND_DEBUG=client`, the time the compositor say
 - GNOME Shell used 8 to 10 % of a core in every mode, the engine alone included; XWayland 3 % for the texture and 1 % for the overlay, whose window is Wayland's.
 - The copies of one run are counted by the exchange; the uploaded still run's one is a paint that came after the warm-up.
 - No latency or load threshold is checked by CI. Under Xvfb, CI runs the paths (`NativeRenderingInterface*`), not measures.
-- Not measured: another GPU, rate or compositor, a fractional scale, and Windows and macOS, where the texture is not offered.
+- Not measured: another GPU, rate or compositor, a fractional scale, Windows, where the texture is not offered, and macOS.
 
 ## The epic's criteria
 

@@ -28,7 +28,7 @@ right.
 | Linux, NVIDIA or Intel drivers | - | Vulkan | - | not tested (no hardware) |
 | Linux, two GPUs | - | Vulkan | - | not tested (one physical GPU; llvmpipe is no second GPU) |
 | Windows, D3D11 shared handle | - | D3D11, Vulkan | - | not tested (no hardware; CEF's deployment is not qualified there by this project) |
-| macOS 27.2, IOSurface | Apple M2 | Metal | called | **observed**: import and copy correct, images complete and in order; [not offered yet](#macos-an-iosurface-read-by-metal) |
+| macOS 27.2, IOSurface | Apple M2 | Metal | called | **observed**: import and copy correct, images complete and in order; [details](#macos-an-iosurface-read-by-metal) |
 
 ## What a paint carries on the observed path
 
@@ -56,11 +56,11 @@ executable started again:
 - The copy to a private texture and to memory, with the wait and the check of the pixels, took 1 to 1.6 ms on average for 800 x 600 and 4.7 ms
   for 2560 x 1600.
 - `--disable-gpu-compositing`, or both GPU switches of `SimpleCEFApp`, give `OnPaint` with the right colours, as on Linux.
-- Once in about sixty runs, a subprocess loaded the framework twice (`Trying to load the allocator multiple times. This is *not* supported`) and
-  that run painted a quarter of its images. The second copy came from the clone Chromium makes of the application for its signature. Not
-  reproduced in 40 runs made for it. The helper applications that CEF documents for macOS were not tried.
+- An executable linked to the framework that also opens it with `CefScopedLibraryLoader` loaded it twice in some subprocesses (`Trying to
+  load the allocator multiple times. This is *not* supported`): Chromium starts them from a copy it makes of the bundle, where the two paths
+  differ. WebFront's CMake no longer links it. The helper applications that CEF documents for macOS were not tried.
 
-WebFront does not offer it: its adapter reads DMA-BUF images only.
+The adapter offers it, provisional until its proof as on Linux, and its tests pass on this machine ([verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api)).
 
 ## Synchronization: none is handed over
 
@@ -121,7 +121,7 @@ offer shared images without a Wayland session ([verdicts](NATIVE_RENDERING.md#sh
   (`Composition::uiTexture` requires it), which GTK 4 does not: the example needs a window of its own with a Vulkan
   swapchain.
 
-It is not a promise for other drivers, and Windows and macOS are not qualified for the adapter ([verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api)).
+It is not a promise for other drivers, and Windows is not qualified ([verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api)).
 
 ## Reproduce
 

@@ -10,9 +10,9 @@
 
 // An application that composes the interface into its own scene includes this header; no other header of WebFront does.
 // It keeps its loop: `OffscreenRuntime` asks to be pumped, and `OffscreenContainer` is the `graphics::SurfaceContainer`
-// that a session mounts the view in. It paints on the CPU (`Composition::uiTextureUpload`) or, on Linux when the runtime
-// is accelerated, lends DMA-BUF images (`Composition::uiTexture`); the application asks for one by name. See
-// docs/NATIVE_RENDERING.md.
+// that a session mounts the view in. It paints on the CPU (`Composition::uiTextureUpload`) or, when the runtime is
+// accelerated, lends shared images (`Composition::uiTexture`): a DMA-BUF on Linux, an IOSurface on macOS. The application asks
+// for one by name. See docs/NATIVE_RENDERING.md.
 
 #pragma once
 
@@ -32,6 +32,7 @@
     #include <cmath>
     #include <cstdint>
     #include <cstdlib>
+    #include <expected>
     #include <filesystem>
     #include <functional>
     #include <memory>
@@ -44,6 +45,9 @@
 
     #include "cef_render_handler.h"
     #include "cef_task.h"
+    #ifdef __APPLE__
+        #include "ObjCRuntime.hpp"
+    #endif
 
 namespace webfront::cef {
 
@@ -54,11 +58,36 @@ struct OffscreenSettings {
     /// Where the browser keeps its data; empty for a folder beside the executable, leased to one process at a time.
     std::filesystem::path profile{};
     /// The browser paints with the GPU and lends each image as a shared resource (Composition::uiTexture): on Linux, a
-    /// DMA-BUF, offered on a Wayland session only. Off, images are painted in memory and no GPU process is used.
+    /// DMA-BUF, offered on a Wayland session only; on macOS, an IOSurface. Off, images are painted in memory and no GPU process is used.
     bool accelerated{false};
 };
 
 namespace detail {
+
+    #ifdef __APPLE__
+/// Chromium asks the application object whether it is handling an event, and ends the process of one that cannot say. An
+/// application made for CEF answers itself (CefAppProtocol); any other is given the answer "no": its loop calls pump(), it
+/// does not do so from inside an event.
+inline void answerChromium() {
+    namespace objc       = frontend::detail::objc;
+    const id application = objc::send(objc::type("NSApplication"), "sharedApplication");
+    if (objc::send<BOOL>(application, "respondsToSelector:", sel_registerName("isHandlingSendEvent")))
+        return;
+    const Class cls = object_getClass(application);
+    objc::addMethod(
+        cls,
+        "isHandlingSendEvent",
+        +[](id, SEL) -> BOOL {
+            return false;
+        },
+        "B@:");
+    if (!objc::send<BOOL>(application, "respondsToSelector:", sel_registerName("setHandlingSendEvent:")))
+        objc::addMethod(cls, "setHandlingSendEvent:", +[](id, SEL, BOOL) { }, "v@:B");
+    for (const char* name : {"CrAppProtocol", "CrAppControlProtocol", "CefAppProtocol"})
+        if (auto* protocol = objc_getProtocol(name))
+            class_addProtocol(cls, protocol);
+}
+    #endif
 
 /// What the runtime, its views and CEF's callbacks share. Everything but `due` and `wake` belongs to the interface thread.
 struct OffscreenShared {
@@ -169,6 +198,9 @@ public:
         shared->accelerated = options.accelerated;
         shared->wayland     = options.accelerated && std::getenv("WAYLAND_DISPLAY") != nullptr;
         setKeychainEnvironment();
+    #ifdef __APPLE__
+        detail::answerChromium();
+    #endif
         auto [argc, arguments] = getCommandLineArgs();
         std::vector<char*> pointers;
         for (auto& argument : arguments)
@@ -362,6 +394,35 @@ struct OffscreenView {
     }
 };
 
+    #if defined(__linux__) || defined(__APPLE__)
+/// The image CEF lends for the duration of a paint, as the exchange takes it; refused with why. Nothing of it may be kept.
+[[nodiscard]] inline std::expected<graphics::UiSource, std::string> lentImage(const CefAcceleratedPaintInfo& info) {
+    if (info.format != CEF_COLOR_TYPE_BGRA_8888 && info.format != CEF_COLOR_TYPE_RGBA_8888)
+        return std::unexpected("CEF lends an image of an unknown format");
+    const bool bgra = info.format == CEF_COLOR_TYPE_BGRA_8888;
+    if (info.extra.coded_size.width <= 0 || info.extra.coded_size.height <= 0)
+        return std::unexpected("CEF lends an image with no size");
+    const auto width = static_cast<std::uint32_t>(info.extra.coded_size.width), height = static_cast<std::uint32_t>(info.extra.coded_size.height);
+        #ifdef __APPLE__
+    if (!info.shared_texture_io_surface)
+        return std::unexpected("CEF lends an image with no IOSurface");
+    return graphics::UiSharedImage{
+        info.shared_texture_io_surface,
+        {width, height},
+        bgra ? graphics::UiPixelFormat::bgra8 : graphics::UiPixelFormat::rgba8
+    };
+        #else
+    if (info.plane_count <= 0 || info.plane_count > kAcceleratedPaintMaxPlanes)
+        return std::unexpected("CEF lends an image with no plane");
+    // 'AB24': red, green, blue, alpha in memory
+    graphics::DmabufImage image{.width = width, .height = height, .fourcc = bgra ? graphics::fourccArgb8888 : 0x34324241, .modifier = info.modifier};
+    for (int plane = 0; plane < info.plane_count; ++plane)
+        image.planes.push_back({info.planes[plane].fd, static_cast<std::uint32_t>(info.planes[plane].offset), info.planes[plane].stride});
+    return image;
+        #endif
+}
+    #endif
+
 /// The client of a windowless view: the content policy, proof, downloads and dialogs of SimpleCEFClient, and the paints.
 class OffscreenClient : public SimpleCEFClient, public CefRenderHandler {
 public:
@@ -440,32 +501,16 @@ public:
         info.available_rect      = info.rect;
         return true;
     }
-    #ifdef __linux__
+    #if defined(__linux__) || defined(__APPLE__)
     /// The resource is lent for the duration of the call: the engine copies it before this returns, and nothing of it, a
     /// descriptor included, is kept.
     void OnAcceleratedPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&, const CefAcceleratedPaintInfo& info) override {
         if (view->closed || !view->geometry.visible)
             return;
-        std::uint32_t fourcc{0};
-        if (info.format == CEF_COLOR_TYPE_BGRA_8888)
-            fourcc = graphics::fourccArgb8888;
-        else if (info.format == CEF_COLOR_TYPE_RGBA_8888)
-            fourcc = 0x34324241;  // 'AB24': red, green, blue, alpha in memory
-        else {
-            refuseImages("CEF lends an image of an unknown format");
-            return;
-        }
-        if (info.plane_count <= 0 || info.plane_count > kAcceleratedPaintMaxPlanes || info.extra.coded_size.width <= 0 || info.extra.coded_size.height <= 0) {
-            refuseImages("CEF lends an image with no plane or no size");
-            return;
-        }
-        graphics::DmabufImage image{.width    = static_cast<std::uint32_t>(info.extra.coded_size.width),
-                                    .height   = static_cast<std::uint32_t>(info.extra.coded_size.height),
-                                    .fourcc   = fourcc,
-                                    .modifier = info.modifier};
-        for (int plane = 0; plane < info.plane_count; ++plane)
-            image.planes.push_back({info.planes[plane].fd, static_cast<std::uint32_t>(info.planes[plane].offset), info.planes[plane].stride});
-        publish(layerOf(type), image);
+        if (const auto image = lentImage(info))
+            publish(layerOf(type), *image);
+        else
+            refuseImages(image.error());
     }
     #endif
     void OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList&, const void* buffer, int width, int height) override {
@@ -549,8 +594,8 @@ private:
             view->exchange.endView(view->token);
     }
     /// This view will not give the interface: say why, and offer nothing of it. The application may ask for the CPU path.
-    void refuseImages(const char* why) {
-        view->failure = why;
+    void refuseImages(std::string why) {
+        view->failure = std::move(why);
         view->exchange.endView(view->token);
     }
 
@@ -561,7 +606,7 @@ private:
     bool                             loaded{false};  // the first document is there
 };
 
-    #ifdef __linux__
+    #if defined(__linux__) || defined(__APPLE__)
 /// One run of the proof of shared images (graphics/UiProof.hpp): a test view and what ends it. Interface thread only; shared by
 /// the view's client, the deadline and the runtime's closers.
 struct OffscreenProofRun {
@@ -669,25 +714,14 @@ public:
             run->finish();  // the device was replaced: another run proves the new one
             return;
         }
-        std::uint32_t fourcc{0};
-        if (info.format == CEF_COLOR_TYPE_BGRA_8888)
-            fourcc = graphics::fourccArgb8888;
-        else if (info.format == CEF_COLOR_TYPE_RGBA_8888)
-            fourcc = 0x34324241;
-        if (fourcc == 0 || info.plane_count <= 0 || info.plane_count > kAcceleratedPaintMaxPlanes || info.extra.coded_size.width <= 0
-            || info.extra.coded_size.height <= 0) {
-            run->exchange.setProof(graphics::UiProofState::refused, "CEF lent a test image of an unknown format or with no plane", run->epoch);
+        const auto image = lentImage(info);
+        if (!image) {
+            run->exchange.setProof(graphics::UiProofState::refused, "the test image: " + image.error(), run->epoch);
             run->finish();
             return;
         }
-        graphics::DmabufImage image{.width    = static_cast<std::uint32_t>(info.extra.coded_size.width),
-                                    .height   = static_cast<std::uint32_t>(info.extra.coded_size.height),
-                                    .fourcc   = fourcc,
-                                    .modifier = info.modifier};
-        for (int plane = 0; plane < info.plane_count; ++plane)
-            image.planes.push_back({info.planes[plane].fd, static_cast<std::uint32_t>(info.planes[plane].offset), info.planes[plane].stride});
         // The resource is lent for this call only: the engine imports it, reads it back and checks it before it returns.
-        static_cast<void>(graphics::proveSharedImage(run->exchange, image, ++paints >= paintsAllowed, run->epoch));
+        static_cast<void>(graphics::proveSharedImage(run->exchange, *image, ++paints >= paintsAllowed, run->epoch));
         if (run->exchange.proofState() == graphics::UiProofState::pending)
             browser->GetHost()->Invalidate(PET_VIEW);  // wrong colours, and a paint to come: look again
         else
@@ -832,12 +866,14 @@ public:
         const auto composition = exchange.composition();
         if (composition != graphics::Composition::uiTexture && composition != graphics::Composition::uiTextureUpload)
             return graphics::Offer::none("a windowless view gives an interface texture only: shared (uiTexture) or uploaded (uiTextureUpload)");
-    #ifdef __linux__
+    #if defined(__linux__) || defined(__APPLE__)
         if (composition == graphics::Composition::uiTexture && !shared->accelerated)
             return graphics::Offer::none("the runtime was started without acceleration: it offers uiTextureUpload only");
+        #ifdef __linux__
         // Under ozone X11, XWayland included, the images lent name no layout (DRM modifier): none can be imported.
         if (composition == graphics::Composition::uiTexture && !shared->wayland)
             return graphics::Offer::none("shared images are read on a Wayland session only, not under X11: it offers uiTextureUpload only");
+        #endif
     #else
         if (composition == graphics::Composition::uiTexture)
             return graphics::Offer::none("the shared images of this system are not read yet: it offers uiTextureUpload only");
@@ -1005,7 +1041,7 @@ public:
         });
         mounted->apply(geometry);
         view = mounted;
-    #ifdef __linux__
+    #if defined(__linux__) || defined(__APPLE__)
         exchange.onProofNeeded(mounted->token, [loop = shared->host.executor(), runtime = shared, textures = exchange, weak = std::weak_ptr(mounted)] {
             graphics::detail::postToInterface(loop, loop.session(), [runtime, textures, weak] {
                 detail::startOffscreenProof(textures, runtime, weak);
