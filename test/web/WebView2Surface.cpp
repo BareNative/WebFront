@@ -275,6 +275,7 @@ int frozenBrowser() {
     {
         const Frozen frozen{id};
         require(frozen.suspended, "the browser process could not be suspended");
+        require(!view.created(), "the view was made before the browser process was suspended");
         report = webfront::testdriver::browserReport(directory);
     }
     const auto line = report.find("WebView2 browser " + std::to_string(id) + ", started by this process");

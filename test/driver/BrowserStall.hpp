@@ -91,23 +91,32 @@ inline std::string browserReport(const std::filesystem::path& directory) {
         return dumpThreads(process, id, path) ? "dumped to " + path.string() : std::string("not dumped");
     };
     std::string text = "this process " + std::to_string(self) + ": " + dump(GetCurrentProcess(), self, "test") + '\n';
-    const auto  all  = browserProcesses();
-    if (all.empty())
+    struct Sample {
+        BrowserProcess browser;
+        HANDLE         process;
+        std::uint64_t  before;
+    };
+    std::vector<Sample> samples;
+    for (const auto& browser : browserProcesses()) {
+        const bool own     = browser.parent == self;
+        const auto process = OpenProcess(own ? PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE : PROCESS_QUERY_LIMITED_INFORMATION,
+                                         FALSE,
+                                         browser.id);
+        samples.push_back({browser, process, process ? processorMilliseconds(process) : 0});
+    }
+    if (samples.empty())
         text += "no WebView2 browser process\n";
-    for (const auto& browser : all) {
+    else
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));  // one wait for all: a machine may run many of them
+    for (const auto& [browser, process, before] : samples) {
         const bool own = browser.parent == self;
         text += "WebView2 browser " + std::to_string(browser.id)
                 + (own ? ", started by this process" : ", started by process " + std::to_string(browser.parent)) + ", " + std::to_string(browser.threads)
                 + " threads";
-        const auto process = OpenProcess(own ? PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE : PROCESS_QUERY_LIMITED_INFORMATION,
-                                         FALSE,
-                                         browser.id);
         if (!process) {
             text += ", cannot be opened\n";
             continue;
         }
-        const auto before = processorMilliseconds(process);
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
         const auto after = processorMilliseconds(process);
         text            += ", " + std::to_string(after) + " ms of processor, " + std::to_string(after - before) + " ms in the last half second";
         if (own)
