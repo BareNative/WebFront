@@ -487,7 +487,7 @@ What is supported, what it costs and when to choose a texture: [INTERFACE_TEXTUR
 | Linux, X11 session or XWayland platform for CEF, DMA-BUF to Vulkan | **refused**: the images name no layout (`DRM_FORMAT_MOD_INVALID`, [observed](CEF_OFFSCREEN.md#why-ozone-x11-is-refused)) | no offer, with that reason (`CEFOffscreen-x11`) |
 | Linux, Wayland, NVIDIA or Intel drivers | **untested** (no hardware) | the offer, **provisional** until the proof below; a refused proof gives no image and the cause |
 | Linux, two GPUs | **untested** (one physical GPU) | the same; a GPU and a software device were tried in their place: refused at import, with that cause (`NativeRenderingInterfaceSharedRefused`) |
-| Windows, D3D11 shared handle to Vulkan, NVIDIA GeForce RTX 4060 Ti | **imported and proved** (`CEFOffscreen-shared`, `CEFOffscreenRendering-shared`; run by hand, CI does not build CEF on Windows); not composed with a scene yet | the offer, **provisional** until the proof below |
+| Windows, D3D11 shared handle to Vulkan, NVIDIA GeForce RTX 4060 Ti | **supported** ([example](NATIVE_RENDERING_EXAMPLE.md#on-windows), `CEFOffscreen-shared`, `CEFOffscreenRendering-shared`; run by hand, CI does not build CEF on Windows) | the offer, **provisional** until the proof below |
 | Windows, another GPU or two GPUs | **untested** (one physical GPU) | the same; an engine on another adapter, here the software one, is refused at import with that cause (`CEFOffscreen-elsewhere`) |
 | macOS, IOSurface to Metal, Apple M2 | **supported** ([example](NATIVE_RENDERING_EXAMPLE.md#on-macos), `CEFOffscreen-shared`, `CEFOffscreenRendering-shared`; run by hand, CI does not build CEF on macOS) | the offer; another GPU is **untested** and provisional until the proof below |
 
@@ -509,8 +509,7 @@ verdict, with a temporary timer that is not kept in the sources; the image's imp
 
 Where there is no offer, or the proof is refused, the application that lists `uiTextureUpload` asks for it (`NativeRenderingInterfaceFallback`).
 The adapter was built and run on Linux and, by hand, on macOS (Apple M2, 2026-12-28): both paths, the refusal and its fallback, in an
-application bundle with CEF's subprocesses. On Windows both paths and the refusal were run by hand (GeForce RTX 4060 Ti, 2026-12-28); the
-composition example is not built there.
+application bundle with CEF's subprocesses. On Windows the same was run by hand (GeForce RTX 4060 Ti, 2026-12-28).
 
 On the supported pair, the composition example ran on a physical GPU with shared images: still and blocked page, new window
 size, drop-down list, composed image against source-over of the page. The reference colours at several scales, the lost

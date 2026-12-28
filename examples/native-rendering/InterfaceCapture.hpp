@@ -28,7 +28,7 @@ struct ComposedCapture {
     std::uint32_t              height{0};
     std::vector<std::uint32_t> composed;
     std::vector<std::uint32_t> scene;
-    webfront::graphics::UiSize interface{};
+    webfront::graphics::UiSize interfaceSize{};
     webfront::graphics::UiRect popup{};  ///< Where a drop-down list was composed; empty without one.
 };
 
@@ -42,7 +42,7 @@ struct ComposedCapture {
     const auto at = [&](const std::vector<std::uint32_t>& pixels, std::uint32_t x, std::uint32_t y) {
         return pixels[std::size_t{y} * capture.width + x];
     };
-    const auto near = [](std::uint32_t a, std::uint32_t b) {
+    const auto closeTo = [](std::uint32_t a, std::uint32_t b) {
         for (int shift = 0; shift < 24; shift += 8)
             if (std::abs(static_cast<int>((a >> shift) & 0xff) - static_cast<int>((b >> shift) & 0xff)) > 3)
                 return false;
@@ -60,12 +60,12 @@ struct ComposedCapture {
         }
     };
     // B, G, R, A in memory: 0xAARRGGBB as a little-endian word.
-    check(near(at(capture.composed, left, solid), 0xff10c080), "the opaque block of the page does not cover the scene", at(capture.composed, left, solid));
+    check(closeTo(at(capture.composed, left, solid), 0xff10c080), "the opaque block of the page does not cover the scene", at(capture.composed, left, solid));
     const auto under = at(capture.scene, left, veil);
     const auto half  = 0xff000000U | (((under & 0xfefefe) >> 1) + 0x808080);
-    check(near(at(capture.composed, left, veil), half), "the half-transparent block is not mixed with the scene", at(capture.composed, left, veil));
+    check(closeTo(at(capture.composed, left, veil), half), "the half-transparent block is not mixed with the scene", at(capture.composed, left, veil));
     const auto x = capture.width - 40, y = capture.height - 40;
-    check(near(at(capture.composed, x, y), at(capture.scene, x, y)), "the scene does not show through the transparent page", at(capture.composed, x, y));
+    check(closeTo(at(capture.composed, x, y), at(capture.scene, x, y)), "the scene does not show through the transparent page", at(capture.composed, x, y));
     return good;
 }
 

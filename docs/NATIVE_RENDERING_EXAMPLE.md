@@ -194,6 +194,22 @@ window gives its mouse and keyboard to the page; `--popup` goes through them wit
 image that is checked is the one given to the window, read back, not a capture of the screen. The four `NativeRenderingInterface*` cases of
 CTest run it by hand: CI does not build CEF on macOS. The input method, the measures and the loss of the device belong to the Linux program.
 
+### On Windows
+
+With CEF and the Vulkan SDK, the same name builds a program whose Vulkan engine, that of Linux, composes the page over the scene and presents the
+image into its window (`WinInterfaceComposition.cpp`, `VulkanD3D11Texture.hpp`). Its options are those of macOS, and `--lose-device` as on Linux.
+
+```powershell
+.\examples\WebFrontNativeInterface.exe --block --popup --resize
+```
+
+Observed on a GeForce RTX 4060 Ti (Windows 11, driver 617.42, scale 1), with the Vulkan validation layer and no error from it: both paths, no copy
+while the page is still, the drop-down list, a new window size, another device after a loss, and images again after CEF's GPU process was killed. The
+session was locked, and its desktop composed 21.6 images a second: the engine followed that pace, also while JavaScript was held, and drew 60 a
+second without vertical synchronization. **60 images a second on a display were not observed**, nor another scale. `--block` compares the frames
+with the pace measured before it. The image that is checked is the one given to the window, read back. The five `NativeRenderingInterface*` cases
+of CTest run it by hand: CI does not build CEF on Windows.
+
 ## What is verified
 
 `test/unit/NativeRenderingTests.cpp`, without a GPU: the reproducible frames, the validation of the commands, the coalescing of

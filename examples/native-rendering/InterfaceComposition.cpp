@@ -921,7 +921,7 @@ int run(const Options& options) {
         const auto grown = [&] {
             const auto last = engine->capture();
             return last.width == static_cast<std::uint32_t>(options.width + 160) && last.height == static_cast<std::uint32_t>(options.height + 90)
-                   && last.interface == graphics::UiSize{last.width, last.height};
+                   && last.interfaceSize == graphics::UiSize{last.width, last.height};
         };
         if (!loop.until(grown, 5s)) {
             std::cerr << "the frames did not follow the window's new size\n";

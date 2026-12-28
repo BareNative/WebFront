@@ -14,12 +14,14 @@
 #include <webfront/system/WindowsCompat.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <expected>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,8 +44,11 @@ public:
     VkDevice                                handle{VK_NULL_HANDLE};
     VkQueue                                 queue{VK_NULL_HANDLE};
     std::uint32_t                           family{0};
-    std::mutex                              submission;  ///< A queue is used by one thread at a time.
-    std::atomic<bool>                       lost{false};
+    std::mutex                              submission;      ///< A queue is used by one thread at a time.
+    std::atomic<bool>                       lost{false};     ///< The device answered VK_ERROR_DEVICE_LOST: nothing more is given to it.
+    std::atomic<bool>                       losing{false};   ///< A check asks for that answer at the next submission.
+    VkSurfaceKHR                            surface{VK_NULL_HANDLE};
+    bool                                    imports{false};  ///< Whether the driver takes a BGRA texture of Direct3D.
     std::string                             name;
     PFN_vkGetMemoryWin32HandlePropertiesKHR handleProperties{nullptr};
     Microsoft::WRL::ComPtr<ID3D11Device1>   opener;
@@ -54,21 +59,35 @@ public:
     ~VulkanD3D11Device() {
         if (handle)
             vkDestroyDevice(handle, nullptr);
+        if (surface)
+            vkDestroySurfaceKHR(instance, surface, nullptr);
         if (instance)
             vkDestroyInstance(instance, nullptr);
     }
 
-    /// Opens a device that imports the textures of Direct3D, a discrete GPU first. Empty when done, else why not.
+    /// Opens a device, a discrete GPU first, that presents into `window` when there is one. Empty when done, else why not. One that does
+    /// not import the textures of Direct3D is taken too: it draws, reads pixels in memory, and refuses a lent texture with that reason.
     /// `elsewhere` opens Direct3D on the software adapter instead: what an engine sees when the browser paints on another GPU.
-    [[nodiscard]] std::string open(bool elsewhere = false) {
+    [[nodiscard]] std::string open(bool elsewhere = false, HWND window = nullptr) {
         VkApplicationInfo application{};
         application.sType      = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         application.apiVersion = VK_API_VERSION_1_2;
-        VkInstanceCreateInfo info{};
-        info.sType            = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-        info.pApplicationInfo = &application;
+        static constexpr std::array presenting{VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+        VkInstanceCreateInfo        info{};
+        info.sType                   = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+        info.pApplicationInfo        = &application;
+        info.enabledExtensionCount   = window ? static_cast<std::uint32_t>(presenting.size()) : 0;
+        info.ppEnabledExtensionNames = presenting.data();
         if (vkCreateInstance(&info, nullptr, &instance) != VK_SUCCESS)
-            return "no Vulkan 1.2 instance";
+            return window ? "no Vulkan 1.2 instance that presents into windows" : "no Vulkan 1.2 instance";
+        if (window) {
+            VkWin32SurfaceCreateInfoKHR target{};
+            target.sType     = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
+            target.hinstance = GetModuleHandleW(nullptr);
+            target.hwnd      = window;
+            if (vkCreateWin32SurfaceKHR(instance, &target, nullptr, &surface) != VK_SUCCESS)
+                return "no Vulkan surface for the window";
+        }
         std::uint32_t count = 0;
         vkEnumeratePhysicalDevices(instance, &count, nullptr);
         std::vector<VkPhysicalDevice> devices(count);
@@ -82,24 +101,24 @@ public:
             described.pNext = &identity;
             vkGetPhysicalDeviceProperties2(candidate, &described);
             const bool discrete = described.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
-            if (!identity.deviceLUIDValid || !imports(candidate) || (physical && !discrete))
+            const auto found    = queueFamily(candidate);
+            if (!found || (physical && !discrete) || (window && !offers(candidate, VK_KHR_SWAPCHAIN_EXTENSION_NAME)))
                 continue;
             physical = candidate;
+            family   = *found;
             name     = described.properties.deviceName;
+            imports  = identity.deviceLUIDValid && importsTextures(candidate);
             std::memcpy(&adapter, identity.deviceLUID, sizeof adapter);
             if (discrete)
                 break;
         }
         if (!physical)
-            return "no Vulkan device imports a D3D11 texture";
-        std::uint32_t families = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(physical, &families, nullptr);
-        std::vector<VkQueueFamilyProperties> properties(families);
-        vkGetPhysicalDeviceQueueFamilyProperties(physical, &families, properties.data());
-        while (family < families && !(properties[family].queueFlags & VK_QUEUE_GRAPHICS_BIT))
-            ++family;
-        if (family == families)
-            return "no graphics queue";
+            return window ? "no Vulkan device presents into the window" : "no Vulkan device draws";
+        std::vector<const char*> extensions;
+        if (window)
+            extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+        if (imports)
+            extensions.push_back(importing);
         const float             priority = 1.0F;
         VkDeviceQueueCreateInfo queues{};
         queues.sType            = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
@@ -110,11 +129,13 @@ public:
         device.sType                   = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         device.queueCreateInfoCount    = 1;
         device.pQueueCreateInfos       = &queues;
-        device.enabledExtensionCount   = 1;
-        device.ppEnabledExtensionNames = &importing;
+        device.enabledExtensionCount   = static_cast<std::uint32_t>(extensions.size());
+        device.ppEnabledExtensionNames = extensions.data();
         if (vkCreateDevice(physical, &device, nullptr, &handle) != VK_SUCCESS)
             return "vkCreateDevice failed on " + name;
         vkGetDeviceQueue(handle, family, 0, &queue);
+        if (!imports)
+            return {};
         handleProperties = reinterpret_cast<PFN_vkGetMemoryWin32HandlePropertiesKHR>(
             reinterpret_cast<void*>(vkGetDeviceProcAddr(handle, "vkGetMemoryWin32HandlePropertiesKHR")));
         if (!handleProperties)
@@ -139,7 +160,7 @@ public:
     }
     VkResult submit(const VkSubmitInfo& work, VkFence fence) {
         const std::scoped_lock lock{submission};
-        return heard(lost ? VK_ERROR_DEVICE_LOST : vkQueueSubmit(queue, 1, &work, fence));
+        return heard(lost || losing ? VK_ERROR_DEVICE_LOST : vkQueueSubmit(queue, 1, &work, fence));
     }
 
     [[nodiscard]] std::uint32_t memoryType(std::uint32_t bits, VkMemoryPropertyFlags wanted) const {
@@ -154,15 +175,33 @@ public:
 private:
     static constexpr const char* importing = VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME;
 
-    /// Whether the driver takes a BGRA texture of Direct3D as the source of a copy.
-    [[nodiscard]] static bool imports(VkPhysicalDevice candidate) {
+    [[nodiscard]] static bool offers(VkPhysicalDevice candidate, const char* extension) {
         std::uint32_t available = 0;
         vkEnumerateDeviceExtensionProperties(candidate, nullptr, &available, nullptr);
         std::vector<VkExtensionProperties> listed(available);
         vkEnumerateDeviceExtensionProperties(candidate, nullptr, &available, listed.data());
-        if (std::ranges::none_of(listed, [](const auto& item) {
-                return std::strcmp(item.extensionName, importing) == 0;
-            }))
+        return std::ranges::any_of(listed, [&](const auto& item) {
+            return std::strcmp(item.extensionName, extension) == 0;
+        });
+    }
+    /// A queue that draws, computes and presents into the window, when there is one.
+    [[nodiscard]] std::optional<std::uint32_t> queueFamily(VkPhysicalDevice candidate) const {
+        std::uint32_t families = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(candidate, &families, nullptr);
+        std::vector<VkQueueFamilyProperties> properties(families);
+        vkGetPhysicalDeviceQueueFamilyProperties(candidate, &families, properties.data());
+        for (std::uint32_t i = 0; i < families; ++i) {
+            VkBool32 presents = VK_TRUE;
+            if (surface && vkGetPhysicalDeviceSurfaceSupportKHR(candidate, i, surface, &presents) != VK_SUCCESS)
+                continue;
+            if (presents && (properties[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && (properties[i].queueFlags & VK_QUEUE_COMPUTE_BIT))
+                return i;
+        }
+        return std::nullopt;
+    }
+    /// Whether the driver takes a BGRA texture of Direct3D as the source of a copy.
+    [[nodiscard]] static bool importsTextures(VkPhysicalDevice candidate) {
+        if (!offers(candidate, importing))
             return false;
         VkPhysicalDeviceExternalImageFormatInfo external{};
         external.sType      = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO;
@@ -192,6 +231,7 @@ class VulkanD3D11Texture final : public webfront::graphics::UiTexture {
     UiSize                             size;
     VkImage                            image{VK_NULL_HANDLE};
     VkDeviceMemory                     memory{VK_NULL_HANDLE};
+    VkImageView                        view{VK_NULL_HANDLE};
     VkBuffer                           staging{VK_NULL_HANDLE};  ///< For pixels in memory and the read-back; made when first needed.
     VkDeviceMemory                     stagingMemory{VK_NULL_HANDLE};
     void*                              mapped{nullptr};
@@ -304,6 +344,8 @@ class VulkanD3D11Texture final : public webfront::graphics::UiTexture {
 
     /// Imports the lent texture, copies it and drops every reference to it before returning.
     [[nodiscard]] std::expected<void, std::string> import(const webfront::graphics::UiSharedImage& lent) {
+        if (!device->imports)
+            return std::unexpected(device->name + " does not import the textures of Direct3D");
         if (!lent.handle)
             return std::unexpected("an image with no D3D11 handle");
         if (lent.format != webfront::graphics::UiPixelFormat::bgra8)
@@ -400,6 +442,7 @@ public:
         vkDestroyCommandPool(device->handle, pool, nullptr);
         vkDestroyBuffer(device->handle, staging, nullptr);
         vkFreeMemory(device->handle, stagingMemory, nullptr);  // unmaps it too
+        vkDestroyImageView(device->handle, view, nullptr);
         vkDestroyImage(device->handle, image, nullptr);
         vkFreeMemory(device->handle, memory, nullptr);
     }
@@ -424,6 +467,14 @@ public:
             || vkBindImageMemory(device->handle, image, memory, 0) != VK_SUCCESS || vkCreateCommandPool(device->handle, &pools, nullptr, &pool) != VK_SUCCESS
             || vkCreateFence(device->handle, &done, nullptr, &fence) != VK_SUCCESS)
             return false;
+        VkImageViewCreateInfo seen{};
+        seen.sType            = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        seen.image            = image;
+        seen.viewType         = VK_IMAGE_VIEW_TYPE_2D;
+        seen.format           = info.format;
+        seen.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        if (vkCreateImageView(device->handle, &seen, nullptr, &view) != VK_SUCCESS)
+            return false;
         VkCommandBufferAllocateInfo buffers{};
         buffers.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
         buffers.commandPool        = pool;
@@ -433,8 +484,8 @@ public:
     }
 
     /// The image to sample, in `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL` once copy() succeeded; owned by this object.
-    [[nodiscard]] VkImage sampled() const noexcept {
-        return image;
+    [[nodiscard]] VkImageView sampled() const noexcept {
+        return view;
     }
 
     std::expected<void, std::string> copy(const webfront::graphics::UiSource& source) override {
@@ -483,6 +534,8 @@ class VulkanD3D11TextureFactory final : public webfront::graphics::UiTextureFact
 public:
     /// `elsewhere`: see VulkanD3D11Device::open().
     explicit VulkanD3D11TextureFactory(bool elsewhere = false) : device(std::make_shared<VulkanD3D11Device>()), failure(device->open(elsewhere)) { }
+    /// Textures of the engine's own device, already open.
+    explicit VulkanD3D11TextureFactory(std::shared_ptr<VulkanD3D11Device> shared) : device(std::move(shared)) { }
 
     std::expected<std::unique_ptr<webfront::graphics::UiTexture>, std::string> create(webfront::graphics::UiSize size) override {
         if (!failure.empty())
