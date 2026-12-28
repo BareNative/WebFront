@@ -465,9 +465,11 @@ endfunction()
 
 # No test needs the port 9002 itself (CheckTestPorts.cmake): the lock of that name keeps the programs that open windows from
 # running beside each other, since they share the display, the keyboard focus and the machine's time.
+# COST: CTest starts the costliest cases first. These take turns, and no build tree of the CI knows how long a case takes: started
+# in their order of declaration, they were left for the end, one at a time beside idle workers (docs/TEST_PERFORMANCE.md, #966).
 function(webfront_set_browser_test_properties name assets_directory timeout)
     set_tests_properties(${name} PROPERTIES
-        LABELS "web-integration" TIMEOUT "${timeout}"
+        LABELS "web-integration" TIMEOUT "${timeout}" COST 1000
         WORKING_DIRECTORY "${assets_directory}" RESOURCE_LOCK webfront_port_9002)
 endfunction()
 
