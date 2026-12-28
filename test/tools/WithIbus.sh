@@ -3,7 +3,7 @@
 # the user's: WithIbus.sh <engine> <command> [arguments...]. Status 77 where IBus or that engine is missing.
 set -euo pipefail
 if [[ ${1-} != --inside ]]; then
-    for tool in ibus-daemon ibus xvfb-run dbus-run-session setxkbmap; do
+    for tool in ibus-daemon ibus xvfb-run dbus-run-session setxkbmap pgrep; do
         if ! command -v "$tool" > /dev/null; then
             echo "skipped: $tool is not installed"
             exit 77
@@ -52,4 +52,25 @@ if ((kept < 5)); then
     cat "$HOME/ibus.log" >&2
     exit 1
 fi
-"$@"
+# The panel is the process that draws the candidates. Without it the keys still compose, and only the candidates are missing: a command that
+# fails is told apart from a panel that went away (#1253).
+panel() {
+    pgrep -P "$daemon" -f ibus-ui-gtk3 > /dev/null
+}
+for ((attempt = 0; attempt < 100; ++attempt)); do
+    panel && break
+    sleep 0.1
+done
+if ! panel; then
+    echo "the panel of IBus is not running before the command: no candidate can be shown" >&2
+    cat "$HOME/ibus.log" >&2
+    exit 1
+fi
+status=0
+"$@" || status=$?
+if ((status != 0 && status != 77)); then
+    if panel; then echo "the panel of IBus still runs"; else echo "the panel of IBus went away during the command: no candidate could be shown"; fi >&2
+    echo "--- the log of IBus" >&2
+    cat "$HOME/ibus.log" >&2
+fi
+exit "$status"

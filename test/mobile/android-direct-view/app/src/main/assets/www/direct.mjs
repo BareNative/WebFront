@@ -14,6 +14,24 @@ async function frameSees() {
     return (await answer).channel;
 }
 
+/** Ranges that do not start at the first byte: the engine applies the range too, to a body the application's server already cut. */
+async function ranges() {
+    const bytes = async (range, more = {}) => {
+        const answer = await fetch('/direct.mjs', {headers: {Range: range, ...more}});
+        return [answer.status, new Uint8Array(await answer.arrayBuffer())];
+    };
+    const whole = new Uint8Array(await (await fetch('/direct.mjs')).arrayBuffer());
+    const same = ([status, got], wanted, from, to) => status === wanted && String(got) === String(whole.slice(from, to));
+    return [
+        same(await bytes('bytes=100-199'), 206, 100, 200),
+        same(await bytes(`bytes=${whole.length - 10}-`), 206, whole.length - 10),
+        same(await bytes('bytes=-50'), 206, whole.length - 50),
+        same(await bytes('bytes=100-199', {'If-Range': '"stale"'}), 200, 0),
+        same(await bytes('bytes=-50', {'If-Range': '"stale"'}), 200, 0),
+        (await bytes(`bytes=${whole.length}-`))[0] === 416,
+    ].join();
+}
+
 async function observe() {
     note('taken', !('__webfrontChannel' in window));
     note('origin', location.origin);
@@ -49,6 +67,7 @@ async function observe() {
     note('frame', await frameSees());
     note('head', await fetch('/direct.mjs', {method: 'HEAD'}).then(answer => `${answer.status}:${answer.headers.get('Content-Length')}:${answer.headers.get('Content-Type')}`));
     note('range', await fetch('/direct.mjs', {headers: {Range: 'bytes=0-9'}}).then(answer => `${answer.status}:${answer.headers.get('Content-Range')}`));
+    note('ranges', await ranges());
     note('notFound', await fetch('/no-such-file').then(answer => answer.status));
 }
 

@@ -169,9 +169,9 @@ public:
         Resource answer;
         answer.status = static_cast<int>(response->status);
         for (auto& [name, value] : response->headers) {
-            // The framing of the internal connection is not the engine's business, and the engine sets the length of the body it is given:
-            // given a Content-Length too, it would merge the two ("0, 3066" for a HEAD answer, which has no body), so a HEAD answer's length is lost.
-            if (http::InternalResponse::sameField(name, "Content-Length") || http::InternalResponse::sameField(name, "Connection")
+            // The framing of the internal connection is not the engine's business, and the engine sets the length of the body it is given. The
+            // host reads the length of a HEAD answer, which has no body, and gives it to the engine as the size of an empty stream.
+            if ((http::InternalResponse::sameField(name, "Content-Length") && method != "HEAD") || http::InternalResponse::sameField(name, "Connection")
                 || http::InternalResponse::sameField(name, "Keep-Alive") || http::InternalResponse::sameField(name, "Transfer-Encoding"))
                 continue;
             answer.headers.emplace_back(name, value);
@@ -240,7 +240,7 @@ public:
                     host->openExternally(std::string(destination));
                     break;
                 }
-        } catch (...) { }
+        } catch (...) {}
         return NavigationDecision::block;
     }
 
