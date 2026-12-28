@@ -926,15 +926,15 @@ int displayTimes() {
                       }),
             "the frames did not all complete: " + engine->lastFailure());
     run.window->pumpFor(300ms);
-    const bool seen = nativerender::winstage::whyUnseen(run.window->nativeWindow(), run.window->sceneWindow()).empty();
+    const auto unseen = nativerender::winstage::whyUnseen(run.window->nativeWindow(), run.window->sceneWindow());
     capture.stop();
     require(engine->failedFrames() == 0, "a frame failed: " + engine->lastFailure());
     const std::scoped_lock lock{mutex};
     require(gpu.size() == 30, "the GPU did not time every frame");
     for (const auto& [sequence, seconds] : gpu)
         require(seconds > 0 && seconds < 1, "the GPU time of frame " + std::to_string(sequence) + " is not one of a frame: " + std::to_string(seconds) + " s");
-    if (!seen)
-        throw Skip{"no window can be seen in this session (locked screen): the display shows none of the frames"};
+    if (!unseen.empty())
+        throw Skip{unseen + ": the display shows none of the frames"};
     if (const auto why = capture.report().unavailable; !why.empty())
         throw Skip{why};
     std::cout << shown.size() << " of 30 frames were seen on the desktop, " << capture.report().missedUpdates << " updates missed\n";
