@@ -70,6 +70,8 @@ webfront_bdd_discover_tests(bdd_consumer TEST_PREFIX "Embedded." PROPERTIES TIME
 add_custom_target(check_bdd_discovery ALL
     COMMAND ${CMAKE_COMMAND} "-DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/CheckBddDiscovered.cmake"
     DEPENDS bdd_consumer VERBATIM)
+# The discovery also runs as a target of its own, which writes the file again: read it after both.
+add_dependencies(check_bdd_discovery bdd_consumer_bdd_discovery)
 
 # The video helper is known to a parent project, and its encoders' header compiles there (docs/VIDEO.md). NVENC is left out:
 # this build must not download its headers.
