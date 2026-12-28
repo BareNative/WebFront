@@ -66,6 +66,7 @@ struct Host {
     std::atomic<bool>                          drawing{false};  ///< The engine holds a frame that the presenter has not shown.
     std::atomic<int>                           quiesced{0};
     std::atomic<bool>                          busyAtQuiesce{false};
+    std::atomic<bool>                          lentAtQuiesce{false};
     std::atomic<std::uint64_t>                 shownAtQuiesce{0};
     std::jthread                               renderer;
     std::jthread                               scenario;
@@ -273,6 +274,10 @@ std::string attach() {
                                             for (int turn = 0; host->drawing && turn < 1000; ++turn)
                                                 std::this_thread::sleep_for(1ms);
                                             host->busyAtQuiesce = host->drawing || shown() != host->shownAtQuiesce;
+                                            // Read here: the system may suspend the process as soon as this returns, and the scenario then runs
+                                            // again once the application is back, with its surface.
+                                            host->lentAtQuiesce = host->session
+                                                                  && host->session->surface().snapshot().state == graphics::SurfaceState::available;
                                             ++host->quiesced;
                                         }});
     if (host->over)
@@ -353,9 +358,10 @@ void run() {
     note("left", yes(until([] {
              return host->quiesced == 1;
          })));
-    note("idle", yes(!host->busyAtQuiesce && lent.snapshot().state != graphics::SurfaceState::available));
+    note("idle", yes(!host->busyAtQuiesce && !host->lentAtQuiesce));
     std::this_thread::sleep_for(500ms);
-    note("quiet", yes(lent.snapshot().state == graphics::SurfaceState::available || shown() == host->shownAtQuiesce));
+    const bool same = shown() == host->shownAtQuiesce;  // before the state: a frame drawn since then means that the surface came back first
+    note("quiet", yes(same || lent.snapshot().state == graphics::SurfaceState::available));
     std::ofstream(directory + "/ask-return") << "?\n";
     note("returned",
          yes(until([&] {
@@ -390,12 +396,16 @@ void run() {
         host->scene->destroyed(false);
         refused = attach();
     });
-    note("remounted",
-         refused.empty() ? yes(until([] {
-                                   return host->hellos == 2 && host->proven == 2;
-                               })
-                               && draws(10) && lent.snapshot().generation > before)
-                         : refused);
+    const auto frames    = shown();
+    const bool greeted   = refused.empty() && until([] {
+                             return host->hellos == 2 && host->proven == 2;
+                           });
+    const bool remounted = greeted && draws(10) && lent.snapshot().generation > before;
+    note("remounted", refused.empty() ? yes(remounted) : refused);
+    if (!remounted)  // which of the page, its proof, the engine or the surface is missing
+        note("remount",
+             "hellos " + std::to_string(host->hellos) + ", proven " + std::to_string(host->proven) + ", frames " + std::to_string(shown() - frames)
+                 + ", generation " + std::to_string(before) + " to " + std::to_string(lent.snapshot().generation));
 
     onMain([] {
         const id           view = objc::send(host->controller, "view");

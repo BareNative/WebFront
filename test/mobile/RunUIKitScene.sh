@@ -63,6 +63,13 @@ for layout in over beside; do
     for piece in $wanted; do
         case ";$report" in *";$piece;"*) ;; *) echo "$layout, missing: $piece"; status=1 ;; esac
     done
+    case ";$report" in
+        *";remounted=yes;"*) ;;
+        *)  # what WebKit did of the second page: its process, its navigation, its resources
+            echo "$layout: WebKit in the last minute"
+            xcrun simctl spawn "$device" log show --last 60s --style compact --info \
+                --predicate 'process == "webfront_uikit_scene" AND subsystem == "com.apple.WebKit" AND category IN {"Loading", "ResourceLoading", "Process"}' 2>&1 | cut -c1-300 | tail -n 200 || true ;;
+    esac
     if [ "$layout" = over ]; then
         case ";$report" in *";blockView=page,"*) ;; *) echo "over: the block of the page is not a view of WebKit"; status=1 ;; esac
     fi
