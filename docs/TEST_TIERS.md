@@ -171,7 +171,7 @@ request into `develop` runs them according to what it changes (`.github/scripts/
 | --- | --- |
 | `ios-simulator`, `ios-life` | iOS code: a file named for it (UIKit, Swift, the simulator), code that only iOS compiles, a header that the UIKit frontend includes directly, the example's Metal engine of its scene test |
 | `android-direct-view`, `android-life` | Android code, by the same rules (Android, Gradle, the emulator; the example's Vulkan engine) |
-| both systems | An input of both: the root `CMakeLists.txt`, the toolchains, `js/core/`, `js/regions/`, `examples/life/`, the shared specs, `test/mobile/`, the unit tests that `test/mobile/CMakeLists.txt` compiles and their headers, `Platform.hpp`, the workflow |
+| both systems | An input of both: the root `CMakeLists.txt`, the toolchains, the files that pin the dependencies, `js/core/`, `js/regions/`, `examples/life/`, the shared specs, `test/mobile/`, the sources and CMake scripts that a file of `test/mobile/` names, the headers of the unit tests, `Platform.hpp`, the transport of the direct views (`weblink/ChannelTransport.hpp`, `Transport.hpp`), the workflow |
 | `android-emulator` | Any of the above for Android, or any other header of the library that is not named for a desktop engine: the unit scenarios on the emulator are the cheapest proof that the library still compiles and runs on a phone |
 
 A document never counts. A pull request that changes only desktop code, tests or tools runs no mobile job. A push to `develop`,

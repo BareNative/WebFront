@@ -9,7 +9,9 @@
 #     WEBFRONT_TARGET_IOS and the like);
 #   - a header that only that system compiles (frontend/Android*.hpp, frontend/UIKit*.hpp) includes it directly, or it is part
 #     of the example's engine that the scene test of that system draws with;
-#   - test/mobile/CMakeLists.txt compiles it, or it is a header of the unit tests, which those sources share.
+#   - a file of test/mobile/ names it (a source of test/unit/ or test/web/ that the mobile project compiles, a CMake script
+#     that a mobile script runs), or it is a header of the unit tests, which those sources share;
+#   - it pins the dependencies that every target compiles, or it is the transport of the direct views and its contract.
 #
 # `units` is the unit scenarios on the Android emulator alone, the cheapest proof that the library still compiles and runs on a
 # phone: any other header of the library, unless it is named for a desktop engine. The desktop macOS job compiles those headers
@@ -76,7 +78,14 @@ quoted_includes(ios_includes ${ios_headers})
 quoted_includes(android_includes ${android_headers})
 example_engine(MetalSceneEngine.hpp ios_engine)
 example_engine(VulkanSceneEngine.hpp android_engine)
-file(READ "${ROOT}/test/mobile/CMakeLists.txt" mobile_project)
+# What the files of test/mobile/ name: their text, searched for the name of a changed file.
+file(GLOB_RECURSE mobile_files "${ROOT}/test/mobile/CMakeLists.txt" "${ROOT}/test/mobile/*.sh" "${ROOT}/test/mobile/*.cmake" "${ROOT}/test/mobile/*.gradle")
+set(mobile_project "")
+foreach(file IN LISTS mobile_files)
+    file(READ "${file}" text)
+    string(APPEND mobile_project "${text}\n")
+endforeach()
+set(SHARED "^(cmake/(WebFrontDependencies|CPM)\\.cmake|include/webfront/weblink/(ChannelTransport|Transport)\\.hpp)$")
 
 set(ios false)
 set(android false)
@@ -88,7 +97,8 @@ foreach(path IN LISTS paths)
     endif()
     get_filename_component(name "${path}" NAME)
     string(FIND "${mobile_project}" "${name}" compiled)
-    if(path MATCHES "${BOTH}" OR (path MATCHES "^test/(unit|web)/[^/]*\\.cpp$" AND NOT compiled EQUAL -1))
+    if(path MATCHES "${BOTH}" OR path MATCHES "${SHARED}"
+       OR (path MATCHES "^(test/(unit|web)/[^/]*\\.cpp|(cmake|test/cmake)/[^/]*\\.cmake)$" AND NOT compiled EQUAL -1))
         set(ios true)
         set(android true)
         continue()

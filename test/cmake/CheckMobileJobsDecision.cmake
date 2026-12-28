@@ -66,3 +66,12 @@ expect_jobs(true true true .github/scripts/mobile-jobs.cmake)
 # A file that the pull request deleted is judged by its name.
 expect_jobs(false false true include/webfront/frontend/Removed.hpp)
 expect_jobs(true false true include/webfront/frontend/UIKitRemoved.hpp)
+# What pins the dependencies of every target, the transport of the direct views, and the CMake scripts that the mobile
+# scripts and projects name.
+expect_jobs(true true true cmake/WebFrontDependencies.cmake)
+expect_jobs(true true true cmake/CPM.cmake)
+expect_jobs(true true true include/webfront/weblink/ChannelTransport.hpp)
+expect_jobs(true true true include/webfront/weblink/Transport.hpp)
+expect_jobs(true true true test/cmake/PrepareDirectSuite.cmake)
+expect_jobs(true true true cmake/WebFrontMcpView.cmake)
+expect_jobs(false false false test/cmake/CheckChangelogFormat.cmake cmake/WebFrontBdd.cmake)
