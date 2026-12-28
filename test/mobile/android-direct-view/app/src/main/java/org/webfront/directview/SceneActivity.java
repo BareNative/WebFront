@@ -33,45 +33,57 @@ public class SceneActivity extends Activity {
     private static native void start(WebFrontScene scene, String root, String directory, boolean beside, boolean regions);
     private static native void pause(boolean paused, int sceneX, int sceneY, int pageX, int pageY);
 
-    private BroadcastReceiver orders;
+    // Of the process, not of an activity: an order sent while a rotation recreates the activity would find no receiver, and be lost.
+    private static BroadcastReceiver orders;
+    private static SceneActivity current;
+
+    private WebFrontScene scene;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         final boolean texture = getIntent().getBooleanExtra("texture", false);
-        final WebFrontScene scene = new WebFrontScene(this, new WebFrontView(this), texture ? WebFrontScene.TEXTURE_VIEW : WebFrontScene.SURFACE_VIEW);
+        scene = new WebFrontScene(this, new WebFrontView(this), texture ? WebFrontScene.TEXTURE_VIEW : WebFrontScene.SURFACE_VIEW);
         setContentView(scene.view());
-        // What the system does to a surface without the activity leaving the screen, and a scene that stands still to be photographed.
-        orders = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                final String order = intent.getStringExtra("order");
-                if ("hide".equals(order)) {
-                    scene.sceneView().setVisibility(View.GONE);
-                } else if ("show".equals(order)) {
-                    scene.sceneView().setVisibility(View.VISIBLE);
-                } else if ("page-second".equals(order)) {
-                    fingers(false);
-                } else if ("page-first".equals(order)) {
-                    fingers(true);
-                } else if ("finish".equals(order)) {
-                    finish();
-                } else if ("hover-page".equals(order)) {
-                    hover(true);
-                } else if ("hover-scene".equals(order)) {
-                    hover(false);
-                } else {
-                    final int[] at = new int[2], page = new int[2];
-                    scene.sceneView().getLocationOnScreen(at);
-                    scene.page().view().getLocationOnScreen(page);
-                    pause("still".equals(order), at[0], at[1], page[0] + scene.page().view().getWidth() / 2, page[1] + scene.page().view().getHeight() / 2);
+        current = this;
+        if (orders == null) {
+            orders = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (current != null) {
+                        current.obey(intent.getStringExtra("order"));
+                    }
                 }
-            }
-        };
-        registerReceiver(orders, new IntentFilter("org.webfront.scene.ORDER"), Context.RECEIVER_EXPORTED);
+            };
+            getApplicationContext().registerReceiver(orders, new IntentFilter("org.webfront.scene.ORDER"), Context.RECEIVER_EXPORTED);
+        }
         start(scene, MainActivity.copyPages(this).getAbsolutePath(), getFilesDir().getAbsolutePath(), getIntent().getBooleanExtra("beside", false),
             getIntent().getBooleanExtra("regions", false));
+    }
+
+    /** What the system does to a surface without the activity leaving the screen, and a scene that stands still to be photographed. */
+    private void obey(String order) {
+        if ("hide".equals(order)) {
+            scene.sceneView().setVisibility(View.GONE);
+        } else if ("show".equals(order)) {
+            scene.sceneView().setVisibility(View.VISIBLE);
+        } else if ("page-second".equals(order)) {
+            fingers(false);
+        } else if ("page-first".equals(order)) {
+            fingers(true);
+        } else if ("finish".equals(order)) {
+            finish();
+        } else if ("hover-page".equals(order)) {
+            hover(true);
+        } else if ("hover-scene".equals(order)) {
+            hover(false);
+        } else {
+            final int[] at = new int[2], page = new int[2];
+            scene.sceneView().getLocationOnScreen(at);
+            scene.page().view().getLocationOnScreen(page);
+            pause("still".equals(order), at[0], at[1], page[0] + scene.page().view().getWidth() / 2, page[1] + scene.page().view().getHeight() / 2);
+        }
     }
 
     /**
@@ -129,7 +141,9 @@ public class SceneActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        unregisterReceiver(orders);
+        if (current == this) {
+            current = null;
+        }
         super.onDestroy();
     }
 }
