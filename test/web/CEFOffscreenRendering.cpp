@@ -5,7 +5,8 @@
 // WebFront — tests/web
 // Role: What a windowless view gives to compose: premultiplied colours at several scales, drop-down lists, sizes and losses.
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: requires WEBFRONT_EMBED_CEF and a display; images painted in memory (no GPU), one program runs every step in order
+// LLM: requires WEBFRONT_EMBED_CEF and a display; images painted in memory (no GPU), or shared with the argument "shared" (macOS); one program runs every step
+// in order
 
 #include "OffscreenFixture.hpp"
 #include <webfront/components/graphics/Session.hpp>
@@ -28,7 +29,7 @@ using namespace offscreentest;
 using App = webfront::BasicWF<webfront::NetProvider, webfront::fs::Multi<webfront::fs::NativeDebugFS, webfront::fs::IndexFS>>;
 
 /// The reference page, in CSS pixels. Its background is transparent: what is not painted must stay (0, 0, 0, 0).
-constexpr const char* page = R"html(<!DOCTYPE html>
+constexpr const char* pageHtml = R"html(<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>reference</title>
 <style>
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}
@@ -49,7 +50,7 @@ webFront.ready.then(() => webFront.cppFunction("ref.ready")());
 
 struct Colour {
     int  red, green, blue, alpha;
-    bool near(const Colour& other, int tolerance) const {
+    bool closeTo(const Colour& other, int tolerance) const {
         return std::abs(red - other.red) <= tolerance && std::abs(green - other.green) <= tolerance && std::abs(blue - other.blue) <= tolerance
                && std::abs(alpha - other.alpha) <= tolerance;
     }
@@ -62,7 +63,7 @@ Colour pixel(const Pixels& texture, std::uint32_t x, std::uint32_t y) {
     return {at[2], at[1], at[0], at[3]};
 }
 
-int run() {
+int run(bool shared) {
     struct Folder {
         std::filesystem::path path = std::filesystem::temp_directory_path() / ("webfront-cef-rendering-" + std::to_string(::getpid()));
         ~Folder() {
@@ -72,7 +73,7 @@ int run() {
     } folder;
     const auto root = folder.path / "page";
     std::filesystem::create_directories(root);
-    std::ofstream(root / "index.html") << page;
+    std::ofstream(root / "index.html") << pageHtml;
 
     App                    app(webfront::WebFrontConfig{.port = "0", .documentRoot = root});
     std::mutex             mutex;
@@ -107,15 +108,17 @@ int run() {
                                                               [&loop] {
                                                                   loop.wake();
                                                               },
-                                                          .profile = folder.path / "profile"});
-    const std::string           origin = "http://127.0.0.1:" + std::string(app.port());
-    graphics::UiTextureExchange exchange{std::make_shared<PixelFactory>(), {.composition = graphics::Composition::uiTextureUpload}};
+                                                          .profile     = folder.path / "profile",
+                                                          .accelerated = shared});
+    const auto                  composition = shared ? graphics::Composition::uiTexture : graphics::Composition::uiTextureUpload;
+    const std::string           origin      = "http://127.0.0.1:" + std::string(app.port());
+    graphics::UiTextureExchange exchange{textures(shared), {.composition = composition}};
     auto       container = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, exchange, webfront::detail::BoundContentPolicy{origin + "/", {}});
     const auto attach    = [&] {
         auto session = graphics::Session::attach(
             loop.runtime->executor(),
             container,
-            {.capabilities = {.preferred = {graphics::Composition::uiTextureUpload, graphics::Presentation::nativeTarget, graphics::InputRouting::page}},
+            {.capabilities = {.preferred = {composition, graphics::Presentation::nativeTarget, graphics::InputRouting::page}},
              .url          = origin + "/index.html",
              .proofs       = app.viewProofs()});
         require(session.has_value(), session ? "" : session.error().message);
@@ -140,12 +143,20 @@ int run() {
                 const auto  frame   = exchange.acquire();
                 const auto* texture = frame ? static_cast<const Pixels*>(frame->page()) : nullptr;
                 return texture && frame->size() == graphics::UiSize{pixelsOf(width * scale), pixelsOf(height * scale)}
-                       && pixel(*texture, pixelsOf(28 * scale), pixelsOf(28 * scale)).near({0x10, 0xc0, 0x80, 255}, 2);
+                       && pixel(*texture, pixelsOf(28 * scale), pixelsOf(28 * scale)).closeTo({0x10, 0xc0, 0x80, 255}, 2);
             },
             20s);
     };
 
     auto session = attach();
+    if (shared) {
+        surface(1.0);
+        require(loop.until([&] {
+            return container->sharedImagesProof() != graphics::UiProofState::pending;
+        }),
+                "the proof of the shared images did not end");
+        require(container->sharedImagesProof() == graphics::UiProofState::confirmed, "the shared images were refused: " + container->sharedImagesRefusal());
+    }
     // Premultiplied sRGB as the page paints it, with no second conversion, at several scales.
     for (const double scale : {1.0, 1.25, 2.0}) {
         surface(scale);
@@ -159,7 +170,7 @@ int run() {
         const auto& texture = *static_cast<const Pixels*>(frame->page());
         const auto  expect  = [&](double x, double y, Colour wanted, const char* what) {
             const auto got = pixel(texture, pixelsOf(x * scale), pixelsOf(y * scale));
-            require(got.near(wanted, 2), std::string(what) + " at scale " + std::to_string(scale) + ": " + text(got) + ", wanted " + text(wanted));
+            require(got.closeTo(wanted, 2), std::string(what) + " at scale " + std::to_string(scale) + ": " + text(got) + ", wanted " + text(wanted));
         };
         expect(28, 28, {0x10, 0xc0, 0x80, 255}, "the opaque block");
         expect(76, 28, {128, 128, 128, 255}, "the grey block");  // 0x80 stays 0x80: no colour space conversion
@@ -214,17 +225,17 @@ int run() {
             const auto& list  = *static_cast<const Pixels*>(frame->popup());
             require(list.size == area.size, "the list's image has not the size of its place");
             require(pixel(list, list.size.width / 2, list.size.height / 2).alpha == 255, "the list is not opaque");
-            const auto near = [&](double got, double wanted, const char* what) {
+            const auto within = [&](double got, double wanted, const char* what) {
                 require(std::abs(got - wanted * scale) <= 6 * scale,
                         std::string("the list's ") + what + " is " + std::to_string(got) + " at scale " + std::to_string(scale));
             };
-            near(area.x, 8, "left");
-            near(area.y, 138, "top");  // under the control
-            near(area.size.width, 140, "width");
+            within(area.x, 8, "left");
+            within(area.y, 138, "top");  // under the control
+            within(area.size.width, 140, "width");
         }
         // The engine loses its device with the list open: the list is painted again, not only the page.
         const auto copied = exchange.statistics().copies;
-        exchange.replaceFactory(std::make_shared<PixelFactory>());
+        exchange.replaceFactory(textures(shared));
         require(loop.until([&] {
             const auto frame = exchange.acquire();
             return exchange.statistics().copies > copied && frame && frame->page() && frame->popup();
@@ -282,7 +293,7 @@ int run() {
 
     // The engine lost its device: a new factory, and the view is asked to paint again.
     const auto before = exchange.statistics().copies;
-    exchange.replaceFactory(std::make_shared<PixelFactory>());
+    exchange.replaceFactory(textures(shared));
     require(loop.until([&] {
         return exchange.statistics().copies > before;
     }),
@@ -361,10 +372,10 @@ int run() {
 }
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     try {
         webfront::cef::initialize();
-        return run();
+        return run(argc > 1 && std::string_view(argv[1]) == "shared");
     } catch (const webfront::cef::CEFSubprocessExit& exit) {
         return exit.exit_code();
     } catch (const std::exception& error) {

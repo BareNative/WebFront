@@ -177,6 +177,42 @@ Under Xvfb, CI runs the uploaded path and the refusal of shared images on a soft
 (`NativeRenderingInterfaceUpload`, `NativeRenderingInterfaceFallback`). Other drivers and compositors are untested; no
 latency or cost is judged by the run; see [the measures](INTERFACE_TEXTURE.md#measures).
 
+### On macOS
+
+With CEF, the same name builds an application bundle whose Metal engine composes the page over the scene and presents the image into the
+`CAMetalLayer` of its window (`MacInterfaceComposition.cpp`, `MetalInterfaceOverlay.hpp`). Its options are `--cpu`, `--fallback`, `--block`,
+`--animated`, `--resize`, `--popup`, `--kill-gpu-process`, `--seconds` and `--capture`, as above, and `--no-acceleration`, which starts the
+browser without its GPU: shared images are then refused with that reason, and `--fallback` takes the CPU path.
+
+```bash
+./examples/WebFrontNativeInterface.app/Contents/MacOS/WebFrontNativeInterface --block --popup --resize
+```
+
+Observed on an Apple M2 (macOS 27.2.1, scale 2), with the validation layer of Metal and no error from it: both paths, 60 frames a second, no
+copy while the page is still, 42 frames presented during 0.7 s of held JavaScript, and images again after CEF's GPU process was killed. The
+window gives its mouse and keyboard to the page; `--popup` goes through them with events posted to the application. The
+image that is checked is the one given to the window, read back, not a capture of the screen. The four `NativeRenderingInterface*` cases of
+CTest run it by hand: CI does not build CEF on macOS. The input method, the measures and the loss of the device belong to the Linux program.
+
+### On Windows
+
+With CEF and the Vulkan SDK, the same name builds a program whose Vulkan engine, that of Linux, composes the page over the scene and presents the
+image into its window (`WinInterfaceComposition.cpp`, `VulkanD3D11Texture.hpp`). Its options are those of macOS, and `--lose-device` as on Linux.
+
+```powershell
+.\examples\WebFrontNativeInterface.exe --block --popup --resize
+```
+
+Observed on a GeForce RTX 4060 Ti (Windows 11, driver 617.42, scale 1), with the Vulkan validation layer and no error from it: both paths, no copy
+while the page is still, 60 frames a second, 42 and 43 frames presented during 0.7 s of held JavaScript, the drop-down list, a new window size,
+another device after a loss, and images again after CEF's GPU process was killed. Another scale was not tried. Earlier that day the desktop itself
+composed 21.6 images a second, probably because the display was asleep, and the engine followed: `--block` therefore compares the frames with the
+pace measured before it, which a presentation that stops with the page fails.
+The same was observed on an Intel Iris Plus 655 (Windows 11, driver 31.0.101.2146, scale 1, screen at 120 Hz), also without a validation error:
+60 frames a second, 42 and 43 during the held JavaScript, in three runs of each case.
+The image that is checked is the one given to the window, read back. The five `NativeRenderingInterface*` cases
+of CTest run it by hand: CI does not build CEF on Windows.
+
 ## What is verified
 
 `test/unit/NativeRenderingTests.cpp`, without a GPU: the reproducible frames, the validation of the commands, the coalescing of

@@ -209,4 +209,28 @@ kernel void glass(device uint* pixels [[buffer(0)]], constant Panel& panel [[buf
 }
 )msl";
 
+/// The interface texture over the image (InterfaceCompose.comp): out = ui + scene * (1 - ui.alpha), the interface being premultiplied.
+/// Its entry point is `interface_`: the image in buffer 0, `Target` in buffer 1, the interface in texture 0.
+inline constexpr std::string_view interfaceShader = R"msl(#include <metal_stdlib>
+using namespace metal;
+
+struct Target {
+    uint2 size;    // of the buffer, in pixels
+    int2  origin;  // of the texture in the buffer: a popup is not at the top left
+};
+
+kernel void interface_(device uint* pixels [[buffer(0)]], constant Target& target [[buffer(1)]], texture2d<float, access::read> ui [[texture(0)]],
+                       uint2 at [[thread_position_in_grid]]) {
+    // An interface of another size than the target is composed unscaled; what falls outside either one is left as it is.
+    int2 texel = int2(at) - target.origin;
+    if (any(at >= target.size) || any(texel < int2(0)) || any(texel >= int2(ui.get_width(), ui.get_height())))
+        return;
+    float4 over  = ui.read(uint2(texel));
+    uint   index = at.y * target.size.x + at.x;
+    float4 under = unpack_unorm4x8_to_float(pixels[index]).zyxw;
+    float4 both  = over + under * (1.0 - over.a);
+    pixels[index] = pack_float_to_unorm4x8(float4(both.bgr, 1.0));
+}
+)msl";
+
 }  // namespace nativerender::metal

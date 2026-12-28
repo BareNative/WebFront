@@ -345,9 +345,11 @@ inline void initialize() {
     // Set environment variables BEFORE any CEF operations
     setKeychainEnvironment();
     #ifdef __APPLE__
-    // Load the CEF framework library at runtime - required on macOS
-    CefScopedLibraryLoader library_loader;
-    if (!library_loader.LoadInMain()) {
+    // Load the CEF framework library at runtime - required on macOS. Never unloaded: CEF is used after this returns, and its
+    // code may still run while the process ends.
+    static auto* const library_loader = new CefScopedLibraryLoader;
+    static const bool  library_loaded = library_loader->LoadInMain();
+    if (!library_loaded) {
         throw CEFInitializationError("Failed to load CEF framework library");
     }
     #endif

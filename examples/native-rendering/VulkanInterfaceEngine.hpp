@@ -3,15 +3,16 @@
 // Created: 2026-12-17
 //
 // WebFront — examples
-// Role: Draws the Boing Ball, composes the interface texture over it on the GPU and presents both into an X11 window (Linux).
+// Role: Draws the Boing Ball, composes the interface texture over it on the GPU and presents both into a window: X11 on Linux, Win32.
 // Thread: worker-safe | Alloc: unrestricted
 // LLM: docs/NATIVE_RENDERING_EXAMPLE.md; copies on the interface thread, submit() on the engine's; one frame at a time: a
-// texture is read only until its fence signalled, and a lent DMA-BUF only until copy() returns
+// texture is read only until its fence signalled, and a lent DMA-BUF or D3D11 texture only until copy() returns
 
 #pragma once
 
 #include "BoingShaderSpirv.hpp"
 #include "Engine.hpp"
+#include "InterfaceCapture.hpp"
 #include "InterfaceComposeSpirv.hpp"
 #include <webfront/components/graphics/UiTexture.hpp>
 
@@ -19,6 +20,7 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <format>
@@ -27,14 +29,18 @@
 #include <string>
 #include <vector>
 
-#include <linux/dma-buf.h>
-#include <poll.h>
-#include <sys/ioctl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#include <X11/Xlib.h>
-#define VK_USE_PLATFORM_XLIB_KHR
-#include <vulkan/vulkan.h>
+#ifdef _WIN32
+    #include "VulkanD3D11Texture.hpp"
+#else
+    #include <linux/dma-buf.h>
+    #include <poll.h>
+    #include <sys/ioctl.h>
+    #include <sys/stat.h>
+    #include <unistd.h>
+    #include <X11/Xlib.h>
+    #define VK_USE_PLATFORM_XLIB_KHR
+    #include <vulkan/vulkan.h>
+#endif
 
 // The members a Vulkan structure does not name here are meant to be zero.
 #if defined(__GNUC__)
@@ -43,6 +49,9 @@
 
 namespace nativerender {
 
+#ifdef _WIN32
+using VulkanInterfaceDevice = VulkanD3D11Device;
+#else
 /// The device the scene, the copies of the interface and the composition share. Textures keep it alive.
 class VulkanInterfaceDevice {
 public:
@@ -173,6 +182,7 @@ public:
         return UINT32_MAX;
     }
 };
+#endif
 
 namespace detail {
 
@@ -282,9 +292,13 @@ struct Commands {
     }
 };
 
+#ifdef _WIN32
+using InterfaceTexture        = VulkanD3D11Texture;
+using InterfaceTextureFactory = VulkanD3D11TextureFactory;
+#else
 /// Waits for the implicit write fence of a DMA-BUF: nothing may read the image before. Empty when it may, else why not.
 inline std::string awaitWriter(int fd) {
-#if defined(DMA_BUF_IOCTL_EXPORT_SYNC_FILE)
+    #if defined(DMA_BUF_IOCTL_EXPORT_SYNC_FILE)
     dma_buf_export_sync_file request{};
     request.flags = DMA_BUF_SYNC_READ;  // what a reader must wait for
     request.fd    = -1;
@@ -295,10 +309,10 @@ inline std::string awaitWriter(int fd) {
     const bool ready  = polled == 1 && waited.revents == POLLIN;  // a fence in error reports POLLERR
     close(request.fd);
     return ready ? std::string{} : "the writer of the DMA-BUF did not finish";
-#else
+    #else
     static_cast<void>(fd);
     return "this build cannot ask a DMA-BUF for the fence of its writer";
-#endif
+    #endif
 }
 
 /// The interface texture: filled from pixels in memory or from a lent DMA-BUF, then sampled by the composition.
@@ -636,20 +650,11 @@ public:
         return device->lost;
     }
 };
+#endif
 
 }  // namespace detail
 
-/// The pixels of a composed frame and of its scene alone, B, G, R, A, to check the composition.
-struct ComposedCapture {
-    std::uint32_t              width{0};
-    std::uint32_t              height{0};
-    std::vector<std::uint32_t> composed;
-    std::vector<std::uint32_t> scene;
-    webfront::graphics::UiSize interface{};
-    webfront::graphics::UiRect popup{};  ///< Where a drop-down list was composed; empty without one.
-};
-
-/// The engine of the example: scene and interface in one GPU frame. The `target` of submit() is the X11 window it was opened
+/// The engine of the example: scene and interface in one GPU frame. The `target` of submit() is the window it was opened
 /// on, which the engine presents into itself (`Presentation::nativeTarget`).
 class VulkanInterfaceEngine final : public TargetEngine {
 public:
@@ -719,9 +724,9 @@ public:
         return vkAllocateDescriptorSets(device->handle, &allocation, descriptorSets.data()) == VK_SUCCESS ? std::string{} : "no descriptor set";
     }
     /// The interface to compose; empty, the scene is presented alone.
-    void compose(std::optional<webfront::graphics::UiTextureExchange> interface) {
+    void compose(std::optional<webfront::graphics::UiTextureExchange> overlaid) {
         const std::scoped_lock lock{mutex};
-        exchange = std::move(interface);
+        exchange = std::move(overlaid);
     }
     /// Keeps a copy of the next frames that composed an interface, for capture().
     void keepCaptures(bool keep) noexcept {
@@ -877,16 +882,16 @@ private:
             const std::scoped_lock lock{mutex};
             source = exchange;
         }
-        std::optional<webfront::graphics::UiFrame> interface;
+        std::optional<webfront::graphics::UiFrame> overlaid;
         if (source)
             if (auto latest = source->acquire(); latest && latest->validity() != webfront::graphics::UiValidity::stale)
-                interface.emplace(std::move(*latest));
-        if (interface)
-            composedImage = interface->id().number;
-        const auto* texture = interface ? static_cast<const detail::InterfaceTexture*>(interface->page()) : nullptr;
+                overlaid.emplace(std::move(*latest));
+        if (overlaid)
+            composedImage = overlaid->id().number;
+        const auto* texture = overlaid ? static_cast<const detail::InterfaceTexture*>(overlaid->page()) : nullptr;
 
-        const auto* popup = interface ? static_cast<const detail::InterfaceTexture*>(interface->popup()) : nullptr;
-        const auto  place = popup ? interface->popupRect() : webfront::graphics::UiRect{};
+        const auto* popup = overlaid ? static_cast<const detail::InterfaceTexture*>(overlaid->popup()) : nullptr;
+        const auto  place = popup ? overlaid->popupRect() : webfront::graphics::UiRect{};
 
         describe(descriptorSets[0], texture);
         describe(descriptorSets[1], popup);
@@ -961,16 +966,16 @@ private:
         drawn = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         if (keep) {
             const std::scoped_lock lock{mutex};
-            last.width     = width;
-            last.height    = height;
-            last.interface = interface->size();
-            last.popup     = place;
+            last.width         = width;
+            last.height        = height;
+            last.interfaceSize = overlaid->size();
+            last.popup         = place;
             last.composed.assign(static_cast<const std::uint32_t*>(composedCopy.mapped),
                                  static_cast<const std::uint32_t*>(composedCopy.mapped) + std::size_t{width} * height);
             last.scene.assign(static_cast<const std::uint32_t*>(sceneCopy.mapped),
                               static_cast<const std::uint32_t*>(sceneCopy.mapped) + std::size_t{width} * height);
         }
-        interface.reset();  // the GPU is done with the texture
+        overlaid.reset();  // the GPU is done with the texture
         VkPresentInfoKHR present{.sType              = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
                                  .waitSemaphoreCount = 1,
                                  .pWaitSemaphores    = &rendered[at],

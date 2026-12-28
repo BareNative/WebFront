@@ -16,6 +16,7 @@
 
 // After CEF's headers: Xlib.h, which the engine includes, defines names they use.
 #include "ChildProcesses.hpp"
+#include "InterfaceCapture.hpp"
 #include "InterfaceMeasure.hpp"
 #include "InterfacePage.hpp"
 #include "Presenter.hpp"
@@ -141,48 +142,6 @@ struct Window {
         }
     }
 };
-
-/// Compares the last composed frame with what source-over of a premultiplied interface must give at three places.
-bool checkCapture(const ComposedCapture& capture) {
-    if (capture.composed.empty() || capture.width < 200 || capture.height < 200) {
-        std::cerr << "no composed frame was captured\n";
-        return false;
-    }
-    const auto at = [&](const std::vector<std::uint32_t>& pixels, std::uint32_t x, std::uint32_t y) {
-        return pixels[std::size_t{y} * capture.width + x];
-    };
-    const auto near = [](std::uint32_t a, std::uint32_t b) {
-        for (int shift = 0; shift < 24; shift += 8)
-            if (std::abs(static_cast<int>((a >> shift) & 0xff) - static_cast<int>((b >> shift) & 0xff)) > 3)
-                return false;
-        return true;
-    };
-    bool       good  = true;
-    const auto check = [&](bool value, const char* what, std::uint32_t got) {
-        if (!value) {
-            std::fprintf(stderr, "capture: %s (got %08x)\n", what, got);
-            good = false;
-        }
-    };
-    // B, G, R, A in memory: 0xAARRGGBB as a little-endian word.
-    check(near(at(capture.composed, 32, 32), 0xff10c080), "the opaque block of the page does not cover the scene", at(capture.composed, 32, 32));
-    const auto under = at(capture.scene, 32, 120);
-    const auto half  = 0xff000000U | (((under & 0xfefefe) >> 1) + 0x808080);
-    check(near(at(capture.composed, 32, 120), half), "the half-transparent block is not mixed with the scene", at(capture.composed, 32, 120));
-    const auto x = capture.width - 40, y = capture.height - 40;
-    check(near(at(capture.composed, x, y), at(capture.scene, x, y)), "the scene does not show through the transparent page", at(capture.composed, x, y));
-    return good;
-}
-
-bool writePpm(const std::string& path, const ComposedCapture& capture) {
-    std::ofstream file(path, std::ios::binary);
-    file << "P6\n" << capture.width << ' ' << capture.height << "\n255\n";
-    for (const auto pixel : capture.composed) {
-        const char colour[3]{static_cast<char>(pixel >> 16), static_cast<char>(pixel >> 8), static_cast<char>(pixel)};
-        file.write(colour, 3);
-    }
-    return static_cast<bool>(file);
-}
 
 /// Types into the page through the input method of the system and checks what arrives, and where its candidates appear. The input
 /// method is the one the environment runs: `table` expects IBus with the Cangjie 5 table, `compose` a layout with dead keys.
@@ -962,7 +921,7 @@ int run(const Options& options) {
         const auto grown = [&] {
             const auto last = engine->capture();
             return last.width == static_cast<std::uint32_t>(options.width + 160) && last.height == static_cast<std::uint32_t>(options.height + 90)
-                   && last.interface == graphics::UiSize{last.width, last.height};
+                   && last.interfaceSize == graphics::UiSize{last.width, last.height};
         };
         if (!loop.until(grown, 5s)) {
             std::cerr << "the frames did not follow the window's new size\n";

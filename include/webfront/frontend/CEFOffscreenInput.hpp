@@ -39,7 +39,7 @@ struct KeyModifiers {
 struct KeyInput {
     bool         down{true};
     int          code{0};        ///< The Windows virtual key code, which the DOM's `key` and `code` come from.
-    int          nativeCode{0};  ///< The system's own code of the key; 0 when unknown.
+    int          nativeCode{0};  ///< The system's own code of the key; 0 when unknown: macOS, which knows no other, is given that of `code`.
     char32_t     character{0};   ///< What the key types, 0 for none: given with the press.
     KeyModifiers modifiers{};
 };
@@ -59,6 +59,88 @@ enum class CursorShape : std::uint8_t {
 };
 
 namespace detail {
+
+    #ifdef __APPLE__
+/// CEF makes an NSEvent of a key on macOS, where `key` and `code` come from the key's own code and its character, not from the
+/// Windows code: those of `code` on an ANSI keyboard. The character is the one AppKit gives to a key that types none.
+struct MacKey {
+    int      code{0x7f};  ///< No key has this one.
+    char16_t character{0};
+};
+[[nodiscard]] constexpr MacKey macKey(int code) noexcept {
+    constexpr std::array<int, 26> letters{0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6};
+    constexpr std::array<int, 10> digits{29, 18, 19, 20, 21, 23, 22, 26, 28, 25};
+    constexpr std::array<int, 12> functions{122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111};
+    if (code >= 'A' && code <= 'Z')
+        return {letters[static_cast<std::size_t>(code - 'A')]};
+    if (code >= '0' && code <= '9')
+        return {digits[static_cast<std::size_t>(code - '0')]};
+    if (code >= 0x70 && code <= 0x7b)
+        return {functions[static_cast<std::size_t>(code - 0x70)], static_cast<char16_t>(0xf704 + code - 0x70)};
+    switch (code) {
+        case 0x08:
+            return {51, 0x7f};     // backspace
+        case 0x09:
+            return {48, 0x09};     // tab
+        case 0x0d:
+            return {36, 0x0d};     // enter
+        case 0x10:
+            return {56};           // shift
+        case 0x11:
+            return {59};           // control
+        case 0x12:
+            return {58};           // alt
+        case 0x1b:
+            return {53, 0x1b};     // escape
+        case 0x20:
+            return {49, 0x20};     // space
+        case 0x21:
+            return {116, 0xf72c};  // page up
+        case 0x22:
+            return {121, 0xf72d};  // page down
+        case 0x23:
+            return {119, 0xf72b};  // end
+        case 0x24:
+            return {115, 0xf729};  // home
+        case 0x25:
+            return {123, 0xf702};  // left
+        case 0x26:
+            return {126, 0xf700};  // up
+        case 0x27:
+            return {124, 0xf703};  // right
+        case 0x28:
+            return {125, 0xf701};  // down
+        case 0x2e:
+            return {117, 0xf728};  // delete
+        case 0x5b:
+            return {55};           // command
+        case 0xba:
+            return {41};           // ;
+        case 0xbb:
+            return {24};           // =
+        case 0xbc:
+            return {43};           // ,
+        case 0xbd:
+            return {27};           // -
+        case 0xbe:
+            return {47};           // .
+        case 0xbf:
+            return {44};           // /
+        case 0xc0:
+            return {50};           // `
+        case 0xdb:
+            return {33};           // [
+        case 0xdc:
+            return {42};           // backslash
+        case 0xdd:
+            return {30};           // ]
+        case 0xde:
+            return {39};           // '
+        default:
+            return {};
+    }
+}
+    #endif
 
 /// What a view was told of its inputs, and what it holds: buttons, contacts, a drag of the page's own.
 class OffscreenInput {
@@ -104,7 +186,14 @@ public:
         const bool single      = input.character <= 0xffff;
         const auto character   = single ? static_cast<char16_t>(input.character) : char16_t{0};
         event.character = event.unmodified_character = character;
-        event.type                                   = input.down ? KEYEVENT_RAWKEYDOWN : KEYEVENT_KEYUP;
+    #ifdef __APPLE__
+        const auto mac = macKey(input.code);
+        if (input.nativeCode == 0)
+            event.native_key_code = mac.code;
+        if (input.character == 0)
+            event.character = event.unmodified_character = mac.character;
+    #endif
+        event.type = input.down ? KEYEVENT_RAWKEYDOWN : KEYEVENT_KEYUP;
         host->SendKeyEvent(event);
         // A key that types sends its character apart; with a command key it types nothing.
         if (!input.down || input.character == 0 || input.modifiers.meta || (input.modifiers.control && !input.modifiers.altGraph))

@@ -6,7 +6,7 @@ own scene, with its own GPU device and at its own rate, into a surface of a host
 SDK, JNI, UIKit nor CEF.
 
 **What this delivers is the contract and its first desktop adapters** (Linux, macOS and Windows, #901), not a port to every host: the desktop
-adapters route inputs by regions over a proven overlay, which the public API of macOS does not allow today (#902), the [interface texture](INTERFACE_TEXTURE.md) of a windowless CEF view is supported on one Linux configuration, with uploaded pixels elsewhere on Linux (#903), Android and iOS have an adapter each, run on an emulator and on a simulator only ([Android](ANDROID.md#a-native-scene-with-the-page), [iOS](IOS.md#a-native-scene-with-the-page), #904), and the displayed
+adapters route inputs by regions over a proven overlay, which the public API of macOS does not allow today (#902), the [interface texture](INTERFACE_TEXTURE.md) of a windowless CEF view is supported on one Linux configuration and on one Apple M2, with uploaded pixels elsewhere on Linux (#903), Android and iOS have an adapter each, run on an emulator and on a simulator only ([Android](ANDROID.md#a-native-scene-with-the-page), [iOS](IOS.md#a-native-scene-with-the-page), #904), and the displayed
 rate was measured up to 120 Hz on Windows and on 60 Hz screens elsewhere ([matrix](NATIVE_RENDERING_MATRIX.md#displayed-cadence-and-latency)). See [what is verified](#what-is-verified).
 
 The application side, with an engine thread, commands and telemetry, is the [native rendering example](NATIVE_RENDERING_EXAMPLE.md).
@@ -444,8 +444,8 @@ CEF is a last resort: see [before you choose it](INTERFACE_TEXTURE.md#before-you
 that the application asks for by name, with an exchange of that composition:
 
 - `Composition::uiTextureUpload`: the page is painted in memory and the engine uploads the pixels;
-- `Composition::uiTexture` (Linux, Wayland session): the runtime is started with `OffscreenSettings::accelerated`, the browser lends each
-  image as a DMA-BUF during `OnAcceleratedPaint` and the engine copies it before the call returns; nothing of it, a
+- `Composition::uiTexture` (Linux on a Wayland session, macOS): the runtime is started with `OffscreenSettings::accelerated`, the browser lends each
+  image as a DMA-BUF or an IOSurface during `OnAcceleratedPaint` and the engine copies it before the call returns; nothing of it, a
   descriptor included, is kept. Where the browser paints in memory after all (no accelerated painting), or the engine
   cannot import the image (another GPU, a layout it cannot read), the view offers nothing and `failure()` says why. The
   adapter never changes path by itself: the application that lists the CPU path detaches and asks for it.
@@ -487,16 +487,17 @@ What is supported, what it costs and when to choose a texture: [INTERFACE_TEXTUR
 | Linux, X11 session or XWayland platform for CEF, DMA-BUF to Vulkan | **refused**: the images name no layout (`DRM_FORMAT_MOD_INVALID`, [observed](CEF_OFFSCREEN.md#why-ozone-x11-is-refused)) | no offer, with that reason (`CEFOffscreen-x11`) |
 | Linux, Wayland, NVIDIA or Intel drivers | **untested** (no hardware) | the offer, **provisional** until the proof below; a refused proof gives no image and the cause |
 | Linux, two GPUs | **untested** (one physical GPU) | the same; a GPU and a software device were tried in their place: refused at import, with that cause (`NativeRenderingInterfaceSharedRefused`) |
-| Windows, D3D11 shared handle to Vulkan | **untested** (no hardware to qualify it) | no offer: the handle is not read |
-| macOS, IOSurface to Metal | **untested** (same) | no offer: the handle is not read |
+| Windows, D3D11 shared handle to Vulkan, NVIDIA GeForce RTX 4060 Ti and Intel Iris Plus 655 | **supported** ([example](NATIVE_RENDERING_EXAMPLE.md#on-windows), `CEFOffscreen-shared`, `CEFOffscreenRendering-shared`; run by hand, CI does not build CEF on Windows) | the offer, **provisional** until the proof below |
+| Windows, another GPU or two GPUs | **untested** (one physical GPU in each machine) | the same; an engine on another adapter, here the software one, is refused at import with that cause (`CEFOffscreen-elsewhere`) |
+| macOS, IOSurface to Metal, Apple M2 | **supported** ([example](NATIVE_RENDERING_EXAMPLE.md#on-macos), `CEFOffscreen-shared`, `CEFOffscreenRendering-shared`; run by hand, CI does not build CEF on macOS) | the offer; another GPU is **untested** and provisional until the proof below |
 
 **The proof (#1075).** The offer of `uiTexture` is provisional until a 64 x 64 test image of four colours, painted by a small
 view opened beside the interface's, was imported by the engine, read back and compared (2 per channel;
 `graphics::proveSharedImage`, `UiTextureExchange::proofState()`, `OffscreenContainer::sharedImagesProof()`). The interface
 loads meanwhile. A refused proof, or a test image that did not come in 5 s, ends the view with its cause. The engine
-implements `UiTexture::read()` for it (the example's Vulkan engine does). The simulated engine runs the proof on every
+implements `UiTexture::read()` for it (the example's Vulkan and Metal engines do). The simulated engine runs the proof on every
 machine. On a machine with a GPU, two cases run it with the browser's own images, in a GNOME Shell without a screen:
-`NativeRenderingInterfaceShared` (proved on an AMD Radeon AI PRO R9700, Mesa RADV, 2026-12-24) and
+`NativeRenderingInterfaceShared` (proved on an AMD Radeon AI PRO R9700, Mesa RADV, 2026-12-24, and again on 2026-12-28) and
 `NativeRenderingInterfaceSharedRefused`, whose engine runs on a software device that cannot import the image of the GPU: the
 proof is refused with that cause, and the application's fallback shows the interface. Both are skipped without a GPU, GNOME
 Shell or Xwayland, so a run on NVIDIA, on Intel or with two GPUs is `ctest -R NativeRenderingInterfaceShared` away.
@@ -507,8 +508,8 @@ without a screen on a machine with other work (load about 3). The time runs from
 verdict, with a temporary timer that is not kept in the sources; the image's import and its copy, before it, are not in it.
 
 Where there is no offer, or the proof is refused, the application that lists `uiTextureUpload` asks for it (`NativeRenderingInterfaceFallback`).
-The adapter is built and run by this project on Linux only: neither the refusal nor the uploaded path was compiled or run
-with CEF on Windows or macOS, nor were the application bundle and CEF's subprocesses checked there.
+The adapter was built and run on Linux and, by hand, on macOS (Apple M2, 2026-12-28): both paths, the refusal and its fallback, in an
+application bundle with CEF's subprocesses. On Windows the same was run by hand (GeForce RTX 4060 Ti and Intel Iris Plus 655, 2026-12-28).
 
 On the supported pair, the composition example ran on a physical GPU with shared images: still and blocked page, new window
 size, drop-down list, composed image against source-over of the page. The reference colours at several scales, the lost
@@ -600,7 +601,8 @@ and scrolling, and route the reader's actions back. WebFront does not do it, and
 **When accessibility is required, use another composition**: a windowed view beside the scene (`adjacentViewport`, the
 system's web view or `CEFFrontend`'s window), or an `overlay` whose accessibility was checked.
 
-The `CEFOffscreen` test runs the CPU path with the real engine under Xvfb, on Linux; other systems are untested. The
+The `CEFOffscreen` test runs the CPU path with the real engine under Xvfb, on Linux; on macOS it was run by hand, in memory and with
+shared images, in an application bundle, and on Windows in the same two ways. The
 accelerated path is run on a physical GPU with [the example](NATIVE_RENDERING_EXAMPLE.md#scene-and-interface-in-one-gpu-frame).
 
 ## Diagnostics

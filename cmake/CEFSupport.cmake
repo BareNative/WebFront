@@ -45,13 +45,17 @@ function(_cef_copy_files_to_target target_name source_dir dest_dir file_list com
     )
 endfunction()
 
-# Internal function to copy directory with proper error handling
-function(_cef_copy_directory_to_target target_name source_dir dest_dir comment_text)
+# Windows: copies the listed files of a directory, or all of it without a list, after a target is built. Targets that build into one
+# directory take turns (CEFCopy.cmake).
+set_property(GLOBAL PROPERTY WEBFRONT_CEF_COPY_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/CEFCopy.cmake")
+function(_cef_locked_copy target_name source_dir dest_dir file_list comment_text)
+    get_property(script GLOBAL PROPERTY WEBFRONT_CEF_COPY_SCRIPT)
+    string(REPLACE ";" "," names "${file_list}")
     add_custom_command(TARGET ${target_name} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${source_dir}"
-            "${dest_dir}"
+        COMMAND ${CMAKE_COMMAND} "-DSOURCE=${source_dir}" "-DDESTINATION=${dest_dir}" "-DLOCKS=${CMAKE_BINARY_DIR}/CMakeFiles"
+            "-DFILES=${names}" -P "${script}"
         COMMENT "${comment_text}"
+        VERBATIM
     )
 endfunction()
 
@@ -229,6 +233,10 @@ function(configure_cef_for_target target_name)
             "${CMAKE_BINARY_DIR}/_deps/cef_binaries-src/Debug/libcef.lib"
             comctl32.lib rpcrt4.lib shlwapi.lib ws2_32.lib winmm.lib winspool.lib psapi.lib
         )
+    elseif(APPLE)
+        # Never the framework itself: the wrapper opens it (CefScopedLibraryLoader). Linked as well, it was loaded a second time in
+        # a subprocess Chromium started from the copy it makes of the bundle, since the two paths differ (#1074).
+        target_link_libraries(${target_name} PRIVATE "-framework Cocoa" "-framework AppKit")
     else()
         target_link_libraries(${target_name} PRIVATE cef)
     endif()
@@ -268,7 +276,7 @@ function(copy_cef_runtime_files target_name cef_build_dir)
                 list(APPEND runtime_files "${file_name}")
             endif()
         endforeach()
-        _cef_copy_files_to_target(${target_name}
+        _cef_locked_copy(${target_name}
             "${cef_build_dir}"
             "${target_dir}"
             "${runtime_files}"
@@ -312,15 +320,16 @@ function(copy_cef_resource_files target_name)
     
     if(WIN32)
         # Windows: Copy from Resources directory
-        _cef_copy_files_to_target(${target_name}
+        _cef_locked_copy(${target_name}
             "${CEF_ROOT}/Resources"
             "${target_dir}"
             "${CEF_RESOURCE_FILES}"
             "Copying CEF resource files to output directory"
         )
-        _cef_copy_directory_to_target(${target_name}
+        _cef_locked_copy(${target_name}
             "${CEF_ROOT}/Resources/locales"
             "${target_dir}/locales"
+            ""
             "Copying CEF locales directory"
         )
         

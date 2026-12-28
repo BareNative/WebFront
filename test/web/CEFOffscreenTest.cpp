@@ -5,7 +5,8 @@
 // WebFront — tests/web
 // Role: A real CEF view without a window, in a loop of the test: images, bridge, geometry, replacement, refusals and close.
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: requires WEBFRONT_EMBED_CEF and a display; one CEF per process, so one program runs every step in order
+// LLM: requires WEBFRONT_EMBED_CEF and a display; one CEF per process, so one program runs every step in order; "shared" takes shared images (macOS, Windows),
+// "elsewhere" those of another adapter (Windows), "x11" checks their refusal (Linux)
 
 #include "../driver/TestPort.hpp"
 #include "OffscreenFixture.hpp"
@@ -57,7 +58,7 @@ Seen look(graphics::UiTextureExchange& exchange) {
     return {(std::uint32_t{pixel[2]} << 16) | (std::uint32_t{pixel[1]} << 8) | pixel[0], frame->size(), frame->id().number};
 }
 
-constexpr const char* page = R"html(<!DOCTYPE html>
+constexpr const char* pageHtml = R"html(<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>off-screen</title>
 <style>html,body{margin:0;width:100%;height:100%;background:#ff0000}</style></head>
 <body><script src="WebFront.js"></script><script>
@@ -71,7 +72,7 @@ window.offscreen = {
 webFront.ready.then(() => webFront.cppFunction("off.ready")());
 </script></body></html>)html";
 
-int run() {
+int run(bool shared) {
     // A folder of this run only: the profile is written to, and two builds may run the test at once.
     struct Folder {
         std::filesystem::path path = std::filesystem::temp_directory_path() / ("webfront-cef-offscreen-" + std::to_string(::getpid()));
@@ -82,7 +83,7 @@ int run() {
     } folder;
     const auto root = folder.path / "page";
     std::filesystem::create_directories(root);
-    std::ofstream(root / "index.html") << page;
+    std::ofstream(root / "index.html") << pageHtml;
 
     App                    app(webfront::WebFrontConfig{.port = "0", .documentRoot = root});
     const auto             proofs = app.viewProofs();
@@ -131,9 +132,11 @@ int run() {
                                                               [&loop] {
                                                                   loop.wake();
                                                               },
-                                                          .profile = folder.path / "profile"});
-    const std::string origin = "http://127.0.0.1:" + std::string(app.port());
-    const auto        count  = [&] {
+                                                          .profile     = folder.path / "profile",
+                                                          .accelerated = shared});
+    const auto        composition = shared ? graphics::Composition::uiTexture : graphics::Composition::uiTextureUpload;
+    const std::string origin      = "http://127.0.0.1:" + std::string(app.port());
+    const auto        count       = [&] {
         std::lock_guard lock(mutex);
         return ready;
     };
@@ -155,10 +158,10 @@ int run() {
         target->jsFunction("offscreen.paint")(std::string(colour));
     };
 
-    graphics::UiTextureExchange exchange{std::make_shared<PixelFactory>(), {.composition = graphics::Composition::uiTextureUpload}};
+    graphics::UiTextureExchange exchange{textures(shared), {.composition = composition}};
     auto container = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, exchange, webfront::detail::BoundContentPolicy{origin + "/", {}});
     const graphics::Request wanted{
-        .preferred = {graphics::Composition::uiTextureUpload, graphics::Presentation::nativeTarget, graphics::InputRouting::page}
+        .preferred = {composition, graphics::Presentation::nativeTarget, graphics::InputRouting::page}
     };
 
     // A view that was not asked for, or cannot be had, is refused with its reason.
@@ -170,11 +173,15 @@ int run() {
              .url          = origin + "/index.html",
              .proofs       = proofs});
         require(!overlay && overlay.error().error == graphics::AttachError::capabilities && !overlay.error().message.empty(), "an overlay was not refused");
-        graphics::UiTextureExchange accelerated{std::make_shared<PixelFactory>()};
-        auto other = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, accelerated, webfront::detail::BoundContentPolicy{origin + "/", {}});
-        const auto refused = graphics::Session::attach(loop.runtime->executor(), other, {.capabilities = wanted, .url = origin + "/index.html"});
-        require(!refused && refused.error().message.find("without acceleration") != std::string::npos,
-                "the refusal does not give its reason: " + (refused ? std::string{} : refused.error().message));
+        if (!shared) {
+            graphics::UiTextureExchange accelerated{std::make_shared<PixelFactory>()};
+            auto                        other = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime,
+                                                                                                    accelerated,
+                                                                                                    webfront::detail::BoundContentPolicy{origin + "/", {}});
+            const auto refused = graphics::Session::attach(loop.runtime->executor(), other, {.capabilities = wanted, .url = origin + "/index.html"});
+            require(!refused && refused.error().message.find("without acceleration") != std::string::npos,
+                    "the refusal does not give its reason: " + (refused ? std::string{} : refused.error().message));
+        }
         graphics::UiTextureExchange beside{std::make_shared<PixelFactory>(), {.composition = graphics::Composition::adjacentViewport}};
         auto adjacent = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, beside, webfront::detail::BoundContentPolicy{origin + "/", {}});
         require(adjacent->offer().configurations.empty(), "a composition a windowless view cannot give was offered");
@@ -399,6 +406,7 @@ int run() {
 }
 }  // namespace
 
+#ifdef __linux__
 /// An accelerated runtime in a session without Wayland: the shared images are not offered, and why.
 int withoutWayland() {
     ::unsetenv("WAYLAND_DISPLAY");
@@ -420,11 +428,59 @@ int withoutWayland() {
     require(offer.unavailable.find("X11") != std::string::npos, "the refusal does not give its reason: " + offer.unavailable);
     return 0;
 }
+#endif
+
+#ifdef _WIN32
+/// An engine on another adapter than the browser's: the proof of shared images refuses them, with that cause, and no image is offered.
+int elsewhere() {
+    const auto profile = std::filesystem::temp_directory_path() / ("webfront-cef-elsewhere-" + std::to_string(::GetCurrentProcessId()));
+    struct Remove {
+        std::filesystem::path path;
+        ~Remove() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } remove{profile};
+    // Nothing answers there: the proof has a page of its own.
+    const std::string origin = webfront::testdriver::unservedPage;
+    Loop              loop;
+    loop.runtime.emplace(webfront::cef::OffscreenSettings{.wake =
+                                                              [&loop] {
+                                                                  loop.wake();
+                                                              },
+                                                          .profile     = profile,
+                                                          .accelerated = true});
+    graphics::UiTextureExchange exchange{std::make_shared<nativerender::VulkanD3D11TextureFactory>(true), {.composition = graphics::Composition::uiTexture}};
+    const auto container = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, exchange, webfront::detail::BoundContentPolicy{origin, {}});
+    container->hostGeometry({
+        .bounds = {0, 0, 64, 64}
+    });
+    const auto view = container->mountView({.url = origin + "index.html"});
+    require(view != nullptr, "no view: " + container->failure());
+    const bool refused = loop.until([&] {
+        return container->sharedImagesProof() == graphics::UiProofState::refused;
+    });
+    require(refused, "the texture of another adapter was not refused: " + container->sharedImagesRefusal());
+    require(container->sharedImagesRefusal().find("another GPU") != std::string::npos,
+            "the refusal does not give its reason: " + container->sharedImagesRefusal());
+    require(!exchange.acquire().has_value(), "an image is offered after the refusal");
+    return 0;
+}
+#endif
 
 int main(int argc, char** argv) {
     try {
         webfront::cef::initialize();
-        return argc > 1 && std::string_view(argv[1]) == "x11" ? withoutWayland() : run();
+        const std::string_view mode = argc > 1 ? argv[1] : "";
+#ifdef __linux__
+        if (mode == "x11")
+            return withoutWayland();
+#endif
+#ifdef _WIN32
+        if (mode == "elsewhere")
+            return elsewhere();
+#endif
+        return run(mode == "shared");
     } catch (const webfront::cef::CEFSubprocessExit& exit) {
         return exit.exit_code();
     } catch (const std::exception& error) {

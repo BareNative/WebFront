@@ -94,6 +94,10 @@ inline id makeGlassPipeline(id device, std::string& why) {
     return makePipeline(device, glassShader, "glass", why);
 }
 
+inline id makeInterfacePipeline(id device, std::string& why) {
+    return makePipeline(device, interfaceShader, "interface_", why);
+}
+
 /// Encodes the shader into `buffer` (B, G, R, A, rows of `width` pixels), once for each pass of the load: the last one is the image.
 inline void drawScene(id commands, id pipeline, id buffer, const Frame& frame, int width, int height) {
     const auto& scene = frame.ball;
@@ -140,6 +144,28 @@ inline void drawGlass(id commands, id pipeline, id buffer, id copy, const std::v
         send<void, const void*, unsigned long, unsigned long>(encoder, "setBytes:length:atIndex:", &panel.constants, sizeof(panel.constants), 1UL);
         send<void, Size, Size>(encoder, "dispatchThreadgroups:threadsPerThreadgroup:", Size{panel.across, panel.down, 1}, Size{8, 8, 1});
     }
+    send<void>(encoder, "endEncoding");
+}
+
+/// Encodes the interface `texture` over the image of `buffer`, its top left corner at (`left`, `top`).
+inline void drawInterface(id commands, id pipeline, id buffer, int width, int height, id texture, std::int32_t left, std::int32_t top) {
+    struct Target {
+        std::uint32_t size[2];
+        std::int32_t  origin[2];
+    };
+    const Target target{
+        {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)},
+        {                             left,                                top}
+    };
+    const auto encoder = send(commands, "computeCommandEncoder");
+    send<void>(encoder, "setComputePipelineState:", pipeline);
+    send<void, id, unsigned long, unsigned long>(encoder, "setBuffer:offset:atIndex:", buffer, 0UL, 0UL);
+    send<void, const void*, unsigned long, unsigned long>(encoder, "setBytes:length:atIndex:", &target, sizeof(target), 1UL);
+    send<void, id, unsigned long>(encoder, "setTexture:atIndex:", texture, 0UL);
+    send<void, Size, Size>(encoder,
+                           "dispatchThreadgroups:threadsPerThreadgroup:",
+                           Size{(target.size[0] + 7UL) / 8UL, (target.size[1] + 7UL) / 8UL, 1},
+                           Size{8, 8, 1});
     send<void>(encoder, "endEncoding");
 }
 
