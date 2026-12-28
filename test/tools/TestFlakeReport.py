@@ -140,6 +140,24 @@ class FlakeReportTests(unittest.TestCase):
             self.assertIn('Windows (develop, run 13)', output.getvalue())
             self.assertNotIn('Failed jobs without a failed CTest case', output.getvalue())
 
+    def test_a_log_that_gh_refuses_for_its_escape_sequences_is_read(self):
+        run = {"databaseId": 15, "conclusion": "failure", "headBranch": "develop", "attempt": 1}
+
+        def github(*arguments):
+            if arguments[:2] == ('run', 'list'):
+                return json.dumps([run])
+            if arguments[1].endswith('/logs'):
+                if '--allow-escape-sequences' not in arguments:
+                    raise RuntimeError('the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway')
+                return '1/1 Test #1: ColouredCase ........\x1b[0;31m***Failed\x1b[0;0m  1.00 sec'
+            return json.dumps({"jobs": [{"id": 16, "name": "Windows", "conclusion": "failure", "steps": []}]})
+
+        output = io.StringIO()
+        with patch('FlakeReport.gh', side_effect=github), patch('sys.argv', ['FlakeReport.py']), contextlib.redirect_stdout(output):
+            self.assertEqual(main(), 0)
+        self.assertIn('  1  ColouredCase', output.getvalue())
+        self.assertNotIn('could not be read', output.getvalue())
+
     def test_runs_older_than_the_window_are_left_out(self):
         now = datetime.datetime(2026, 11, 20, tzinfo=datetime.timezone.utc)
         self.assertTrue(within_days({"createdAt": "2026-11-14T00:00:00Z"}, 7, now))

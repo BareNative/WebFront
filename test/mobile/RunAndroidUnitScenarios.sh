@@ -16,8 +16,16 @@ $adb push "$root/test/web/fixtures/tls" "$source/test/web/fixtures/tls" >/dev/nu
 $adb push "$binary" /data/local/tmp/webfront_mobile_tests >/dev/null || exit 1
 $adb shell chmod +x /data/local/tmp/webfront_mobile_tests
 list=$(mktemp)
-trap 'rm -f "$list"' EXIT
-$adb shell "cd /data/local/tmp && ./webfront_mobile_tests --list" 2>/dev/null | tr -d '\r' >"$list"
+errors=$(mktemp)
+trap 'rm -f "$list" "$errors"' EXIT
+$adb shell "cd /data/local/tmp && ./webfront_mobile_tests --list" 2>"$errors" </dev/null | tr -d '\r' >"$list"
+listed=${PIPESTATUS[0]}
+if [ "$listed" -ne 0 ] || [ ! -s "$list" ]; then
+    echo "the scenarios cannot be listed: status $listed, $(wc -l <"$list") titles"
+    cat "$errors"
+    $adb devices
+    exit 1
+fi
 total=0
 failed=0
 while IFS= read -r title; do

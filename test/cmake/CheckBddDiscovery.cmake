@@ -12,6 +12,27 @@ file(READ "${WORK}/tests.cmake" generated)
 if(NOT generated MATCHES "\\[==\\[one\\|two\\]==\\]")
     message(FATAL_ERROR "Discovery did not preserve a pipe in the test properties")
 endif()
+# The titles are UTF-8 whatever the code page of the console the build runs in. Each discovery below has a console of its own, so
+# neither the code page this test was started with counts, nor does its console change.
+if(WIN32)
+    file(WRITE "${WORK}/discover.cmd" "@chcp %BDD_CODE_PAGE% >nul || exit /b 1\n"
+        "@\"%BDD_CMAKE%\" \"-DEXECUTABLE=%BDD_PROBE%\" \"-DOUTPUT=%BDD_OUTPUT%\" -DPREFIX=Probe. \"-DPROPERTIES_FILE=%BDD_PROPERTIES%\" -P \"%BDD_SCRIPT%\"\n")
+    foreach(code_page IN ITEMS 437 65001)
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E env "BDD_CODE_PAGE=${code_page}" "BDD_CMAKE=${CMAKE_COMMAND}" "BDD_PROBE=${PROBE}"
+                "BDD_OUTPUT=${WORK}/tests-${code_page}.cmake" "BDD_PROPERTIES=${WORK}/properties.cmake" "BDD_SCRIPT=${SCRIPT}"
+                "BDD_DISCOVER=${WORK}/discover.cmd"
+                powershell -NoProfile -NonInteractive -Command "exit (Start-Process $env:BDD_DISCOVER -WindowStyle Hidden -Wait -PassThru).ExitCode"
+            RESULT_VARIABLE result ERROR_VARIABLE errors)
+        if(NOT result EQUAL 0)
+            message(FATAL_ERROR "The discovery failed in a console of code page ${code_page} (${result}): ${errors}")
+        endif()
+        file(READ "${WORK}/tests-${code_page}.cmake" cases)
+        string(FIND "${cases}" "--exact [==[Accent: é]==]" position)
+        if(position EQUAL -1)
+            message(FATAL_ERROR "A console of code page ${code_page} changed the accent of a title:\n${cases}")
+        endif()
+    endforeach()
+endif()
 file(WRITE "${WORK}/CTestTestfile.cmake" "include(\"${WORK}/tests.cmake\")\n")
 execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" -N WORKING_DIRECTORY "${WORK}" OUTPUT_VARIABLE listed RESULT_VARIABLE result)
 if(NOT result EQUAL 0)
