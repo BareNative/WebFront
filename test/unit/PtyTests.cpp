@@ -12,6 +12,7 @@
 #include <webfront/testing/Bdd.hpp>
 
 #include <algorithm>
+#include <cerrno>
 #include <charconv>
 #include <fstream>
 #include <future>
@@ -19,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #ifndef _WIN32
@@ -340,8 +342,34 @@ const Scenario ptyReopen{"PTY resumes output when the live child reopens its sla
                              require(output.exit == 0);
                          }};
 
-/// What the system says of its terminals when it refuses one: hosted macOS machines answered ENXIO, which the kernel gives at its
-/// limit of terminals and also when it lacks memory (#1115). Empty where the system keeps no such count.
+    #ifdef __APPLE__
+const Scenario ptyRacedOpen{"PTY opens its master again when the macOS kernel lost a race, and only then", [] {
+                                // The answers of posix_openpt in order: a descriptor, or the errno of a refusal; the last one repeats.
+                                const auto opened = [](std::vector<int> refusals, int descriptor) {
+                                    std::size_t calls  = 0;
+                                    const int   result = pty::detail::openMasterAgain([&] {
+                                        const auto call = calls++;
+                                        if (call >= refusals.size() && descriptor >= 0)
+                                            return descriptor;
+                                        errno = refusals[std::min(call, refusals.size() - 1)];
+                                        return -1;
+                                    });
+                                    return std::tuple{result, result < 0 ? errno : 0, calls};
+                                };
+                                constexpr int redriveOpen = -6;
+                                require(opened({}, 7) == std::tuple{7, 0, std::size_t{1}});
+                                require(opened({ENXIO}, 7) == std::tuple{7, 0, std::size_t{2}});
+                                require(opened({redriveOpen, ENXIO}, 7) == std::tuple{7, 0, std::size_t{3}});
+                                // Any other error is not a race.
+                                require(opened({EMFILE}, 7) == std::tuple{-1, EMFILE, std::size_t{1}});
+                                // A refusal that lasts ends, with its first error.
+                                require(opened({ENXIO}, -1) == std::tuple{-1, ENXIO, std::size_t{8}});
+                                require(opened({ENXIO, EMFILE}, 7) == std::tuple{-1, ENXIO, std::size_t{2}});
+                            }};
+    #endif
+
+/// What the system says of its terminals when it refuses one: hosted macOS machines answered ENXIO far from their limit (#1115),
+/// which `openMasterAgain` explains. Empty where the system keeps no such count.
 std::string terminalsOfTheSystem() {
     #ifdef __APPLE__
     int         limit = -1;
