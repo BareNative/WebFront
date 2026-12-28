@@ -6,7 +6,7 @@ own scene, with its own GPU device and at its own rate, into a surface of a host
 SDK, JNI, UIKit nor CEF.
 
 **What this delivers is the contract and its first desktop adapters** (Linux, macOS and Windows, #901), not a port to every host: the desktop
-adapters route inputs by regions over a proven overlay, which the public API of macOS does not allow today (#902), the [interface texture](INTERFACE_TEXTURE.md) of a windowless CEF view is supported on one Linux configuration, with uploaded pixels elsewhere on Linux (#903), Android and iOS have an adapter each, run on an emulator and on a simulator only ([Android](ANDROID.md#a-native-scene-with-the-page), [iOS](IOS.md#a-native-scene-with-the-page), #904), and the displayed
+adapters route inputs by regions over a proven overlay, which the public API of macOS does not allow today (#902), the [interface texture](INTERFACE_TEXTURE.md) of a windowless CEF view is supported on one Linux configuration and on one Apple M2, with uploaded pixels elsewhere on Linux (#903), Android and iOS have an adapter each, run on an emulator and on a simulator only ([Android](ANDROID.md#a-native-scene-with-the-page), [iOS](IOS.md#a-native-scene-with-the-page), #904), and the displayed
 rate was measured up to 120 Hz on Windows and on 60 Hz screens elsewhere ([matrix](NATIVE_RENDERING_MATRIX.md#displayed-cadence-and-latency)). See [what is verified](#what-is-verified).
 
 The application side, with an engine thread, commands and telemetry, is the [native rendering example](NATIVE_RENDERING_EXAMPLE.md).
@@ -494,9 +494,9 @@ What is supported, what it costs and when to choose a texture: [INTERFACE_TEXTUR
 view opened beside the interface's, was imported by the engine, read back and compared (2 per channel;
 `graphics::proveSharedImage`, `UiTextureExchange::proofState()`, `OffscreenContainer::sharedImagesProof()`). The interface
 loads meanwhile. A refused proof, or a test image that did not come in 5 s, ends the view with its cause. The engine
-implements `UiTexture::read()` for it (the example's Vulkan engine does). The simulated engine runs the proof on every
+implements `UiTexture::read()` for it (the example's Vulkan and Metal engines do). The simulated engine runs the proof on every
 machine. On a machine with a GPU, two cases run it with the browser's own images, in a GNOME Shell without a screen:
-`NativeRenderingInterfaceShared` (proved on an AMD Radeon AI PRO R9700, Mesa RADV, 2026-12-24) and
+`NativeRenderingInterfaceShared` (proved on an AMD Radeon AI PRO R9700, Mesa RADV, 2026-12-24, and again on 2026-12-28) and
 `NativeRenderingInterfaceSharedRefused`, whose engine runs on a software device that cannot import the image of the GPU: the
 proof is refused with that cause, and the application's fallback shows the interface. Both are skipped without a GPU, GNOME
 Shell or Xwayland, so a run on NVIDIA, on Intel or with two GPUs is `ctest -R NativeRenderingInterfaceShared` away.
@@ -507,8 +507,8 @@ without a screen on a machine with other work (load about 3). The time runs from
 verdict, with a temporary timer that is not kept in the sources; the image's import and its copy, before it, are not in it.
 
 Where there is no offer, or the proof is refused, the application that lists `uiTextureUpload` asks for it (`NativeRenderingInterfaceFallback`).
-The adapter is built and run by this project on Linux only: neither the refusal nor the uploaded path was compiled or run
-with CEF on Windows or macOS, nor were the application bundle and CEF's subprocesses checked there.
+The adapter was built and run on Linux and, by hand, on macOS (Apple M2, 2026-12-28): both paths, the refusal and its fallback, in an
+application bundle with CEF's subprocesses. On Windows none of this was compiled or run with CEF.
 
 On the supported pair, the composition example ran on a physical GPU with shared images: still and blocked page, new window
 size, drop-down list, composed image against source-over of the page. The reference colours at several scales, the lost

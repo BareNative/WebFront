@@ -71,6 +71,10 @@ of several thousand paints, but **one was still pending** (ANGLE Vulkan, not rep
 is finished when the callback starts: it waits for the implicit fence (as a semaphore of its API, or on the CPU), and it
 waits for its own copy to complete before returning, since nothing else tells CEF that the resource is still being read.
 
+On 2026-12-28, on the same Radeon (Mesa 26.2.4, Wayland session), `--animated` gave 235 images with all their colours right and the fence
+signalled each time; `--flash` gave 18 images of 2560 x 1600, each of one colour and newer than the one before. That second run is short: the
+machine was busy, and its rate says nothing of the path.
+
 Importing with an explicit Vulkan modifier and copying, with the wait, took 0.4 to 0.6 ms per paint once warm (25 to 50 ms
 for the first one, which creates the device): a figure of this probe, not a measure of the composed path (#1024).
 
