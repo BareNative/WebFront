@@ -500,7 +500,7 @@ int run(const Options& options) {
     loop.run(500ms);  // the first paints of a page follow one another
 
     int        status = 0;
-    double     pace   = 0;  // frames a second while the page answers: that of the desktop, far below 60 in a locked session
+    double     pace   = 0;  // frames a second while the page answers: that of the desktop, seen far below 60
     const auto fail   = [&](const std::string& why) {
         std::cerr << why << '\n';
         status = 1;

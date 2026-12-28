@@ -204,10 +204,11 @@ image into its window (`WinInterfaceComposition.cpp`, `VulkanD3D11Texture.hpp`).
 ```
 
 Observed on a GeForce RTX 4060 Ti (Windows 11, driver 617.42, scale 1), with the Vulkan validation layer and no error from it: both paths, no copy
-while the page is still, the drop-down list, a new window size, another device after a loss, and images again after CEF's GPU process was killed. The
-session was locked, and its desktop composed 21.6 images a second: the engine followed that pace, also while JavaScript was held, and drew 60 a
-second without vertical synchronization. **60 images a second on a display were not observed**, nor another scale. `--block` compares the frames
-with the pace measured before it. The image that is checked is the one given to the window, read back. The five `NativeRenderingInterface*` cases
+while the page is still, 60 frames a second, 42 and 43 frames presented during 0.7 s of held JavaScript, the drop-down list, a new window size,
+another device after a loss, and images again after CEF's GPU process was killed. Another scale was not tried. Earlier that day the desktop itself
+composed 21.6 images a second, probably because the display was asleep, and the engine followed: `--block` therefore compares the frames with the
+pace measured before it, which a presentation that stops with the page fails.
+The image that is checked is the one given to the window, read back. The five `NativeRenderingInterface*` cases
 of CTest run it by hand: CI does not build CEF on Windows.
 
 ## What is verified
