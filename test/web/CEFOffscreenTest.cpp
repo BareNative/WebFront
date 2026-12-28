@@ -442,7 +442,7 @@ int elsewhere() {
         }
     } remove{profile};
     // Nothing answers there: the proof has a page of its own.
-    const std::string origin = "http://127.0.0.1:9/";
+    const std::string origin = webfront::testdriver::unservedPage;
     Loop              loop;
     loop.runtime.emplace(webfront::cef::OffscreenSettings{.wake =
                                                               [&loop] {
