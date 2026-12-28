@@ -172,6 +172,10 @@ No contract goes without a test: each case that left a pull request names what k
 | `WfDriverInstall`, `WfDriverTestFails`, `WfDriverTestStage` | What the driver reports of `wf test`: status, report, stage at its limit | Linux only on a pull request (`one-system`) | The three systems on a push to `develop`; `WfDriverTimeout` and `WfDriverBlockedPage` still end a window everywhere |
 | `ConsumerJasmine-pending`, `-broken`, `-report-bounds`, `-async-diagnostics`, `-host-denied`, `-host-unauthorized`, `-host-timeout`, `-host-launch`, `ConsumerJasmineReportShapes` | Reports and refusals of the consumers' Jasmine runner that no engine shapes | Linux only on a pull request (`one-system`) | The three systems on a push to `develop`; `test/unit/JasmineConsumerTests.cpp` and `test/unit/HostTests.cpp` on every system |
 
+Two unit scenarios of `test/unit/WebFrontTests.cpp` (a failing `open()` stops the server before it propagates; `open()` runs on the
+calling thread) are removed: `test/unit/FrontendContractTests.cpp` checks both for the two actions of a frontend, with the state of
+the server loop at each step.
+
 ## Persistent HTTP connections (#765)
 
 Ninety 4 KiB responses of one route, fetched one after another by one `curl` 8.18.0 invocation over the loopback, median of
