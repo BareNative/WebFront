@@ -7,6 +7,7 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: compiled as one unit with the case files, which instantiate the same application (CMakeLists.txt); keep one process per case
 
+#include "../driver/BrowserStall.hpp"
 #include "../driver/TerminationReport.hpp"  // an exception that ends the program is named on standard error, not left as 0xC0000409 (#1067)
 #include <webfront/WebFront.hpp>
 
@@ -23,8 +24,10 @@ int main(int argc, char** argv) {
     webfront::detail::ensureFrontendInitialized<WEBFRONT_TEST_FRONTEND>();
 #endif
     const std::string_view command = argc > 1 ? argv[1] : "";
-    if (command == "sandbox")
+    if (command == "sandbox") {
+        const webfront::testdriver::StallWatch watch{std::chrono::seconds(165)};  // CTest ends the case at 180 s, and says nothing (#1115)
         return runCodeSandbox(argc - 1, argv + 1);
+    }
     if (command == "replay")
         return runCodeModeReplay();
     if (command == "process-loss")

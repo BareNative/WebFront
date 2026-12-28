@@ -7,6 +7,7 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: real-browser test; a stage is selected through the bridge by the specs
 
+#include "../driver/BrowserStall.hpp"
 #include "../driver/TestFrontend.hpp"
 #include "../driver/TestPort.hpp"
 #include "UiaTree.hpp"
@@ -135,7 +136,7 @@ public:
               if (!changed.wait_for(lock, timeout, [this] {
                       return finished;
                   })) {
-                  std::cerr << "Lifecycle timeout at stage: " << stageName(lifecycleStage.load()) << std::endl;
+                  std::cerr << "Lifecycle timeout at stage: " << stageName(lifecycleStage.load()) << '\n' << webfront::testdriver::stallReport() << std::endl;
                   std::_Exit(EXIT_FAILURE);
               }
           }) { }

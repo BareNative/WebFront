@@ -7,10 +7,11 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: modes overlay-qualify, overlay-refused, overlay-control, overlay-remembered (#1183), overlay-input, static-hud, animated-hud (#927), conformance, scene,
 // window-controls, resize, zero-size, hide, scale, page, controller-failure, replaced-session, absent (no GPU), present, present-cpu, gpu-frame, display-times,
-// measured-modes, swapchain, minimized-frame, close-in-flight, target-lost, command (Vulkan), input-latency (by hand); exit 77 when the machine lacks the
-// WebView2 runtime or a Vulkan device
+// measured-modes, swapchain, minimized-frame, close-in-flight, target-lost, command (Vulkan), input-latency (by hand), frozen-browser (#1253); exit 77 when the
+// machine lacks the WebView2 runtime or a Vulkan device
 
 #include "../../examples/native-rendering/WinWindow.hpp"
+#include "../driver/BrowserStall.hpp"
 #include "../driver/TestPort.hpp"
 #include "InputRegression.hpp"
 #if defined(WEBFRONT_VULKAN_ENGINE)
@@ -32,6 +33,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -76,6 +78,8 @@ void awaitPage(win32::Window& window, win32::detail::View& view) {
             return (view.created() && !view.loading()) || !view.failure().empty();
         },
         win32::detail::View::makeTimeout + 10s);
+    if (!view.failure().empty() && !view.created())
+        std::cerr << webfront::testdriver::stallReport();  // a frozen browser process answers nothing, not even a refusal (#1253)
     require(view.failure().empty(), "the page never loaded: " + view.failure());
     require(loaded, view.created() ? "the page never loaded: its controller was made" : "the page never loaded: no controller was made");
 }
@@ -221,6 +225,63 @@ int conformance() {
     for (const auto& failure : failures)
         std::cerr << failure << '\n';
     return failures.empty() ? 0 : 1;
+}
+
+/// A browser process that stops answering while the view is made, as in #1253: the report names it and dumps it, and the view comes once
+/// the process goes on.
+int frozenBrowser() {
+    needBackend();
+    auto  run  = start();
+    auto  html = run.window->mountHtml("<!doctype html><body>page</body>");
+    auto& view = static_cast<win32::detail::View&>(*html);
+    DWORD id   = 0;
+    pumpUntil(*run.window, [&] {
+        for (const auto& browser : webfront::testdriver::browserProcesses())
+            if (browser.parent == GetCurrentProcessId())
+                id = browser.id;
+        return id != 0;
+    });
+    require(id != 0, "the runtime started no browser process");
+    struct Frozen {
+        HANDLE process;
+        explicit Frozen(DWORD which) : process(OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, which)) {
+            call("NtSuspendProcess");
+        }
+        ~Frozen() {
+            call("NtResumeProcess");
+            if (process)
+                CloseHandle(process);
+        }
+        Frozen(const Frozen&)            = delete;
+        Frozen& operator=(const Frozen&) = delete;
+        void    call(const char* name) const {
+            using Function     = LONG(NTAPI*)(HANDLE);
+            const auto library = GetModuleHandleW(L"ntdll.dll");
+            const auto address = library ? GetProcAddress(library, name) : nullptr;
+            if (process && address)
+                reinterpret_cast<Function>(reinterpret_cast<void*>(address))(process);
+        }
+    };
+    const auto directory = std::filesystem::temp_directory_path() / ("webfront-stall-" + std::to_string(GetCurrentProcessId()));
+    struct Remove {
+        std::filesystem::path path;
+        ~Remove() {
+            std::error_code ignored;
+            std::filesystem::remove_all(path, ignored);
+        }
+    } const remove{directory};
+    std::string report;
+    {
+        const Frozen frozen{id};
+        report = webfront::testdriver::browserReport(directory);
+    }
+    require(report.contains("WebView2 browser " + std::to_string(id) + ", started by this process"), "the report does not name the browser: " + report);
+    require(report.contains(", 0 ms in the last half second"), "the report does not show that the browser is frozen: " + report);
+    const auto      dump = directory / ("stall-" + std::to_string(GetCurrentProcessId()) + "-browser-" + std::to_string(id) + ".dmp");
+    std::error_code missing;
+    require(std::filesystem::file_size(dump, missing) > 0 && !missing, "the browser was not dumped: " + report);
+    awaitPage(*run.window, view);
+    return 0;
 }
 
 /// The surface is a child window of its own, distinct from the web view's window, and the two do not overlap.
@@ -1753,8 +1814,13 @@ int overlayHud(bool animated) {
 int main(int argc, char** argv) {
     const std::string_view mode = argc == 2 || (argc == 3 && std::string_view{argv[1]} == "input-latency") ? argv[1] : "";
     try {
+        std::optional<webfront::testdriver::StallWatch> watch;
+        if (mode != "input-latency" && !mode.starts_with("input-by-hand"))
+            watch.emplace(70s);  // CTest ends a mode at 90 s
         if (mode == "conformance")
             return conformance();
+        if (mode == "frozen-browser")
+            return frozenBrowser();
         if (mode == "scene")
             return scene();
         if (mode == "window-controls")
@@ -1840,7 +1906,8 @@ int main(int argc, char** argv) {
             throw Skip{"built without the Vulkan headers"};
 #endif
         std::cerr << "usage: webview2_surface "
-                     "conformance|scene|window-controls|resize|zero-size|hide|scale|page|controller-failure|replaced-session|absent|overlay-qualify|overlay-"
+                     "conformance|frozen-browser|scene|window-controls|resize|zero-size|hide|scale|page|controller-failure|replaced-session|absent|overlay-"
+                     "qualify|overlay-"
                      "refused|overlay-"
                      "control|overlay-remembered|overlay-input|input-regression|input-regression-overlay|input-regression-regions|static-hud|animated-hud|"
                      "present|present-cpu|gpu-"

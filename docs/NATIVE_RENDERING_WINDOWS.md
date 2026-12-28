@@ -231,6 +231,7 @@ window and the real WebView2, and the real Vulkan engine where a frame is needed
 | Mode (`ctest -R WebView2Surface`) | What it proves |
 | --- | --- |
 | `conformance` | the fixture of the desktop adapters: deferred creation, refusal and recovery, loss of the target, resize, closing during a borrow, two windows |
+| `frozen-browser` | a browser process suspended while the view is made is named and dumped by the report of a stalled test, and the page loads once it goes on (#1253) |
 | `scene` | the surface is a child window of its own, of the class of the adapter, distinct from the web view's window and not overlapping it; the geometry is the scene in pixels |
 | `resize` | the panel keeps its width, the scene takes the rest, the geometry is republished at each size, the page is laid out in the panel (`innerWidth`) |
 | `zero-size` | a scene of no width is not presentable, borrows are refused for that reason, the generation survives |
