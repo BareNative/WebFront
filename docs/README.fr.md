@@ -47,8 +47,7 @@ Votre moteur écrit dans une surface de la fenêtre, pas dans une page web : auc
 | **Une page occupée n'arrête pas la scène** | JavaScript bloqué pendant une seconde : 60 images sur 60 ont atteint l'affichage, 120 sur 120 à 120 Hz (sous Windows, le bureau composé) | Apple M2 à 60 Hz ; Windows 11 aux deux cadences |
 | **Le processeur reste à vous** | 1 à 3 % d'un cœur pour l'application à 60 images par seconde, 6 à 19 % à 120 | Windows 11 : RTX 4060 Ti à 60 Hz, Intel Iris Plus 655 à 120 Hz |
 | **Un appel de la page vers le C++, aller et retour** | 0,14 ms, en médiane | WebKitGTK, Ryzen 9 3900X, machine chargée |
-| **Une page embarquée s'affiche aussitôt** | 24 ms entre le début de sa navigation et son premier affichage, pour une page vide ; ce que la vôtre dessine s'y ajoute | WebKitGTK, même processeur, machine au repos |
-| **Un petit exécutable** | 1,5 Mo, interface comprise, pour la plus petite fenêtre ; le moteur web est celui du système | Linux x86-64 |
+| **Une page embarquée s'affiche aussitôt** | environ 24 ms entre le début de sa navigation et son premier affichage, pour une page vide ; ce que la vôtre dessine s'y ajoute | WebKitGTK, même processeur, machine au repos |
 
 Ces chiffres sont ceux des machines nommées, avec la scène légère de l'[exemple](NATIVE_RENDERING_EXAMPLE.md) : une scène plus lourde coûte ce que votre moteur lui fait coûter. Les conditions, les autres systèmes et ce qui n'a pas été atteint sont dans le [rendu GPU natif](#rendu-gpu-natif), la [matrice](NATIVE_RENDERING_MATRIX.md), la [mesure du pont](BUILD_TIME_STUDY.md#a-lower-optimization-level-for-the-application-unit-1228) et l'étude du [démarrage et de la mémoire](PERFORMANCE.md), qui dit aussi ce que prend le moteur web du système : environ 195 Mio pour une fenêtre vide sous Linux.
 

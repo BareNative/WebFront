@@ -47,8 +47,7 @@
 | **页面繁忙不会使场景停止** | JavaScript 阻塞一秒：60 帧全部到达显示端；120 Hz 下 120 帧全部到达（Windows 上指合成后的桌面） | Apple M2（60 Hz）；Windows 11（两种刷新率） |
 | **处理器留给你的应用** | 应用进程占用一个核心的 1% 至 3%（每秒 60 帧），每秒 120 帧时为 6% 至 19% | Windows 11：RTX 4060 Ti（60 Hz），Intel Iris Plus 655（120 Hz） |
 | **页面调用 C++ 并收到结果** | 中位数 0.14 毫秒 | WebKitGTK，Ryzen 9 3900X，机器有负载 |
-| **嵌入的页面立即显示** | 空页面从导航开始到首次绘制 24 毫秒；你的页面所绘制的内容另计 | WebKitGTK，同一处理器，机器空闲 |
-| **可执行文件很小** | 最小的窗口连同界面共 1.5 MB；Web 引擎由系统提供 | Linux x86-64 |
+| **嵌入的页面立即显示** | 空页面从导航开始到首次绘制约 24 毫秒；你的页面所绘制的内容另计 | WebKitGTK，同一处理器，机器空闲 |
 
 以上是所列机器在[示例](NATIVE_RENDERING_EXAMPLE.md)的轻量场景下测得的数据；更复杂的场景，开销取决于你的引擎。测试条件、其他系统以及未达到的目标，见[原生 GPU 渲染](#原生-gpu-渲染)、[矩阵](NATIVE_RENDERING_MATRIX.md)、[桥接测量](BUILD_TIME_STUDY.md#a-lower-optimization-level-for-the-application-unit-1228)以及[启动与内存](PERFORMANCE.md)。后者也说明了系统 Web 引擎的内存占用：在 Linux 上，一个空窗口约 195 MiB。
 
