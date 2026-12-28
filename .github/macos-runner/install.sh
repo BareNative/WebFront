@@ -1,6 +1,6 @@
 #!/bin/bash
-# Installs, or removes, the watcher that runs the macOS jobs of your own pull requests on this Mac when GitHub has no runner for
-# them (.github/CONTRIBUTING.md, "A local Mac").
+# Installs, or removes, the watcher that runs on this Mac the macOS jobs of your own pull requests, and of what you push or merge
+# into develop, when GitHub has no runner for them (.github/CONTRIBUTING.md, "A local Mac").
 #   .github/macos-runner/install.sh [owner/name]    default: the repository of this checkout
 #   .github/macos-runner/install.sh --uninstall
 # launchd starts it with the session of the user, then every minute; no process stays between two looks.
@@ -79,4 +79,4 @@ cat >"$plist" <<PLIST
 PLIST
 plutil -lint -s "$plist"
 launchctl bootstrap "gui/$(id -u)" "$plist"
-echo "installed for the pull requests of $owner on $repo; what it does is in $target/serve.log"
+echo "installed for the pull requests of $owner on $repo and their pushes to develop; what it does is in $target/serve.log"
