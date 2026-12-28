@@ -28,6 +28,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
+- On macOS, the page of a hidden window (`visible = false`) no longer runs at the background priority of the system, where a busy machine could leave it unanswered for tens of seconds ([window visibility](WKWEBVIEW.md#window-visibility), #1295)
 - Several CEF programs of one directory build in parallel on Windows: each copied CEF's files there at the same time, and a build could fail with "Error copying directory" (#1073)
 - CEF on macOS is no longer unloaded once `webfront::cef::initialize()` returns, nor loaded twice in some subprocesses, and a windowless view understands keys given by their Windows code only (#1074)
 - On Android a page reads a range that starts past the first byte, which failed, so a video can be sought; the answer to a `HEAD` gives its length (#1079)

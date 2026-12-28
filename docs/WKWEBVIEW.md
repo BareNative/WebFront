@@ -228,6 +228,10 @@ using App = webfront::WebFrontWithFrontend<Hidden>;
 
 Hidden sessions require macOS 14+ and use the public `WKPreferences::inactiveSchedulingPolicy` value `None` so
 asynchronous bridge and Worker work continues after the load event. Visible sessions retain macOS 13.3 support.
+WebKit also lowers the process of a page that is not visible to the background priority of macOS, where a busy machine may
+leave it without a processor for tens of seconds. A hidden window keeps its page in the foreground instead, with a script
+that waits in each document, in a world of its own that the page does not see: a hidden page then competes for the
+processor like a visible one. Only `visible = false` does so; a window that is merely covered keeps WebKit's behaviour.
 On macOS 14+, a secondary window (`openSecondaryWindow()`) uses the same policy, visible or not: closing it hides it
 before its view is released, and an occluded window is inactive all along, so a suspended page would keep its
 connection after its window closed. The first visible window keeps WebKit's default policy.

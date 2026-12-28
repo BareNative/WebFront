@@ -690,6 +690,23 @@ struct Session {
         loadPage();
     }
 
+    // WebKit runs the process of a page that is not visible at the background priority of macOS, where a busy machine leaves it
+    // without a processor for tens of seconds: `inactiveSchedulingPolicy` prevents its suspension, not that. It keeps the page in
+    // the foreground while a script of the application awaits its answer, so a hidden window leaves one waiting in each document,
+    // in a world the page does not see. The promise stays reachable, or the collector would end the wait.
+    void keepForeground() {
+        if (options.visible || !view)
+            return;
+        Object script(text("await new Promise(resolve => { globalThis.webfrontHiddenWait = resolve; });"));
+        send<void>(view,
+                   "callAsyncJavaScript:arguments:inFrame:inContentWorld:completionHandler:",
+                   script.get(),
+                   static_cast<id>(nullptr),
+                   static_cast<id>(nullptr),
+                   send(type("WKContentWorld"), "defaultClientWorld"),
+                   static_cast<void (^)(id, id)>(nullptr));
+    }
+
     void loadPage() noexcept {
         Object urlText(text(url));
         auto   nativeUrl = send(type("NSURL"), "URLWithString:", urlText.get());
@@ -1057,8 +1074,12 @@ inline void navigationFinished(id self, SEL, id, id) {
 }
 
 inline void navigationCommitted(id self, SEL, id, id) {
-    if (auto s = session(self))
+    if (auto s = session(self)) {
         s->committed = true;
+        s->guard([&] {
+            s->keepForeground();
+        });
+    }
 }
 
 inline void navigationFailed(id self, id error) {

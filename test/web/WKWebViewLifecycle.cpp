@@ -12,6 +12,7 @@
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/WebFront.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -24,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include <libproc.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -160,7 +162,7 @@ void startupTimeout() {
 std::string redirectResponse(std::string_view request, const std::string& port) {
     if (request.starts_with("GET /redirect "))
         return "HTTP/1.1 302 Found\r\nLocation: http://localhost:" + port + "/finish\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-    const std::string body = "<script>window.close()</script>";
+    const std::string body = request.starts_with("GET /quiet ") ? "<p>A page that stays open</p>" : "<script>window.close()</script>";
     return "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
 }
 
@@ -274,6 +276,65 @@ void hiddenScheduling() {
             "Hidden web content would suspend before asynchronous work finishes");
     session.close();
     session.run();
+}
+
+// The page of a hidden window keeps the priority of a visible one. WebKit puts the process of a page that is not visible at the
+// background priority of macOS, 4, where a busy machine leaves it without a processor for tens of seconds (#1295).
+void hiddenPriority() {
+    Object pool(send(type("NSAutoreleasePool"), "new"));
+    Object configuration(send(type("WKWebViewConfiguration"), "new"));
+    if (!send<BOOL>(send(configuration.get(), "preferences"), "respondsToSelector:", sel_registerName("setInactiveSchedulingPolicy:")))
+        return;  // hidden sessions require macOS 14 (see hidden-scheduling)
+    Listener     listener;
+    std::jthread server([&](std::stop_token stop) {
+        serveRedirects(listener, stop);
+    });
+    Session      session("http://127.0.0.1:" + listener.port + "/quiet", {.visible = false});
+    session.create();
+    session.start();
+    std::map<int, int> lowest;  // by document: the lowest priority seen
+    // The loop of the session is the one of an application, so the measure is taken from another thread.
+    std::jthread observer([&] {
+        const auto onMain = [](auto work) {
+            __block decltype(work()) result{};
+            dispatch_sync(dispatch_get_main_queue(), ^{ result = work(); });
+            return result;
+        };
+        // The second document too: what keeps the priority must follow the page.
+        for (int document = 1; document <= 2; ++document) {
+            const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+            while (!onMain([&] {
+                return session.loaded || session.closed;
+            }) && std::chrono::steady_clock::now() < limit)
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            const auto process = onMain([&] {
+                return session.closed || !session.loaded ? pid_t{} : send<pid_t>(session.view, "_webProcessIdentifier");
+            });
+            if (process == 0)
+                break;
+            // WebKit lowers the priority a fraction of a second after the load.
+            for (int sample = 0; sample < 75; ++sample) {
+                proc_taskinfo info{};
+                if (::proc_pidinfo(process, PROC_PIDTASKINFO, 0, &info, sizeof info) == sizeof info)
+                    lowest[document] = std::min(lowest.contains(document) ? lowest[document] : 1000, static_cast<int>(info.pti_priority));
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            onMain([&] {
+                session.loaded = false;
+                send(session.view, "reload");
+                return true;
+            });
+        }
+        onMain([&] {
+            session.close();
+            return true;
+        });
+    });
+    session.run();
+    observer.join();
+    require(lowest.size() == 2, "The hidden page did not load twice, or its priority is unknown");
+    std::cout << "Lowest priority of the hidden page: " << lowest[1] << ", then " << lowest[2] << " in its second document\n";
+    require(lowest[1] > 4 && lowest[2] > 4, "The hidden page runs at the background priority");
 }
 
 // A secondary window of a hidden application stays hidden, also when its page is opened again (which brings a visible
@@ -940,6 +1001,7 @@ int main(int argc, char** argv) {
             {            "redirect-policy",            redirectPolicy},
             {                   "settings",                  settings},
             {          "hidden-scheduling",          hiddenScheduling},
+            {            "hidden-priority",            hiddenPriority},
             {           "hidden-secondary",           hiddenSecondary},
             {       "secondary-scheduling",       secondaryScheduling},
             {           "satellite-window",           satelliteWindow},
