@@ -208,6 +208,8 @@ while the page is still, 60 frames a second, 42 and 43 frames presented during 0
 another device after a loss, and images again after CEF's GPU process was killed. Another scale was not tried. Earlier that day the desktop itself
 composed 21.6 images a second, probably because the display was asleep, and the engine followed: `--block` therefore compares the frames with the
 pace measured before it, which a presentation that stops with the page fails.
+The same was observed on an Intel Iris Plus 655 (Windows 11, driver 31.0.101.2146, scale 1, screen at 120 Hz), also without a validation error:
+60 frames a second, 42 and 43 during the held JavaScript, in three runs of each case.
 The image that is checked is the one given to the window, read back. The five `NativeRenderingInterface*` cases
 of CTest run it by hand: CI does not build CEF on Windows.
 

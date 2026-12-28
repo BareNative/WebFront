@@ -28,8 +28,9 @@ right.
 | Linux, NVIDIA or Intel drivers | - | Vulkan | - | not tested (no hardware) |
 | Linux, two GPUs | - | Vulkan | - | not tested (one physical GPU; llvmpipe is no second GPU) |
 | Windows 11, D3D11 shared handle | NVIDIA GeForce RTX 4060 Ti, driver 617.42 | Vulkan 1.2 | called | **observed**: import and copy correct, images complete and in order, no validation error; [details](#windows-a-d3d11-texture-read-by-vulkan) |
+| Windows 11, D3D11 shared handle | Intel Iris Plus 655, driver 31.0.101.2146 | Vulkan 1.3 | called | **observed**: the same, [slower at 2560 x 1600](#on-an-intel-gpu) |
 | Windows, `--use-angle=swiftshader` | none | - | neither callback | **refused**: the view paints nothing |
-| Windows, AMD or Intel drivers, two GPUs | - | Vulkan | - | not tested (one physical GPU) |
+| Windows, AMD drivers, two GPUs | - | Vulkan | - | not tested (one physical GPU in each machine) |
 | macOS 27.2, IOSurface | Apple M2 | Metal | called | **observed**: import and copy correct, images complete and in order; [details](#macos-an-iosurface-read-by-metal) |
 
 ## What a paint carries on the observed path
@@ -80,6 +81,17 @@ Observed with the probe on 2026-12-28 (Windows 11 Pro 10.0.22631, GeForce RTX 40
 - The copy to memory, with the wait and the check of the pixels, took 1.6 to 2.1 ms on average for 800 x 600 and 6.5 to 6.8 ms for 2560 x 1600,
   the first one included (250 to 320 ms: it creates both devices).
 - `--disable-gpu-compositing`, or both GPU switches of `SimpleCEFApp`, give `OnPaint` with the right colours.
+
+### On an Intel GPU
+
+The same probe on 2026-12-28 on an Intel Iris Plus 655 (Core i5-8279U, driver 31.0.101.2146, Windows 11 build 26200, screen at 120 Hz):
+
+- The texture is the same: BGRA, an NT handle, no keyed mutex, opened and imported on the adapter that painted it.
+- The page whose colour counts its frames gave 1717 images of 800 x 600 and 215 of 2560 x 1600, asked at 60 and 144 Hz: each had one colour, and
+  each was newer than the one before.
+- **At 2560 x 1600 this GPU does not follow**: 122 images in 9 s asked at 60 Hz, 93 asked at 144 Hz. The copy to memory, with the wait and the
+  check of the pixels, took 23 and 39 ms on average, against 2 to 3.2 ms for 800 x 600. The page and its eight blurred layers load the GPU too: this
+  is not the cost of the composed path.
 
 The adapter offers it, provisional until its proof as on Linux ([verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api)).
 

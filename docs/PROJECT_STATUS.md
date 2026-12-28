@@ -62,7 +62,7 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   ([guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md)); touch is relayed but was not exercised.
 - **The interface as a texture (opt-in, CEF).** A windowless view composed by the application's engine: shared images on
   Linux in a Wayland session (one AMD GPU) and on macOS (one Apple M2, run by hand: CI does not build CEF there), pixels
-  painted in memory on Linux otherwise; on Windows both were run by hand on one GeForce. No screen reader reaches the page. See [the guide](INTERFACE_TEXTURE.md) for the matrix and measures.
+  painted in memory on Linux otherwise; on Windows both were run by hand on one GeForce and one Intel GPU. No screen reader reaches the page. See [the guide](INTERFACE_TEXTURE.md) for the matrix and measures.
 - **Application spaces.** One process serves several independent users, each under `prefix/<segment>/` with its own
   functions, page handlers, broadcasts and routes (`app.spaces()`, `WebFront::Space`, #671); the application owns the
   spaces and ends them. A space isolates dispatch, not users of one process from each other. See [spaces](SPACES.md).
