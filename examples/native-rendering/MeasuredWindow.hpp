@@ -62,8 +62,6 @@ inline int runMeasuredWindow(const MeasuredRun& run) {
     if (run.cpuCopy || run.panelFallback)
         return refuse("--cpu-copy and --panel-fallback in a measured run are of the Linux window only");
     #if defined(__APPLE__)
-    if (run.changeScreen)
-        return refuse("--change-screen is of the Windows window only");
     if (run.sceneWidth > 0)
         return refuse("--size is of the Linux and Windows windows only");
     if (run.mode != Mode::panel)
@@ -80,10 +78,8 @@ inline int runMeasuredWindow(const MeasuredRun& run) {
         return refuse("--mode engine-only is of the measured Windows window only");
     if (run.cpu)
         return refuse("--cpu is of the macOS and Windows windows only");
-    if (run.blockJs || run.minimize)
-        return refuse("--block-js and --minimize are of the macOS and Windows windows only");
-    if (run.changeScreen)
-        return refuse("--change-screen is of the Windows window only");
+    if (run.blockJs || run.minimize || run.changeScreen)
+        return refuse("--block-js, --minimize and --change-screen are of the macOS and Windows windows only");
 #endif
 #if defined(__linux__) && defined(WEBFRONT_EMBED_WEBKITGTK) && defined(WEBFRONT_VULKAN_ENGINE)
     return runGtkWindow({.seconds       = run.seconds,
@@ -103,7 +99,7 @@ inline int runMeasuredWindow(const MeasuredRun& run) {
                         run.load,
                         run.rate,
                         {},
-                        {.report = run.report, .output = run.output, .blockJs = run.blockJs, .minimize = run.minimize},
+                        {.report = run.report, .output = run.output, .blockJs = run.blockJs, .minimize = run.minimize, .changeScreen = run.changeScreen},
                         run.cpu ? MetalEngine::Shading::cpu : MetalEngine::Shading::gpu);
 #elif defined(_WIN32) && defined(WEBFRONT_EMBED_WEBVIEW2) && defined(WEBFRONT_VULKAN_ENGINE)
     return runWinWindow(run.seconds,

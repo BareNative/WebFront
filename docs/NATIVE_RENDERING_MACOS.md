@@ -110,8 +110,9 @@ onscreen", taken as the compositor's feedback of the [protocol](PRESENTATION_MEA
 the engine's clock), the displayed rate, the latency from a camera change to the first displayed frame made with it, the CPU time of
 the process, the time the GPU ran each command buffer (`GPUStartTime` to `GPUEndTime`) and the longest time without a new frame on
 the display. `--output` writes `panel.json` and `panel.csv`. `--block-js`
-makes the page's script loop for one second in the middle of the window, and `--minimize` miniaturizes the window for one second;
-one at a time. Both say how many frames the display showed meanwhile.
+makes the page's script loop for one second in the middle of the window, `--minimize` miniaturizes the window for one second, and
+`--change-screen` puts it on another screen for one second, then back (77 with one screen); one at a time. Each says how many
+frames the display showed meanwhile.
 
 The camera change is posted to the controls of the scene, not injected as an event of the system: the latency is what the scene and
 the display add, not that of an input. While it measures, the window floats above the others on every Space. The summary counts the
@@ -186,7 +187,7 @@ a real `CAMetalLayer`, the real `WKWebView`, and the real Metal engine where a f
 | `close-in-flight` | a command that waits on the GPU (an `MTLSharedEvent` the test signals) is in flight when the window closes: the lease stops being current, the session detaches, the layer is **not** released and `awaitIdle` times out; once the command completes the layer is released exactly once and everything is returned |
 | `target-lost` | the lease of a lost layer stops being current, the layer is released only after its command, a new generation presents |
 | `page` | a click delivered to the panel reaches the page; a navigation outside the application's origin is refused |
-| `scale` | the geometry carries the backing scale factor, an unchanged geometry is not republished, a move to another screen is followed when a second screen exists (**not exercised on this machine: one screen**) |
+| `scale` | the geometry carries the backing scale factor, an unchanged geometry is not republished, a move to another screen keeps the surface and publishes the scale and the refresh rate found there, where a second screen exists (**not exercised on this machine: one screen**) |
 | `command` | the page of the example, served by a real WebFront application to the web view the window mounted, proves it is that view and sets the camera of the controls (the Boing Ball scene has a fixed camera in every engine of the example: the sliders change the controls, not the image); a value out of range rejects the page's Promise and changes nothing |
 | `absent` | no Metal device: the window offers nothing and says so, `negotiate()` carries the sentence, the attachment fails as a refusal of the capabilities |
 
