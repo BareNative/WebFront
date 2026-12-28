@@ -1849,10 +1849,14 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
 
 int overlayHud(bool animated) {
     const auto over = hudRun(true, animated);
-    const auto side = hudRun(false, animated);
     std::cout << (animated ? "animated" : "static") << " HUD: overlay frames/s " << over.frames << ", during a blocked script " << over.duringBlock
-              << ", clicks " << over.clicks << ", scene pixel " << std::hex << over.scene << std::dec << " | panel frames/s " << side.frames << ", during "
-              << side.duringBlock << ", clicks " << side.clicks << '\n';
+              << ", clicks " << over.clicks << ", scene pixel " << std::hex << over.scene << std::dec;
+    // The same engine beside the page: that it presents there depends on no animation of the page, so one of the two cases runs it (#966).
+    if (!animated) {
+        const auto side = hudRun(false, animated);
+        std::cout << " | panel frames/s " << side.frames << ", during " << side.duringBlock << ", clicks " << side.clicks;
+    }
+    std::cout << '\n';
     require(over.clicks == "1", "the control of the HUD was not usable over the scene: " + over.clicks);
     require(over.frames > 0, "the engine presented nothing under the HUD");
     require(over.duringBlock > 0, "the engine stopped presenting while the page's script blocked");
