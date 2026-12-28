@@ -217,6 +217,19 @@ Running start(win32::Options options = {}) {
     return {std::move(window), std::move(session)};
 }
 
+/// Ends the browser processes this test started. The conformance leaves about eight of them, one for each window, which go on closing beside the
+/// next test: on a hosted runner, they made it wait for the disk, up to its time limits (#1253).
+void endOwnBrowsers() {
+    for (const auto& browser : webfront::testdriver::browserProcesses()) {
+        if (browser.parent != GetCurrentProcessId())
+            continue;
+        if (const auto process = OpenProcess(PROCESS_TERMINATE, FALSE, browser.id)) {
+            TerminateProcess(process, EXIT_FAILURE);
+            CloseHandle(process);
+        }
+    }
+}
+
 int conformance() {
     needBackend();
     const auto failures = gfx::adapterConformance([](gfx::AdapterKind kind) {
@@ -224,6 +237,7 @@ int conformance() {
     });
     for (const auto& failure : failures)
         std::cerr << failure << '\n';
+    endOwnBrowsers();
     return failures.empty() ? 0 : 1;
 }
 
