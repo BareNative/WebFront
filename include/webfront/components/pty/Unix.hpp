@@ -70,6 +70,30 @@ private:
     int fd;
 };
 
+#if defined(__APPLE__)
+/// Opens a PTY master with `open`, again when the macOS kernel lost a race between processes that open and close terminals.
+/// `ptmx_clone()` picks a number before `ptmx_get_ioctl()` takes it (xnu, bsd/kern/tty_ptmx.c). When the table is full, the number
+/// is the one after its end; if a terminal closes in between, the table is not grown and the open ends with ENXIO, far from
+/// `kern.tty.ptmx_max`. When two opens get the same number, one ends with EREDRIVEOPEN, -6, which the kernel does not always keep
+/// for itself. The next open picks another number. At the real limit ENXIO lasts: the tries are few, and the first error stays.
+template <typename Open>
+int openMasterAgain(Open open) {
+    constexpr int tries = 8, redriveOpen = -6;
+    int           first = 0;
+    for (int i = 0; i < tries; ++i) {
+        if (const int descriptor = open(); descriptor >= 0)
+            return descriptor;
+        const int error = errno;
+        if (first == 0)
+            first = error;
+        if (error != ENXIO && error != redriveOpen)
+            break;
+    }
+    errno = first;
+    return -1;
+}
+#endif
+
 class NativePty {
 public:
     explicit NativePty(const PtyOptions& options) {
@@ -83,7 +107,14 @@ public:
         makePipe(wakeRead, wakeWrite, true);
         auto dimensions = window(options.size);
 
-        master.reset(::posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC));
+        const auto openMaster = [] {
+            return ::posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+        };
+#if defined(__APPLE__)
+        master.reset(openMasterAgain(openMaster));
+#else
+        master.reset(openMaster());
+#endif
         if (master.get() < 0 || ::fcntl(master.get(), F_SETFL, O_NONBLOCK) < 0 || ::grantpt(master.get()) < 0 || ::unlockpt(master.get()) < 0)
             fail("open PTY master");
         std::array<char, PATH_MAX> slaveName{};
