@@ -28,7 +28,7 @@ right.
 | Linux, NVIDIA or Intel drivers | - | Vulkan | - | not tested (no hardware) |
 | Linux, two GPUs | - | Vulkan | - | not tested (one physical GPU; llvmpipe is no second GPU) |
 | Windows, D3D11 shared handle | - | D3D11, Vulkan | - | not tested (no hardware; CEF's deployment is not qualified there by this project) |
-| macOS, IOSurface | - | Metal | - | not tested (same reasons) |
+| macOS 27.2, IOSurface | Apple M2 | Metal | called | **observed**: import and copy correct, images complete and in order; [not offered yet](#macos-an-iosurface-read-by-metal) |
 
 ## What a paint carries on the observed path
 
@@ -42,6 +42,25 @@ For an 800x600 view:
   keeping the resource past the callback anyway: it returns to the pool when the callback returns.
 - Dirty rectangles: the whole frame first, then partial rectangles for a small animation. Each image is complete: the
   rectangles only say what changed.
+
+## macOS: an IOSurface read by Metal
+
+Observed with the probe on 2026-12-28 (Apple M2, macOS 27.2.1, CEF 156.0.28), in an application bundle whose subprocesses are the same
+executable started again:
+
+- One `OnAcceleratedPaint` per new image, `CEF_COLOR_TYPE_BGRA_8888`; `shared_texture_io_surface` is an IOSurface of the size of the view,
+  without planes nor padding (stride 3200 for 800 pixels), from a pool of 1 to 6. `newTextureWithDescriptor:iosurface:plane:` takes it as it is.
+- **No synchronization is handed over**, as on Linux. A page whose whole colour counts its frames, under eight blurred layers, gave 562 images
+  (302 of them of 2560 x 1600): each had one colour, and each was newer than the one before. No image was read before CEF had finished it. This
+  is what one machine showed, not a promise of CEF; the copy must still be over before the callback returns.
+- The copy to a private texture and to memory, with the wait and the check of the pixels, took 1 to 1.6 ms on average for 800 x 600 and 4.7 ms
+  for 2560 x 1600.
+- `--disable-gpu-compositing`, or both GPU switches of `SimpleCEFApp`, give `OnPaint` with the right colours, as on Linux.
+- Once in about sixty runs, a subprocess loaded the framework twice (`Trying to load the allocator multiple times. This is *not* supported`) and
+  that run painted a quarter of its images. The second copy came from the clone Chromium makes of the application for its signature. Not
+  reproduced in 40 runs made for it. The helper applications that CEF documents for macOS were not tried.
+
+WebFront does not offer it: its adapter reads DMA-BUF images only.
 
 ## Synchronization: none is handed over
 
@@ -102,7 +121,7 @@ offer shared images without a Wayland session ([verdicts](NATIVE_RENDERING.md#sh
   (`Composition::uiTexture` requires it), which GTK 4 does not: the example needs a window of its own with a Vulkan
   swapchain.
 
-It is not a promise for other drivers, and Windows and macOS are not qualified ([verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api)).
+It is not a promise for other drivers, and Windows and macOS are not qualified for the adapter ([verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api)).
 
 ## Reproduce
 
@@ -117,11 +136,14 @@ $B --animated --switch=use-angle=vulkan              # or gl-egl, swiftshader
 $B --animated --switch=disable-gpu-compositing       # falls back to OnPaint
 $B --software --animated                             # both GPU switches of SimpleCEFApp
 $B --animated --external-begin-frame --rate=144
+$B --flash --width=2560 --height=1600                # is each image complete, and newer than the one before?
 env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR XDG_SESSION_TYPE=x11 xvfb-run -a $B --animated
 VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation $B --animated
 ```
 
+On macOS, `B=build-probe/WebFrontCefOffscreenProbe.app/Contents/MacOS/WebFrontCefOffscreenProbe`.
+
 Without `XDG_RUNTIME_DIR` removed, libwayland finds the session's compositor even under `xvfb-run` or without
 `WAYLAND_DISPLAY`, and the run stays accelerated: it is not the CI environment.
 
-Observed on 2026-12-17: Linux 7.0.0, Ubuntu 26.04, GCC 16.1, Mesa 26.2.4, Vulkan validation layer 1.4.341, a Wayland session.
+Observed on 2026-12-17, on Linux: Linux 7.0.0, Ubuntu 26.04, GCC 16.1, Mesa 26.2.4, Vulkan validation layer 1.4.341, a Wayland session.
