@@ -31,7 +31,7 @@ cp "$repo/test/web/fixtures/media/seek.webm" "$work/suite/"
 tar -C "$work" -cf "$work/suite.tar" suite
 
 cleanup() {
-    $adb shell wm density reset </dev/null >/dev/null 2>&1 || true
+    $adb shell wm density "${density:-reset}" </dev/null >/dev/null 2>&1 || true
     $adb shell am force-stop $package </dev/null >/dev/null 2>&1 || true
     $adb shell rm -f "$archive" </dev/null >/dev/null 2>&1 || true
 }
@@ -41,6 +41,7 @@ $adb shell pm clear $package </dev/null >/dev/null 2>&1 || true
 $adb push "$work/suite.tar" "$archive" >/dev/null
 $adb shell "run-as $package mkdir -p files && run-as $package tar -C files -xf $archive" </dev/null
 # Two pixels of the screen for one of the page: the specs expect whole positions, and a scroll stops on a pixel of the screen.
+density=$($adb shell wm density </dev/null | tr -d '\r' | sed -n 's/^Override density: //p')  # what the device had, given back at the end
 $adb shell wm density 320 </dev/null >/dev/null
 $adb logcat -c </dev/null || true
 $adb shell am start -W -n $package/.JasmineActivity </dev/null >/dev/null
