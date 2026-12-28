@@ -258,6 +258,8 @@ the engine of each device and each OEM.
   [#1081](https://github.com/BareNative/WebFront/issues/1081) (3.7 ms against 25 ms for 1 MiB) are those of the engine's messages alone.
   The string fallback is covered by the unit scenarios and not run on a WebView that lacks the feature.
 - **No request body.** `shouldInterceptRequest` gives no body: a `POST` to the application's resources reaches it empty. Use the bridge.
+- **2 GiB.** The engine counts the bytes of an intercepted answer in an `int`: a range that starts past 2 GiB fails, and a `HEAD` answer gives no
+  length above it.
 - **No redirection.** The engine refuses a redirection answered by an interception (the page gets a 502). The request's `Accept-Encoding` is not forwarded: the engine does not decode.
 - **One page.** No secondary window, and one activity shows it at a time: `show()` of a second view while the first is live throws, and a
   recreation destroys the first activity before the second one is created.

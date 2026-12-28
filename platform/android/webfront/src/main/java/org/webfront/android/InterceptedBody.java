@@ -15,7 +15,8 @@ import java.io.ByteArrayInputStream;
  * The engine takes the body of an intercepted request for the whole resource: it reads its size from {@link #available()}, refuses a
  * range that starts past it, and skips to the first byte asked. The application's server answered the range already, or decided not to
  * (416, an {@code If-Range} that no longer holds): this stream has the size the engine expects, and the bytes skipped before the
- * first read are none of the body's.
+ * first read are none of the body's. The size is an int for the engine: past 2 GiB a range is refused and the length of a HEAD answer is
+ * not the resource's.
  */
 final class InterceptedBody extends ByteArrayInputStream {
     private long before;  // what the engine is to skip, and is not in the body
