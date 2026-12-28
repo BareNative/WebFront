@@ -149,7 +149,7 @@ class FlakeReportTests(unittest.TestCase):
             if arguments[1].endswith('/logs'):
                 if '--allow-escape-sequences' not in arguments:
                     raise RuntimeError('the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway')
-                return '\x1b[31mTest #1: ColouredCase ........***Failed  1.00 sec\x1b[0m'
+                return '1/1 Test #1: ColouredCase ........\x1b[0;31m***Failed\x1b[0;0m  1.00 sec'
             return json.dumps({"jobs": [{"id": 16, "name": "Windows", "conclusion": "failure", "steps": []}]})
 
         output = io.StringIO()
