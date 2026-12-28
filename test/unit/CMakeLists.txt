@@ -403,7 +403,8 @@ add_test(NAME WebFrontDistribution
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/distribution
         -DCONSUMER_CXX_COMPILER=${CMAKE_CXX_COMPILER} -DCONSUMER_BUILD_TYPE=${CMAKE_BUILD_TYPE} -DCONSUMER_CONFIG=$<CONFIG>
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckWebFrontDistribution.cmake)
-set_tests_properties(WebFrontDistribution PROPERTIES TIMEOUT 240)
+# The sandbox policy of WebKitGTK, which acts on Linux only: a pull request checks it there (docs/TEST_TIERS.md).
+set_tests_properties(WebFrontDistribution PROPERTIES TIMEOUT 240 LABELS one-system)
 add_test(NAME BuildToolRequirements
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/build-tool-requirements
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckBuildToolRequirements.cmake)
