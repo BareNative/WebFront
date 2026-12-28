@@ -634,6 +634,8 @@ if(WEBFRONT_EMBED_CEF AND WIN32)
             webfront_set_browser_test_properties(${name}-${mode} "${CMAKE_CURRENT_SOURCE_DIR}" 180)
         endforeach()
     endforeach()
+    # Its characters outside ASCII, whatever the code page of the machine.
+    target_compile_options(cef_offscreen_input PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     set_tests_properties(CEFOffscreenRendering-upload PROPERTIES SKIP_RETURN_CODE 77)  # the loss of the GPU process needs one to stop
 endif()
 

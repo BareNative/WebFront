@@ -414,7 +414,7 @@ int run(bool regions) {
     check("nothing of the abandoned composition reaches the field it was not typed in", is("i.value", ""));
     static_cast<void>(desktop.evaluate("i.focus();i.value='漢';'ok'"));
     loop.run(200ms);
-    host.tap(0, U'\U0001F600');                                           // MSVC reads the character itself in the code page of the machine
+    host.tap(0, U'😀');
     check("a character above U+FFFF is typed", is("i.value", "漢😀"));
     host.tap(0, U'@', {.control = true, .alt = true, .altGraph = true});  // AltGr, as some systems report it
     check("a character typed with AltGr arrives", is("i.value", "漢😀@"));
