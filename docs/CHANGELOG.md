@@ -26,6 +26,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
+- On macOS, the page of a hidden window (`visible = false`) no longer runs at the background priority of the system, where a busy machine could leave it unanswered for tens of seconds ([window visibility](WKWEBVIEW.md#window-visibility), #1295)
 - On Android a page reads a range that starts past the first byte, which failed, so a video can be sought; the answer to a `HEAD` gives its length (#1079)
 - A file provider that may wait, the document root and the developer environment's published files among them, is opened and read off the server's thread: a slow disk no longer holds the bridge or the embedded resources. An application's own provider asks for it with `opensMayWait()` ([provider threads](HTTP_ASSETS.md#provider-threads), #1247)
 - `BundleInputsFresh` no longer advises to rebuild the bundles in an old Windows checkout whose files only have CRLF line endings: it names them and the command that restores them (#1275)
