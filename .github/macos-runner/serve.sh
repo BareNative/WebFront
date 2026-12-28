@@ -137,6 +137,7 @@ display_pid=""
 stop_runner() {   # stop_runner <process group>
     local i
     [ -n "$1" ] && pgrep -g "$1" -f "$here/runner|run\.sh" >/dev/null || return 0
+    log "stopping the runner of process group $1"
     kill -- "-$1" 2>/dev/null
     wait "$1" 2>/dev/null
     for i in $(seq 1 30); do
@@ -236,7 +237,10 @@ HOOK
     # sandbox: it runs as the user, and is trusted because its code is theirs. Its PATH holds the system and the tools that
     # install.sh linked, not Homebrew's: the jobs check that no Node.js is reachable.
     mkdir -p "$here/home"
-    rm -rf "$here/runner/_work/WebFront" "$here/runner/_diag"
+    # The logs of the runner before this one are kept: they say why it left.
+    rm -rf "$here/runner/_work/WebFront" "$here/previous"
+    mkdir -p "$here/previous"
+    mv "$here/runner/_diag" "$here/runner.log" "$here/previous/" 2>/dev/null
     rm -f "$here/runner/.runner" "$here/runner/.credentials" "$here/runner/.credentials_rsaparams"
     # WEBFRONT_TEST_DISCREET_WINDOWS: the person at this Mac neither sees the windows of the tests nor loses the keyboard to them.
     # The windows the jobs open are only drawn on a display that is on. The runner itself needs nothing: the Mac is already held.
@@ -259,27 +263,33 @@ stop_display() {
 }
 
 # Waits until the runner has served its job and left. It is stopped when, for two looks a minute apart, no job waits for it
-# any more: one cancelled before it arrived would leave it waiting for ever.
+# any more: one cancelled before it arrived would leave it waiting for ever. A look that GitHub did not answer says nothing.
 wait_runner() {   # wait_runner <run> <label>
-    local ticks=0 idle=0
+    local ticks=0 idle=0 open
     while kill -0 "$runner_pid" 2>/dev/null; do
         sleep 5
         ticks=$((ticks + 1))
         [ $((ticks % 12)) = 0 ] || continue
-        if [ "$(labelled "$1" "$2" open)" = 0 ]; then idle=$((idle + 1)); else idle=0; fi
-        [ "$idle" -lt 2 ] || kill -- "-$runner_pid" 2>/dev/null
+        open="$(labelled "$1" "$2" open)" || continue
+        if [ "$open" = 0 ]; then idle=$((idle + 1)); else idle=0; fi
+        [ "$idle" -ge 2 ] || continue
+        log "run $1: no job waits for its runner any more, stopping it"
+        kill -- "-$runner_pid" 2>/dev/null
     done
     runner_pid=""
     stop_display
 }
 
-# Jobs of the run that carry the label: all of them, or those not completed.
+# Jobs of the run that carry the label: all of them, or those not completed. Answers 2, and writes nothing, when GitHub did not
+# answer: that is not the same as no job.
 labelled() {   # labelled <run> <label> [open]
-    macos_jobs "$1" | awk -v l="$2" -v open="${3:-}" '$4 == l && (open == "" || $2 != "completed")' | grep -c .
+    local jobs
+    jobs="$(macos_jobs "$1")" || return 2
+    awk -v l="$2" -v open="${3:-}" '$4 == l && (open == "" || $2 != "completed") { n++ } END { print n + 0 }' <<<"$jobs"
 }
 
 serve() {   # serve <run>
-    local run="$1" label number i left
+    local run="$1" label number i left now
     label="$prefix$(uuidgen | tr '[:upper:]' '[:lower:]')"
     install_runner || return 1
     choose "$run"
@@ -298,31 +308,37 @@ serve() {   # serve <run>
     [ "$restarted" != 0 ] || { log "run $run: nothing to start again"; return 1; }
     for i in $(seq 1 60); do
         sleep 5
-        [ "$(labelled "$run" "$label")" -ge "$restarted" ] && break
+        now="$(labelled "$run" "$label")" && [ "$now" -ge "$restarted" ] && break
         kill -0 "$runner_pid" 2>/dev/null || break
     done
-    left="$(labelled "$run" "$label")"
     withdraw "$run"   # read once: a later manual rerun asks for a hosted runner again
-    if [ "$left" -lt "$restarted" ] && kill -0 "$runner_pid" 2>/dev/null; then
+    if [ -z "$now" ]; then
+        log "run $run: GitHub does not answer, its runner is left to its job"
+    elif [ "$now" -lt "$restarted" ] && kill -0 "$runner_pid" 2>/dev/null; then
         log "run $run: its workflow does not ask for this runner"
         forget "$run"
         return 1
     fi
 
+    left="$restarted"
+    [ "${now:-0}" -le "$left" ] || left="$now"
     number=1
     while true; do
         wait_runner "$run" "$label"
         for i in 1 2 3 4 5 6; do
             sleep 5
-            [ "$(labelled "$run" "$label" open)" -lt "$left" ] && break
+            now="$(labelled "$run" "$label" open)" && [ "$now" -lt "$left" ] && break
         done
-        [ "$(labelled "$run" "$label" open)" -lt "$left" ] || { log "run $run: the runner stopped before the end of its job"; return 1; }
-        left="$(labelled "$run" "$label" open)"
+        # The state stays until finish() can ask GitHub what is left, now or at the next start.
+        [ -n "$now" ] || { log "run $run: the runner left and GitHub does not answer"; return 1; }
+        [ "$now" -lt "$left" ] || { log "run $run: the runner stopped before the end of its job"; return 1; }
+        left="$now"
         [ "$left" != 0 ] || break
         number=$((number + 1))
         start_runner "$run" "$label" "$number" || return 1
     done
-    # Served to their end, whatever the result: nothing is left for finish() to repair.
+    # Served to their end, whatever the result: nothing is left for finish() to repair, but a variable that could not be withdrawn.
+    withdraw "$run" || { log "run $run: done on this Mac, its variable is still to be withdrawn"; return 1; }
     log "run $run: done on this Mac"
     rm -f "$state"
     release
