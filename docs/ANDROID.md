@@ -200,7 +200,7 @@ applications start and do not crash, not what the page says.
 **The Game of Life** (`life`) exists when the interface it embeds is given, as on iOS: build it with `wf embed` as the README walkthrough
 shows, then `LIFE_ASSETS=<path of LifeUI.hpp> test/mobile/RunAndroidExamples.sh` builds it and starts it (or `-PlifeAssets=<that header>
 -PlifeSources=<examples/life>` to Gradle). No file is copied: the interface is in the native library and served over the view's own channel.
-CI builds and runs Hello World (job `android-direct-view`) and, in the job `android-life`, builds the Game of Life from the interface that the desktop job's developer journey embedded and starts it on the emulator, which checks that the application runs without crashing and not what the page shows.
+CI builds and runs Hello World (job `android-direct-view`) and, in the job `android-life`, builds the Game of Life from the interface that the desktop job's developer journey embedded and starts it on the emulator, which checks that the application runs without crashing and not what the page shows. The same job then runs the shared Jasmine specs ([Tests](#tests)).
 
 ## Development loop
 
@@ -267,7 +267,8 @@ the engine of each device and each OEM.
   permission prompts (camera, microphone, position are refused), notifications, payments, the print dialog. A `beforeunload` box and the
   keyboard are shown by the system; their wording and layout are the device's. Qualified by hand, not by the test: choosing a file in the
   system's picker (the test opens and cancels it), the layout under a display cutout and with a gesture navigation bar, a hardware keyboard.
-- **No shared Jasmine suite.** The browser integration suite of `test/web/` does not run over the direct view, which has no WebSocket, spaces or restartable server for its fixture to use; `test/mobile/android-direct-view/` checks the bridge, the resources, the lifecycle and the web behaviours on the emulator instead, and the bridge's codec is the one the desktop suite runs.
+- **Zoom of regions.** Before Chromium 128 an element under CSS `zoom` is measured in its own zoomed units, so `@webfront/regions` places the
+  regions of a zoomed page wrongly on such a WebView.
 - **No suspension time.** The application has no time at `background` that the system promises; nothing was observed on a device.
 - **Debugging.** `ContentPolicy::devToolsEnabled` enables `WebView.setWebContentsDebuggingEnabled`; the HTML path of the loopback server is
   not offered ([#1090](https://github.com/BareNative/WebFront/issues/1090), not justified by the spike).
@@ -284,3 +285,8 @@ application on the back button, the system's file chooser opened and cancelled, 
 microphone and position refused, the window service refused as unsupported, a viewport smaller than the screen and smaller again with the
 keyboard, and a `beforeunload` box answered by staying. `RunAndroidScene.sh`, on the same
 application, is the test of [the native scene](#a-native-scene-with-the-page).
+
+The shared Jasmine specs of `test/web/suite/` run over the direct view with `test/mobile/RunAndroidJasmine.sh <pages> [serial]` (CI job
+`android-life`), with their expectations unchanged; `<pages>` is what the desktop case `DirectSuitePages` prepares. The specs left out are named
+with their reason in `test/web/suite/direct/skipped.mjs`: they need a WebSocket, a cookie, a process or a newer engine. The script sets the
+screen to two pixels for one of the page while it runs, because a scroll stops on a pixel of the screen.
