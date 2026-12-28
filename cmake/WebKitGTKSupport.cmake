@@ -149,6 +149,16 @@ function(webfront_add_webkitgtk_tests)
             set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
             set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "WEBFRONT_TEST_SHARED_DISPLAY=0" "WEBFRONT_TEST_OVERLAY=require")
         endforeach()
+        # The window goes from one monitor of the compositor to another, whose scale changes and which goes away (#932).
+        # change-screen asks nothing of the shell: by hand, the same case runs on the screens of a real session.
+        foreach(mode change-monitor change-screen)
+            set(name WebKitGTKSurfaceShell-${mode})
+            add_test(NAME ${name} COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithGnomeShell.sh" --two-monitors "$<TARGET_FILE:webkitgtk_surface>" ${mode})
+            webfront_set_browser_test_properties(${name} "${source}" 60)
+            webfront_configure_webkitgtk_test(${name})
+            set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+            set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "WEBFRONT_TEST_SHARED_DISPLAY=0")
+        endforeach()
         set_property(TEST WebKitGTKSurface-absent APPEND PROPERTY ENVIRONMENT "DISPLAY=" "WAYLAND_DISPLAY=")
         # The example's Linux stage in that window: its Vulkan engine and its page (#930). Vulkan is loaded at run time; only the headers
         # are needed to build.
@@ -236,6 +246,13 @@ function(webfront_add_webkitgtk_tests)
                 webfront_configure_webkitgtk_test(WebKitGTKNativeRenderingWayland-fullscreen)
                 set_tests_properties(WebKitGTKNativeRenderingWayland-fullscreen PROPERTIES SKIP_RETURN_CODE 77)
             endif()
+            # The engine presents while the window goes from a 60 Hz monitor to a 120 Hz one and back (#932).
+            add_test(NAME WebKitGTKNativeRenderingShell-change-screen COMMAND "${PROJECT_SOURCE_DIR}/test/tools/WithGnomeShell.sh"
+                --two-monitors "$<TARGET_FILE:webkitgtk_native_rendering>" change-screen)
+            webfront_set_browser_test_properties(WebKitGTKNativeRenderingShell-change-screen "${source}" 90)
+            webfront_configure_webkitgtk_test(WebKitGTKNativeRenderingShell-change-screen)
+            set_tests_properties(WebKitGTKNativeRenderingShell-change-screen PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
+            set_property(TEST WebKitGTKNativeRenderingShell-change-screen APPEND PROPERTY ENVIRONMENT "WEBFRONT_TEST_SHARED_DISPLAY=0")
             if(TEST WebKitGTKNativeRendering-scene)
                 # The import needs a renderer that composites on the GPU: the software Cairo renderer of the other cases would copy.
                 set_property(TEST WebKitGTKNativeRendering-scene APPEND PROPERTY ENVIRONMENT "GSK_RENDERER=gl")

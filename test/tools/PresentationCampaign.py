@@ -15,7 +15,8 @@ A run is discarded when the session is locked, the screen saver is active or the
 program fails, or when the window stopped being presented: a covered window is not repainted, so a second without any presented
 frame, or presented times that do not span the engine's run, discard it. A layout that is only slow keeps presenting: its run is
 kept, with a warning under 90 % of the expected frames. A run is also discarded when the scene it rendered is not the size asked
-for (a window the screen constrains): the layouts would not do the same work. GNOME only:
+for (a window the screen constrains): the layouts would not do the same work. With --change-screen the window visits another
+monitor for 1 s in the middle of each run; it must fit on both. GNOME only:
 the state comes from logind, org.gnome.ScreenSaver and org.gnome.Mutter.DisplayConfig. Linux only; nothing here sets a limit.
 
     PresentationCampaign.py --program build/examples/WebFrontNativeRendering --json result.json \
@@ -196,6 +197,31 @@ def compare_scenes(runs):
                 run['discarded'] = f'the scene was {scene[0]}x{scene[1]}, other layouts rendered {usual[0]}x{usual[1]}'
 
 
+def visit(output, stamps):
+    """What `--change-screen` displayed: the cadence on each side of the two moves, and the longest time without a new frame around
+    each. A move goes from the request to the window back at its size on the other monitor."""
+    for line in output:
+        found = re.match(r'visit (\S*) ([0-9.]+) Hz to (\S*) ([0-9.]+) Hz, left (\d+) arrived (\d+) leaving (\d+) returned (\d+)', line)
+        if not found:
+            continue
+        left, arrived, leaving, returned = (int(value) for value in found.groups()[4:])
+        home, away = float(found[2]), float(found[4])
+
+        def between(first, last, rate):
+            return cadence([stamp for stamp in stamps if first <= stamp <= last], rate)
+
+        def longest(first, last):
+            return round(max((b - a for a, b in zip(stamps, stamps[1:]) if b > first and a < last), default=0) / 1e6, 3)
+
+        if not stamps:
+            return None
+        return {'home': found[1], 'homeHz': home, 'away': found[3], 'awayHz': away,
+                'before': between(0, left, home), 'there': between(arrived, leaving, away), 'after': between(returned, stamps[-1], home),
+                'goingMs': round((arrived - left) / 1e6, 1), 'comingBackMs': round((returned - leaving) / 1e6, 1),
+                'longestGapGoingMs': longest(left, arrived), 'longestGapComingBackMs': longest(leaving, returned)}
+    return None
+
+
 def column(path, name):
     with open(path) as lines:
         index = lines.readline().strip().split(',').index(name)
@@ -235,7 +261,8 @@ def measure(options, session, work, size, backend, mode):
     try:
         with open(directory / 'stdout', 'w') as out, open(directory / 'stderr', 'w') as errors:
             status = subprocess.run([options.program, '--window', '--mode', mode, '--seconds', str(options.seconds), '--rate',
-                                     str(options.rate), '--load', str(options.load), '--size', size, '--output', str(directory)],
+                                     str(options.rate), '--load', str(options.load), '--size', size, '--output', str(directory)]
+                                    + (['--change-screen'] if options.change_screen else []),
                                     env=environment, stdout=out, stderr=errors, timeout=options.seconds + 60, check=False).returncode
     except subprocess.TimeoutExpired:
         status = None  # killed by subprocess.run
@@ -248,9 +275,12 @@ def measure(options, session, work, size, backend, mode):
                   gpuBusyPercent={'samples': len(samples), 'mean': round(sum(samples) / len(samples), 1),
                                   'max': max(samples)} if samples and None not in samples else None,
                   output=[line for line in (directory / 'stdout').read_text().splitlines()
-                          if line.startswith(('GTK ', 'presentation:', 'scene ', 'the page '))])
+                          if line.startswith(('GTK ', 'presentation:', 'scene ', 'the page ', 'visit '))])
     if status != 0:
-        record['discarded'] = 'the program did not end in time' if status is None else f'the program ended with status {status}'
+        said = [line.strip() for line in (directory / 'stderr').read_text(errors='replace').splitlines()
+                if line.strip() and not line.startswith(('[', 'WARNING', 'WebFront:'))]  # not the protocol log
+        record['discarded'] = 'the program did not end in time' if status is None else (
+            f'the program ended with status {status}' + (f': {said[-1]}' if said else ''))
         return record
     engine = directory / f'{mode}-engine.csv'
     produced, completed = column(engine, 'production_ns'), column(engine, 'presentation_ns')
@@ -265,7 +295,10 @@ def measure(options, session, work, size, backend, mode):
         notes = json.loads((directory / f'{mode}-window.json').read_text()).get('notes', [])
         record['windowManager'] = [note for note in notes if note.startswith('refresh interval')]
     clocks = record['compositor']['clockIds'] if backend == 'wayland' else None
-    record['display'] = cadence(stamps, options.rate)
+    if options.change_screen:  # two refresh rates in one run: each side of the moves has its own cadence
+        record['visit'] = visit(record['output'], stamps)
+    else:
+        record['display'] = cadence(stamps, options.rate)
     record['displayIntervalsUs'] = [round((b - a) / 1000) for a, b in zip(stamps, stamps[1:])]
     rejected, warning = rejection(stamps, produced, completed, clocks, options.rate, options.seconds)
     record['scene'], constrained = scene_size(record['output'], size)
@@ -274,7 +307,7 @@ def measure(options, session, work, size, backend, mode):
         rejected = 'the session was not unlocked after the run'
     if rejected:
         record['discarded'] = rejected
-    elif warning:
+    elif warning and not options.change_screen:
         record['warning'] = warning
     return record
 
@@ -289,6 +322,8 @@ def main():
     parser.add_argument('--seconds', type=float, default=10)
     parser.add_argument('--rate', type=float, default=60)
     parser.add_argument('--load', type=int, default=2)
+    parser.add_argument('--layout', action='append', choices=LAYOUTS, help='default: the three')
+    parser.add_argument('--change-screen', action='store_true', help='the window visits another monitor for 1 s in the middle of each run')
     parser.add_argument('--display', default='physical', help='WEBFRONT_DISPLAY_KIND of the runs')
     options = parser.parse_args()
     options.program = os.path.abspath(options.program)
@@ -304,6 +339,7 @@ def main():
         'gtk': command('pkg-config', '--modversion', 'gtk4'),
         'screens': screens(),
         'parameters': {'runs': options.runs, 'seconds': options.seconds, 'rate': options.rate, 'load': options.load,
+                       'changeScreen': options.change_screen,
                        'sizes': options.size},
         'runs': [],
     }
@@ -312,12 +348,12 @@ def main():
         for repetition in range(1, options.runs + 1):
             for size in sizes:
                 for backend in backends:
-                    for mode in LAYOUTS:
+                    for mode in options.layout or LAYOUTS:
                         record = measure(options, session, work, size[backend], backend, mode)
                         record['repetition'] = repetition
                         campaign['runs'].append(record)
                         print(repetition, record['size'], backend, mode,
-                              record.get('discarded') or record['display'], record.get('warning', ''), flush=True)
+                              record.get('discarded') or record.get('visit') or record.get('display'), record.get('warning', ''), flush=True)
                         with open(options.json, 'w') as out:
                             json.dump(campaign, out, separators=(',', ':'))
     compare_scenes(campaign['runs'])

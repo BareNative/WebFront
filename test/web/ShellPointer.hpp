@@ -156,6 +156,35 @@ public:
         key(modifier, false);
         settle();
     }
+    /// Asks the shell to put the focused window on a monitor, numbered from 0; false while no window has the focus.
+    bool moveToMonitor(int index) {
+        return shell("const w = global.display.focus_window; if (w) w.move_to_monitor(" + std::to_string(index) + "); w ? 'moved' : 'none'") == "moved";
+    }
+    /// Gives the session the monitors `wanted` only, each with its scale, side by side in the order the shell lists them, as its
+    /// settings do. Returns why the compositor refused, empty when it did not.
+    std::string useMonitors(const std::vector<std::pair<int, double>>& wanted) {
+        std::string list;
+        for (const auto& [index, scale] : wanted)
+            list += "[" + std::to_string(index) + "," + std::to_string(scale) + "],";
+        shell("globalThis.wfMonitors = 'asked'; const {Gio, GLib} = imports.gi; const name = 'org.gnome.Mutter.DisplayConfig';"
+              "const call = (method, value) => new Promise((done, failed) => Gio.DBus.session.call(name, '/org/gnome/Mutter/DisplayConfig', name, method,"
+              " value, null, 0, -1, null, (bus, result) => { try { done(bus.call_finish(result)); } catch (error) { failed(error); } }));"
+              "call('GetCurrentState', null).then((state) => { const [serial, monitors] = state.recursiveUnpack(); let x = 0;"
+              " const logical = ["
+              + list
+              + "].map(([index, scale], position) => { const [[connector], modes] = monitors[index];"
+                " const mode = modes.find((one) => one[6]['is-current'] || one[6]['is-preferred']) ?? modes[0]; const left = x; x += mode[1] / scale;"
+                " return [left, 0, scale, 0, position === 0, [[connector, mode[0], {}]]]; });"
+                " return call('ApplyMonitorsConfig', new GLib.Variant('(uua(iiduba(ssa{sv}))a{sv})', [serial, 1, logical, {'layout-mode': "
+                "GLib.Variant.new_uint32(1)}])); })"
+                ".then(() => { globalThis.wfMonitors = 'done'; }, (error) => { globalThis.wfMonitors = String(error); }); 'ok'");
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            settle(50);
+            if (const auto answer = shell("globalThis.wfMonitors"); answer != "asked")
+                return answer == "done" ? std::string{} : answer;
+        }
+        return "no answer";
+    }
     /// The window loses the keyboard, then gets it back.
     void takeFocus() {
         shell("globalThis.wfWindow = global.display.focus_window; wfWindow.minimize(); 'ok'");

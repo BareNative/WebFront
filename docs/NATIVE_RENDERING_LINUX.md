@@ -260,6 +260,36 @@ gnome-session-inhibit --inhibit idle python3 test/tools/PresentationCampaign.py 
 (The extra 37 units under Wayland are the title bar GTK draws inside the window. Run it with the screen unlocked; the windows
 open and close on it for about twelve minutes.)
 
+### Between two screens
+
+`--change-screen` has the window visit another monitor for one second in the middle of the run, then come back (77 with one monitor). A
+Wayland client cannot place its window, but it chooses the monitor its full screen covers: the window covers the other monitor, leaves the
+full screen there and has its size again. It must fit on both monitors: one too wide for an upright monitor ended across the two, and the
+run says so and fails.
+
+Run on 2026-12-27 on the machine of the campaign above, between its two physical screens: DP-3, 3840 x 2160 at 59.997 Hz and scale 1, and
+HDMI-1, 3840 x 2160 at 120 Hz and scale 1.5, turned upright. Native Wayland client, `imageImport`, scene of 800 x 640 at load 2, the engine
+asked for 120 frames a second, three runs of 6 s of each layout. **The GPU and the CPU were shared with other work**, which the runs show: the
+table separates them by the mean use of the GPU, that of the whole device. Times are the compositor's `wp_presentation` events, which gave
+both refresh intervals (16.67 and 8.33 ms) in every run.
+
+| Runs | On DP-3 before | On HDMI-1 for 1 s | Interval on HDMI-1, p50 | Longest time without a new frame, going / coming back |
+| --- | --- | --- | --- | --- |
+| GPU under 50 % (5 runs) | 57.1 to 59.6 frames a second | 104.9 to 118.0 frames a second | 8.33 ms | 14 to 30 ms / 20 to 283 ms |
+| GPU over 50 % (4 runs) | 43.7 to 57.2 | 41.8 to 101.4 | 8.33 to 16.67 ms | 17 to 83 ms / 8 to 184 ms |
+
+In both `change-screen` tests, on the same screens, the surface stayed the same one, its geometry had the refresh rate of each screen and scales 1 and
+1.5, and frames were shown after each move. Through Xwayland they pass too, at scale 2 on both; there the window at times comes back 37 units
+taller, which a plain GTK window does too. This is a check of the moves, not a campaign at 120 Hz: a second on a loaded machine
+qualifies no cadence. The runs are in
+[`benchmarks/linux-native-rendering-two-screens-2026-12-27.json`](benchmarks/linux-native-rendering-two-screens-2026-12-27.json):
+
+```bash
+gnome-session-inhibit --inhibit idle python3 test/tools/PresentationCampaign.py \
+    --program build-gtk/examples/WebFrontNativeRendering --json result.json \
+    --backend wayland --runs 3 --seconds 6 --rate 120 --change-screen --size wayland=800x677
+```
+
 **A withdrawn figure.** An earlier version of this guide gave the cadence of a headless Mutter compositor from GTK's
 presentation times. On Wayland those are estimates from frame callbacks, not times a frame was shown: the table is removed.
 
@@ -279,7 +309,7 @@ the cadence is not measured. The campaign tool itself checks a GNOME session and
 
 Not measured: a real X11 (Xorg) session; input-to-image latency; photons on the panel (no external capture); CPU and GPU use
 per layout (the recorded process CPU time includes start-up and, on Wayland, the protocol log, and the GPU figure is the whole
-device's); refresh rates other than 60 Hz; other GPUs and compositors. Not verified: real pointer and key events under
+device's); a campaign at a refresh rate other than 60 Hz; other GPUs and compositors. Not verified: real pointer and key events under
 a real device under Wayland (the events are made by the X server, or by a headless GNOME Shell for the input pages, which also makes those of a touch
 screen, of an input method and of a drag and drop).
 
@@ -386,6 +416,20 @@ skip (code 77) where `gnome-shell`, `gdbus` or `dbus-run-session` is missing. By
 
 ```bash
 test/tools/WithGnomeShell.sh build-gtk/test/web/webkitgtk_surface input-regression-regions
+```
+
+`WebKitGTKSurfaceShell-change-monitor` (#932) gives that shell two virtual monitors, one at 60 Hz and one at 120 Hz
+(`WithGnomeShell.sh --two-monitors`). The shell moves the window from one to the other, sets the second one to scale 2, then takes it
+away under the window: the surface stays the same one, its geometry follows the refresh rate and the scale, and a frame is shown
+after each change. No screen is involved: it says nothing of a cadence.
+
+`change-screen`, of `webkitgtk_surface` and of `webkitgtk_native_rendering`, asks nothing of the shell: the window goes to the other monitor and
+back by itself, twice, and changes no setting of the session. CTest runs both under that shell (`WebKitGTKSurfaceShell-change-screen`,
+`WebKitGTKNativeRenderingShell-change-screen`); by hand they run on the screens of the session, and end with 77 where there is one:
+
+```bash
+GDK_BACKEND=wayland build-gtk/test/web/webkitgtk_surface change-screen
+GDK_BACKEND=wayland build-gtk/test/web/webkitgtk_native_rendering change-screen
 ```
 
 `--unsafe-mode`, which lets the test ask for events, is only ever given to that private shell: never run a desktop with it.

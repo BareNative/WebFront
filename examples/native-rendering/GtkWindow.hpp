@@ -11,6 +11,7 @@
 
 #if defined(__linux__) && defined(WEBFRONT_EMBED_WEBKITGTK) && defined(WEBFRONT_VULKAN_ENGINE)
 
+    #include "GtkMonitors.hpp"
     #include "Presenter.hpp"
     #include "SceneControls.hpp"
     #include "SceneUI.hpp"
@@ -66,6 +67,8 @@ struct Options {
     int sceneHeight{0};
     /// Empty, or a directory where the measures of `report` are written as JSON and CSV (docs/PRESENTATION_MEASURE.md).
     std::string output{};
+    /// The window spends 1 s of the middle of the run on another monitor; 77 when there is none.
+    bool changeScreen{false};
     /// A directory whose `index.html` replaces the scene's interface, what follows its address, and the functions it calls.
     std::filesystem::path     documentRoot{};
     std::string               fragment{};
@@ -82,8 +85,9 @@ inline webfront::ResultTask<void> toggleFullscreen(webfront::frontend::UIExecuto
 /// What a run measured, kept until the window is gone.
 struct Measures {
     std::mutex                               mutex;
-    std::vector<FrameEvent>                  frames;  ///< Under `mutex`: the engine's, from its own threads.
+    std::vector<FrameEvent>                  frames;   ///< Under `mutex`: the engine's, from its own threads.
     webfront::graphics::measure::DisplayKind display{webfront::graphics::measure::DisplayKind::unknown};
+    std::string                              visit{};  ///< When the window was on another monitor.
 };
 
 /// The kind of display, as `WEBFRONT_DISPLAY_KIND` declares it (the bench's values); unknown otherwise.
@@ -160,6 +164,8 @@ inline bool report(const Options&                                               
                             item.intervalMs->max);
         if (trace == &window)
             std::printf("scene %dx%d, %zu frames painted by GTK, %zu with a display time\n", scene.first, scene.second, timings.size(), trace->frames.size());
+        if (trace == &window && !measures.visit.empty())
+            summary.notes.push_back(measures.visit);
         if (trace == &window && trace->frames.empty())
             std::printf("%s: the cadence on screen is not measured here: %s\n",
                         summary.name.c_str(),
@@ -202,6 +208,43 @@ inline void pumpFor(webfront::frontend::gtksurface::Window& window, std::chrono:
     for (const auto until = std::chrono::steady_clock::now() + duration; std::chrono::steady_clock::now() < until;)
         if (!window.pump())
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
+}
+
+/// Pumps the window for `length` and has it visit another monitor for 1 s in the middle. Says when, in nanoseconds of
+/// CLOCK_MONOTONIC (the clock of the compositor's times), in `visit`. Returns why it could not, empty when it did.
+inline std::string visitAnotherScreen(webfront::frontend::gtksurface::Window& window, std::chrono::steady_clock::duration length, std::string& visit) {
+    using namespace std::chrono_literals;
+    const auto now = [] {
+        return std::to_string(std::chrono::nanoseconds(std::chrono::steady_clock::now().time_since_epoch()).count());
+    };
+    const auto finish = std::chrono::steady_clock::now() + length;
+    pumpFor(window, std::chrono::duration_cast<std::chrono::milliseconds>(length / 2 - 500ms));
+    const auto home = monitorOf(window);
+    const auto away = anotherMonitor(window);
+    const auto size = window.pictureSize();
+    if (!away.handle)
+        return "the other monitor went away during the run";
+    const auto left = now();
+    if (!moveToMonitor(window, away))
+        return "the window did not go to the other monitor";
+    const auto arrived = now();
+    pumpFor(window, 1s);
+    if (monitorOf(window).handle != away.handle)
+        return "the window did not stay on the other monitor: it must fit on both (--size)";
+    // The size is in logical units, the same at any scale but for a rounding: a scene cut to fit is not the one measured at home.
+    if (const auto there = window.pictureSize(); std::abs(there.first - size.first) > 1 || std::abs(there.second - size.second) > 1)
+        return "the scene was " + std::to_string(there.first) + "x" + std::to_string(there.second) + " on the other monitor instead of "
+               + std::to_string(size.first) + "x" + std::to_string(size.second) + ": it must fit on both (--size)";
+    const auto leaving = now();
+    if (!moveToMonitor(window, home))
+        return "the window did not come back to its monitor";
+    const auto returned = now();
+    pumpFor(window, std::chrono::duration_cast<std::chrono::milliseconds>(finish - std::chrono::steady_clock::now()));
+    if (window.closed())
+        return "the window was closed before the end of the measure";
+    visit = "visit " + home.connector + " " + std::to_string(home.refreshHz) + " Hz to " + away.connector + " " + std::to_string(away.refreshHz) + " Hz, left "
+            + left + " arrived " + arrived + " leaving " + leaving + " returned " + returned;
+    return {};
 }
 
 /// Offers `imageImport` to the window if one of the formats the device exports is imported and read back as rendered. The reason
@@ -280,6 +323,10 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
     };
     if (!open())
         return 77;
+    if (run.changeScreen && !gtkstage::anotherMonitor(*window).handle) {
+        std::cerr << "one monitor only: the window has no other screen to go to\n";
+        return 77;
+    }
     const auto environment = window->environment();
     std::cout << "GTK " << environment.gtkMajor << '.' << environment.gtkMinor << " on " << gtk::toString(environment.backend) << ", renderer "
               << environment.renderer << ", Vulkan device " << engine.deviceName() << '\n';
@@ -413,6 +460,13 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
     if (drive) {
         gtkstage::Stage stage{*window, controls, engine, *session};
         drivenFailure = drive(stage);
+    } else if (run.changeScreen) {
+        drivenFailure = gtkstage::visitAnotherScreen(
+            *window,
+            std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(run.seconds)),
+            measures.visit);
+        if (!measures.visit.empty())
+            std::cout << measures.visit << '\n';
     } else {
         const auto limit = run.seconds > 0 ? std::chrono::steady_clock::now()
                                                  + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(run.seconds))
