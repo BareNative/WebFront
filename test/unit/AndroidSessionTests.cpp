@@ -362,6 +362,22 @@ const Scenario androidSessionResources{"The resources of the engine's origin com
                                                                    && !http::InternalResponse::sameField(name, "Transfer-Encoding"));
                                                    });
                                                });
+                                               when("the engine asks for the head of a resource, then for the resource", [&] {
+                                                   const auto lengthOf = [](const auto& resource) -> std::string {
+                                                       for (const auto& [name, value] : resource->headers)
+                                                           if (http::InternalResponse::sameField(name, "Content-Length"))
+                                                               return value;
+                                                       return "none";
+                                                   };
+                                                   const auto head  = session.resource("HEAD", pageUrl("WebFront.js"), {});
+                                                   const auto whole = session.resource("GET", pageUrl("WebFront.js"), {});
+                                                   then("the host gets the length that no body tells, and only that one", [&] {
+                                                       require(head.has_value() && whole.has_value());
+                                                       check(head->body.empty());
+                                                       checkEqual(lengthOf(head), std::to_string(whole->body.size()));
+                                                       checkEqual(lengthOf(whole), std::string("none"));
+                                                   });
+                                               });
                                                when("the request carries the engine's origin", [&] {
                                                    const auto resource = session.resource("GET",
                                                                                           pageUrl("origin/"),

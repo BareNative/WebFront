@@ -34,7 +34,10 @@ rm -rf -- build-jetson-core build-jetson-webkitgtk
 if (( $(du -sm "$CPM_SOURCE_CACHE" | cut -f1) > 8192 )); then
     find "$CPM_SOURCE_CACHE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 fi
+# One object per test file: a single group of four reached 4.6 GiB, above the service's MemoryHigh, and the throttling
+# that followed cost the runner its connection to GitHub (docs/JETSON_RUNNER.md).
 common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_ENABLE_TESTING=ON
+    -DWEBFRONT_TEST_UNITY_BATCH=0
     -DWEBFRONT_EMBED_CEF=OFF -DWARNINGS_AS_ERRORS=OFF -DENABLE_CACHE=OFF
     -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
     -DCMAKE_JOB_POOLS=jetson_compile=1 -DCMAKE_JOB_POOL_COMPILE=jetson_compile

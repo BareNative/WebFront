@@ -201,7 +201,16 @@ const Scenario blockedRead{"A provider blocked while a file is read whole delays
 
 const Scenario shutdownWhileOpening{"A server is not destroyed before a blocked open() returns", {"direct"}, [] {
                                         Running running;
-                                        auto    slow = running.get("/slow-open.txt");
+                                        // The error is caught in its own thread: ThreadSanitizer does not see libc++abi count the references
+                                        // of an exception, and reports its release there after a read here.
+                                        auto    slow = std::async(std::launch::async, [&running] {
+                                            try {
+                                                static_cast<void>(http::exchange(running.server.openInternalConnection(), {.target = "/slow-open.txt"}));
+                                                return false;
+                                            } catch (const std::exception&) {
+                                                return true;
+                                            }
+                                        });
                                         Release release;
                                         gate.awaitWaiter();
 
@@ -215,10 +224,8 @@ const Scenario shutdownWhileOpening{"A server is not destroyed before a blocked 
                                         require(drained.wait_for(10s) == std::future_status::ready);
                                         drained.get();
                                         // The connection was closed without an answer.
-                                        require(arrives(slow));
-                                        requireThrows<std::exception>([&slow] {
-                                            static_cast<void>(slow.get());
-                                        });
+                                        require(slow.wait_for(10s) == std::future_status::ready);
+                                        require(slow.get());
                                     }};
 
 /// A provider that does not declare it may wait keeps being called on the server's thread.
