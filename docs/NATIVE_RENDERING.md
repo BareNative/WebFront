@@ -488,7 +488,7 @@ What is supported, what it costs and when to choose a texture: [INTERFACE_TEXTUR
 | Linux, Wayland, NVIDIA or Intel drivers | **untested** (no hardware) | the offer, **provisional** until the proof below; a refused proof gives no image and the cause |
 | Linux, two GPUs | **untested** (one physical GPU) | the same; a GPU and a software device were tried in their place: refused at import, with that cause (`NativeRenderingInterfaceSharedRefused`) |
 | Windows, D3D11 shared handle to Vulkan | **untested** (no hardware to qualify it) | no offer: the handle is not read |
-| macOS, IOSurface to Metal | **untested** (same) | no offer: the handle is not read |
+| macOS, IOSurface to Metal | **observed with a probe** on an Apple M2 ([images complete and in order](CEF_OFFSCREEN.md#macos-an-iosurface-read-by-metal)) | no offer: the adapter does not read the handle |
 
 **The proof (#1075).** The offer of `uiTexture` is provisional until a 64 x 64 test image of four colours, painted by a small
 view opened beside the interface's, was imported by the engine, read back and compared (2 per channel;

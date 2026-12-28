@@ -3,11 +3,15 @@
 // Created: 2026-12-17
 //
 // WebFront — test tools
-// Role: Probes what the pinned CEF hands to a windowless view: the paint callback, the DMA-BUF description, its import and copy.
+// Role: Probes what the pinned CEF hands to a windowless view: the paint callback, the DMA-BUF or IOSurface, its import and copy.
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: a measuring tool, not the contract of the UI texture; its observations are recorded in docs/CEF_OFFSCREEN.md
 
-#include "VulkanImport.hpp"
+#ifdef __APPLE__
+    #include "MetalImport.hpp"
+#else
+    #include "VulkanImport.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -32,7 +36,12 @@
 #include "cef_render_handler.h"
 #include "cef_task.h"
 #include "cef_version.h"
-#include <sys/stat.h>
+#ifdef __APPLE__
+    #include "wrapper/cef_library_loader.h"
+    #include <mach-o/dyld.h>
+#else
+    #include <sys/stat.h>
+#endif
 
 namespace probe {
 
@@ -44,6 +53,7 @@ struct Options {
     bool                     externalBegin = false;
     bool                     animated      = false;
     bool                     import        = true;
+    bool                     flash         = false;  // the whole page changes colour at each frame: an image read too early has two
     int                      rate          = 60;
     int                      seconds       = 4;
     int                      width         = 800;
@@ -58,7 +68,11 @@ inline std::array<int, 3> cellColour(int column, int row) {
     return {(column * 37 + 20) % 256, (row * 59 + 40) % 256, (column * 11 + row * 23 + 90) % 256};
 }
 
-inline std::string pageUrl(const int width, const int height, bool animated) {
+inline std::string pageUrl(const int width, const int height, bool animated, bool flash) {
+    if (flash)
+        return "data:text/html,<html><body style='margin:0'><script>let n=0;for(let i=0;i<8;++i){const d=document.createElement('div');"
+               "d.style.cssText='position:fixed;inset:0;backdrop-filter:blur(40px)';document.body.append(d)}function f(){n=n+1&255;"
+               "document.body.style.background=`rgb(${n},${255-n},${n})`;requestAnimationFrame(f)}f()</script></body></html>";
     std::string html = "data:text/html,<html><body style='margin:0;overflow:hidden;background:black'>";
     for (int row = 1; row * cell < height; ++row)
         for (int column = 0; column * cell < width; ++column) {
@@ -101,6 +115,28 @@ public:
     void OnAcceleratedPaint(CefRefPtr<CefBrowser>, PaintElementType, const RectList& dirty, const CefAcceleratedPaintInfo& info) override {
         const auto start = Clock::now();
         ++accelerated;
+#ifdef __APPLE__
+        const auto surface = static_cast<IOSurfaceRef>(info.shared_texture_io_surface);
+        note("format " + std::to_string(info.format) + ", IOSurface " + (surface ? "" : "missing ")
+             + (surface ? std::to_string(IOSurfaceGetWidth(surface)) + "x" + std::to_string(IOSurfaceGetHeight(surface)) + ", stride "
+                              + std::to_string(IOSurfaceGetBytesPerRow(surface)) + ", pixel format " + hex(IOSurfaceGetPixelFormat(surface)) + ", planes "
+                              + std::to_string(IOSurfaceGetPlaneCount(surface))
+                        : std::string{})
+             + ", coded " + std::to_string(info.extra.coded_size.width) + "x" + std::to_string(info.extra.coded_size.height) + ", visible "
+             + rect(info.extra.visible_rect) + ", content " + rect(info.extra.content_rect));
+        countDirty(dirty, info.extra.coded_size.width, info.extra.coded_size.height);
+        if (!surface)
+            return;
+        ++resources[IOSurfaceGetID(surface)];
+        ++fences[IOSurfaceIsInUse(surface) ? "in use at the callback" : "not in use at the callback"];
+        if (!options.import)
+            return;
+        struct {
+            int width, height;
+        } const frame{static_cast<int>(IOSurfaceGetWidth(surface)), static_cast<int>(IOSurfaceGetHeight(surface))};
+        // MTLPixelFormatRGBA8Unorm, MTLPixelFormatBGRA8Unorm.
+        const auto copied = importer.copy(surface, info.format == CEF_COLOR_TYPE_RGBA_8888 ? 70UL : 80UL);
+#else
         std::string description = "format " + std::to_string(info.format) + ", modifier " + hex(info.modifier) + ", planes " + std::to_string(info.plane_count)
                                   + ", coded " + std::to_string(info.extra.coded_size.width) + "x" + std::to_string(info.extra.coded_size.height) + ", visible "
                                   + rect(info.extra.visible_rect) + ", content " + rect(info.extra.content_rect);
@@ -130,6 +166,7 @@ public:
         }
         const Frame frame{info.extra.coded_size.width, info.extra.coded_size.height, info.format, info.modifier, planes};
         const auto  copied = importer.copy(frame);
+#endif
         if (!copied) {
             ++refusals[copied.error()];
             return;
@@ -166,7 +203,7 @@ public:
             std::cout << "  " << count << " x " << text << '\n';
         std::cout << "dirty rectangles: " << partial << " partial, " << full << " full frame\n";
         if (accelerated > 0) {
-            std::cout << "resources: " << resources.size() << " distinct dma-buf(s), " << fds.size() << " distinct fd number(s)\n";
+            std::cout << "resources: " << resources.size() << " distinct resource(s), " << fds.size() << " distinct fd number(s)\n";
             for (const auto& [text, count] : fences)
                 std::cout << "  " << count << " x " << text << '\n';
             std::cout << "import: " << imported << " copied";
@@ -178,6 +215,8 @@ public:
         }
         for (const auto& [text, count] : pixels)
             std::cout << "pixels: " << count << " x " << text << '\n';
+        if (options.flash)
+            std::cout << "colours seen: " << colours.size() << '\n';
     }
 
     bool                  done        = false;
@@ -200,6 +239,21 @@ private:
     }
     // Every cell's centre holds its own colour: the copy is CEF's image, in the right layout.
     void check(const char* path, const std::uint8_t* pixels4, int width, int height, bool rgba) {
+        if (options.flash) {  // one frame is one colour, from the first pixel to the last
+            bool one = true;
+            for (std::size_t at = 0, count = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4; one && at < count; at += 4)
+                one = std::equal(pixels4, pixels4 + 4, pixels4 + at);
+            ++pixels[std::string(path) + (one ? ": one colour" : ": two frames in one image")];
+            // The colour counts the frames: an image older than the one before was read before CEF had drawn the new one.
+            const int shown = rgba ? pixels4[0] : pixels4[2];
+            if (one && lastCount >= 0)
+                ++pixels[std::string(path)
+                         + (((shown - lastCount) & 255) < 128 && shown != lastCount ? ": newer than the one before" : ": not newer than the one before")];
+            if (one)
+                lastCount = shown;
+            colours.insert(shown);
+            return;
+        }
         int wrong = 0, sampled = 0;
         for (int row = 1; row * cell + cell / 2 < std::min(height, options.height); ++row)
             for (int column = 0; column * cell + cell / 2 < std::min(width, options.width); ++column) {
@@ -216,14 +270,19 @@ private:
                                : std::to_string(wrong) + " of " + std::to_string(sampled) + " cells have another colour")];
     }
 
-    Clock::time_point            firstBegin{};
-    std::uint64_t                ticks = 0;
-    VulkanImport                 importer;
+    Clock::time_point firstBegin{};
+    std::uint64_t     ticks = 0;
+#ifdef __APPLE__
+    MetalImport importer;
+#else
+    VulkanImport importer;
+#endif
     int                          accelerated = 0, painted = 0, imported = 0, partial = 0, full = 0;
     double                       totalMs = 0, worstMs = 0;
     std::map<std::string, int>   seen, fences, refusals, pixels;
     std::map<std::uint64_t, int> resources;
-    std::set<int>                fds;
+    std::set<int>                fds, colours;
+    int                          lastCount = -1;
 
     IMPLEMENT_REFCOUNTING(Probe);
 };
@@ -302,23 +361,37 @@ inline bool parse(int argc, char** argv, Options& options) {
             options.externalBegin = true;
         else if (argument == "--animated")
             options.animated = true;
+        else if (argument == "--flash")
+            options.flash = true;
         else if (argument == "--no-import")
             options.import = false;
         else if (const auto rate = value("--rate"))
             options.rate = std::atoi(rate->c_str());
         else if (const auto seconds = value("--seconds"))
             options.seconds = std::atoi(seconds->c_str());
+        else if (const auto width = value("--width"))
+            options.width = std::atoi(width->c_str());
+        else if (const auto height = value("--height"))
+            options.height = std::atoi(height->c_str());
         else if (const auto passed = value("--switch"))
             options.switches.push_back(*passed);
         else
             return false;
     }
-    return options.rate > 0 && options.rate <= 1000 && options.seconds > 0;
+    return options.rate > 0 && options.rate <= 1000 && options.seconds > 0 && options.width > 0 && options.height > 0;
 }
 
 }  // namespace probe
 
 int main(int argc, char** argv) {
+#ifdef __APPLE__
+    // The subprocesses are this executable started again, which finds the framework of the bundle from the same place.
+    CefScopedLibraryLoader library;
+    if (!library.LoadInMain()) {
+        std::cerr << "the CEF framework is not in the bundle\n";
+        return 1;
+    }
+#endif
     CefMainArgs arguments(argc, argv);
     // A subprocess of CEF leaves here, before the probe's own options are read.
     if (const int code = CefExecuteProcess(arguments, nullptr, nullptr); code >= 0)
@@ -326,7 +399,7 @@ int main(int argc, char** argv) {
     probe::Options options;
     if (!probe::parse(argc, argv, options)) {
         std::cerr << "Usage: WebFrontCefOffscreenProbe [--software] [--no-shared-texture] [--external-begin-frame] [--animated]\n"
-                     "       [--no-import] [--rate=N] [--seconds=N] [--switch=name[=value]]...\n";
+                     "       [--flash] [--no-import] [--rate=N] [--seconds=N] [--width=N] [--height=N] [--switch=name[=value]]...\n";
         return 2;
     }
 
@@ -340,6 +413,13 @@ int main(int argc, char** argv) {
         return 1;
     }
     CefString(&settings.root_cache_path) = profile;
+#ifdef __APPLE__
+    probe::makeApplication();
+    std::string   executable(4096, '\0');
+    std::uint32_t length = 4096;
+    _NSGetExecutablePath(executable.data(), &length);
+    CefString(&settings.browser_subprocess_path) = std::filesystem::canonical(executable.c_str()).string();
+#endif
     if (!CefInitialize(arguments, settings, new probe::App(options), nullptr)) {
         std::cerr << "CefInitialize failed\n";
         return 1;
@@ -357,8 +437,12 @@ int main(int argc, char** argv) {
     window.external_begin_frame_enabled = options.externalBegin;
     CefBrowserSettings browserSettings;
     browserSettings.windowless_frame_rate = options.rate;
-    const bool opened =
-        CefBrowserHost::CreateBrowser(window, client, probe::pageUrl(options.width, options.height, options.animated), browserSettings, nullptr, nullptr);
+    const bool opened                     = CefBrowserHost::CreateBrowser(window,
+                                                                          client,
+                                                                          probe::pageUrl(options.width, options.height, options.animated, options.flash),
+                                                                          browserSettings,
+                                                                          nullptr,
+                                                                          nullptr);
     if (opened) {
         if (options.externalBegin)
             client->beginFrame();

@@ -28,7 +28,8 @@ before the download.
 | Linux, Wayland session, DMA-BUF to Vulkan, AMD RADV | **supported** | **supported** |
 | Linux, X11 (Xvfb included) | refused, not offered | **supported** (run under Xvfb) |
 | Linux, NVIDIA or Intel drivers, two GPUs | untested; offered only after [the proof](NATIVE_RENDERING.md#shared-images-by-system-and-api) | untested |
-| Windows (D3D11), macOS (IOSurface) | untested, not offered | not built nor run with CEF |
+| macOS (IOSurface to Metal) | [observed with a probe](CEF_OFFSCREEN.md#macos-an-iosurface-read-by-metal), not offered | painted by the probe, the adapter was not run |
+| Windows (D3D11) | untested, not offered | not built nor run with CEF |
 
 The causes are in [the verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api). Limits of
 [input](NATIVE_RENDERING.md#inputs-of-a-windowless-view) (no real device; IBus is the only input method tried) and of
