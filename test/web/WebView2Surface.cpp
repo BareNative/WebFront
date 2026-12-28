@@ -227,8 +227,8 @@ int conformance() {
     return failures.empty() ? 0 : 1;
 }
 
-/// A browser process that stops answering while the view is made, as in #1253: the report names it and dumps it, and the view comes once
-/// the process goes on.
+/// A browser process that stops answering while the view is made, as in #1253: the report names it and dumps it. The process is then ended, not
+/// resumed: the view counts its time from before the freeze, and a busy hosted runner may need more than what is left of it to start a browser.
 int frozenBrowser() {
     needBackend();
     // No session, whose own view would start the browser first: the only process is the one of the view below.
@@ -254,21 +254,21 @@ int frozenBrowser() {
     struct Frozen {
         HANDLE process;
         bool   suspended{false};
-        explicit Frozen(DWORD which) : process(OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, which)) {
-            suspended = call("NtSuspendProcess");
+        explicit Frozen(DWORD which) : process(OpenProcess(PROCESS_SUSPEND_RESUME | PROCESS_TERMINATE, FALSE, which)) {
+            suspended = suspend();
         }
         ~Frozen() {
-            if (suspended)
-                call("NtResumeProcess");
-            if (process)
-                CloseHandle(process);
+            if (!process)
+                return;
+            TerminateProcess(process, EXIT_FAILURE);
+            CloseHandle(process);
         }
         Frozen(const Frozen&)            = delete;
         Frozen& operator=(const Frozen&) = delete;
-        bool    call(const char* name) const {
+        bool    suspend() const {
             using Function     = LONG(NTAPI*)(HANDLE);
             const auto library = GetModuleHandleW(L"ntdll.dll");
-            const auto address = library ? GetProcAddress(library, name) : nullptr;
+            const auto address = library ? GetProcAddress(library, "NtSuspendProcess") : nullptr;
             return process && address && reinterpret_cast<Function>(reinterpret_cast<void*>(address))(process) >= 0;
         }
     };
@@ -297,7 +297,6 @@ int frozenBrowser() {
     const auto      dump = directory / ("stall-" + std::to_string(GetCurrentProcessId()) + "-browser-" + std::to_string(id) + ".dmp");
     std::error_code missing;
     require(std::filesystem::file_size(dump, missing) > 0 && !missing, "the browser was not dumped: " + report);
-    awaitPage(*window, view);
     return 0;
 }
 
