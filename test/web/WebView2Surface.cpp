@@ -1692,6 +1692,27 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
     const HWND top   = window->nativeWindow();
     const HWND sink  = over ? top : renderWindow(*window);
     require(sink != nullptr, "the web view has no render window to receive events");
+    // Over the scene, the window follows the pointer itself: with the real one elsewhere, Windows answers each posted move with WM_MOUSELEAVE,
+    // which ends the page's drags. It stays above the scene meanwhile, then goes back.
+    struct Pointer {
+        POINT before{};
+        bool  moved{false};
+        explicit Pointer(HWND window, double scale) {
+            POINT                 inside{static_cast<LONG>(392 * scale), static_cast<LONG>(269 * scale)};
+            const win32::DpiScope dpiScope;
+            moved = GetCursorPos(&before) && ClientToScreen(window, &inside) && SetCursorPos(inside.x, inside.y);
+        }
+        Pointer(const Pointer&)            = delete;
+        Pointer& operator=(const Pointer&) = delete;
+        ~Pointer() {
+            const win32::DpiScope dpiScope;
+            if (moved)
+                SetCursorPos(before.x, before.y);
+        }
+    };
+    std::optional<Pointer> held;
+    if (over)
+        held.emplace(top, scale);
     const auto at = [&](double x, double y) {
         return MAKELPARAM(static_cast<int>(x * scale), static_cast<int>(y * scale));
     };
