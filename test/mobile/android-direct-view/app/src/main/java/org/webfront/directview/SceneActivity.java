@@ -123,7 +123,7 @@ public class SceneActivity extends Activity {
                     0, 0, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0);
                 window.dispatchGenericMotionEvent(event);
                 event.recycle();
-            }, 200L * step);
+            }, page ? 0 : 200L * step);  // over the page, nothing is left to send once it has seen the mouse
         }
     }
 

@@ -16,6 +16,12 @@ screen=/data/local/tmp/webfront-scene.raw  # on the device
 cleanup() {
     upright >/dev/null 2>&1 || true  # what the next test starts from
     $adb shell cmd window user-rotation free </dev/null >/dev/null 2>&1 || true
+    order finish 2>/dev/null || true  # as leave() does, without a verdict: the test has its own
+    for _ in $(seq 1 20); do
+        look
+        [ "$(value state)" = detached ] && break
+        sleep 0.5
+    done
     $adb shell am force-stop $package </dev/null >/dev/null 2>&1 || true
     $adb shell rm -f "$screen" </dev/null >/dev/null 2>&1 || true
 }
