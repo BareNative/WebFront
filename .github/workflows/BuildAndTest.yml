@@ -106,9 +106,11 @@ jobs:
         if: always()
         run: rm -rf -- build-jetson-core build-jetson-webkitgtk
 
-  # The mobile jobs of a pull request into develop (#966): those of a system when the pull request changes what that system
-  # alone compiles or runs, and the unit scenarios of the Android emulator when it changes the rest of the library
-  # (.github/scripts/mobile-jobs.cmake says which paths). A push, the weekly run and the full tier run them all.
+  # What a pull request into develop runs beyond the desktop jobs (#966). The mobile jobs: those of a system when the pull request
+  # changes what that system alone compiles or runs, and the unit scenarios of the Android emulator when it changes the rest of
+  # the library. The browser integration under CEF when it changes the bridge, the browser lifecycle, what the server serves,
+  # the Jasmine assets or the CEF frontend. .github/scripts/pull-request-jobs.cmake says which paths. A push, the weekly run and
+  # the full tier run every mobile job.
   changes:
     if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
     runs-on: ubuntu-24.04
@@ -117,20 +119,21 @@ jobs:
       ios: ${{ steps.mobile.outputs.ios }}
       android: ${{ steps.mobile.outputs.android }}
       units: ${{ steps.mobile.outputs.units }}
+      cef: ${{ steps.mobile.outputs.cef }}
     steps:
       - uses: actions/checkout@v7
         with:
           # A pull request is checked out as a merge commit: its first parent is the base, so the changed files are one diff away.
           fetch-depth: 2
           persist-credentials: false
-      - name: Decide which mobile jobs run
+      - name: Decide which jobs run
         id: mobile
         run: |
           if [ "$FULL_TIER" != true ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
-            cmake -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -P .github/scripts/mobile-jobs.cmake | tee -a "$GITHUB_OUTPUT"
+            cmake -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -P .github/scripts/pull-request-jobs.cmake | tee -a "$GITHUB_OUTPUT"
           else
-            printf 'ios=true\nandroid=true\nunits=true\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'ios=true\nandroid=true\nunits=true\ncef=true\n' | tee -a "$GITHUB_OUTPUT"
           fi
 
   # The Linux toolchain image is tagged with the hash of its Dockerfile and built only when that tag is missing from ghcr.io,
@@ -1499,9 +1502,12 @@ jobs:
           path: build-sanitizers/test/fuzz/artifacts/
           if-no-files-found: ignore
 
+  # The browser integration under CEF, with GCC and with Clang. A pull request into develop runs it when it changes what
+  # AGENTS.md names (job `changes`): no manual dispatch, which also ran both sanitizer jobs, is needed for it (#966).
   web-integration:
+    needs: changes
     timeout-minutes: 30
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'master')
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (github.base_ref == 'master' || needs.changes.outputs.cef == 'true'))) }}
     strategy:
       fail-fast: false
       matrix:

@@ -1,7 +1,7 @@
-# The pull requests that .github/scripts/mobile-jobs.cmake sends to the iOS and Android jobs: those that change what a
-# mobile target alone compiles or runs, never those that only change documents or desktop code; and those it sends to the
-# unit scenarios of the Android emulator alone, for the rest of the library (#966).
-#   cmake -DROOT=<checkout> -DWORK_DIR=<scratch directory> -P test/cmake/CheckMobileJobsDecision.cmake
+# The jobs that .github/scripts/pull-request-jobs.cmake gives a pull request beyond the desktop ones. The iOS and Android jobs:
+# to those that change what a mobile target alone compiles or runs, never to those that only change documents or desktop code;
+# the unit scenarios of the Android emulator alone for the rest of the library (#966).
+#   cmake -DROOT=<checkout> -DWORK_DIR=<scratch directory> -P test/cmake/CheckPullRequestJobs.cmake
 cmake_minimum_required(VERSION 3.31)
 
 if(NOT ROOT OR NOT WORK_DIR)
@@ -12,13 +12,13 @@ file(MAKE_DIRECTORY "${WORK_DIR}")
 function(expect_jobs ios android units)
     list(JOIN ARGN "\n" content)
     file(WRITE "${WORK_DIR}/changed.txt" "${content}\n")
-    execute_process(COMMAND "${CMAKE_COMMAND}" -DCHANGED_FILES=${WORK_DIR}/changed.txt -DROOT=${ROOT} -P "${ROOT}/.github/scripts/mobile-jobs.cmake"
+    execute_process(COMMAND "${CMAKE_COMMAND}" -DCHANGED_FILES=${WORK_DIR}/changed.txt -DROOT=${ROOT} -P "${ROOT}/.github/scripts/pull-request-jobs.cmake"
         RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT status EQUAL 0)
         message(FATAL_ERROR "${ARGN}: the script failed (${status})\n${errors}")
     endif()
     string(REGEX REPLACE "\r?\n" " " output "${output}")
-    if(NOT output STREQUAL "ios=${ios} android=${android} units=${units}")
+    if(NOT output MATCHES "^ios=${ios} android=${android} units=${units} cef=(true|false)$")
         message(FATAL_ERROR "${ARGN}: expected ios=${ios} android=${android} units=${units}, got ${output}")
     endif()
 endfunction()
@@ -62,7 +62,7 @@ expect_jobs(true true true test/unit/MessagesTests.cpp)
 expect_jobs(true true true test/web/JasmineCallbacks.cpp)
 expect_jobs(true true true test/unit/Mocks.hpp)
 expect_jobs(true true true .github/workflows/BuildAndTest.yml)
-expect_jobs(true true true .github/scripts/mobile-jobs.cmake)
+expect_jobs(true true true .github/scripts/pull-request-jobs.cmake)
 # A file that the pull request deleted is judged by its name.
 expect_jobs(false false true include/webfront/frontend/Removed.hpp)
 expect_jobs(true false true include/webfront/frontend/UIKitRemoved.hpp)
@@ -75,3 +75,32 @@ expect_jobs(true true true include/webfront/weblink/Transport.hpp)
 expect_jobs(true true true test/cmake/PrepareDirectSuite.cmake)
 expect_jobs(true true true cmake/WebFrontMcpView.cmake)
 expect_jobs(false false false test/cmake/CheckChangelogFormat.cmake cmake/WebFrontBdd.cmake)
+
+# The browser integration under CEF: the bridge, the browser lifecycle, what the server serves, the Jasmine assets, the CEF
+# frontend, and nothing else.
+function(expect_cef expected)
+    list(JOIN ARGN "\n" content)
+    file(WRITE "${WORK_DIR}/changed.txt" "${content}\n")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -DCHANGED_FILES=${WORK_DIR}/changed.txt -DROOT=${ROOT} -P "${ROOT}/.github/scripts/pull-request-jobs.cmake"
+        RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT status EQUAL 0 OR NOT output MATCHES "cef=${expected}$")
+        message(FATAL_ERROR "${ARGN}: expected cef=${expected}, got ${output} (${status})\n${errors}")
+    endif()
+endfunction()
+expect_cef(true js/core/WebFront.js)
+expect_cef(true include/webfront/weblink/Messages.hpp)
+expect_cef(true include/webfront/JsFunction.hpp docs/CHANGELOG.md)
+expect_cef(true include/webfront/WebFront.hpp)
+expect_cef(true include/webfront/http/Server.hpp)
+expect_cef(true include/webfront/system/IndexFS.hpp)
+expect_cef(true include/webfront/frontend/CEFOffscreen.hpp)
+expect_cef(true include/webfront/frontend/EmbeddedFrontend.hpp)
+expect_cef(true cmake/CEFSupport.cmake)
+expect_cef(true test/web/suite/specs/webfront-specs.mjs)
+expect_cef(true test/web/JasmineCallbacks.cpp)
+expect_cef(true .github/scripts/pull-request-jobs.cmake)
+expect_cef(false docs/BRIDGE_TYPES.md include/webfront/weblink/README.md)
+expect_cef(false include/webfront/frontend/WebView2Surface.hpp test/web/WebView2Surface.cpp)
+expect_cef(false include/webfront/components/graphics/Session.hpp test/unit/GraphicsSurfaceTests.cpp)
+expect_cef(false include/webfront/Watches.hpp test/unit/WatchTreeTests.cpp test/unit/CMakeLists.txt)
+expect_cef(false .github/workflows/BuildAndTest.yml test/web/CMakeLists.txt)

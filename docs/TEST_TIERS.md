@@ -169,8 +169,8 @@ the file services and a native program.
 ## Mobile jobs
 
 The five mobile jobs take 40 to 90 minutes of runner time, two of them on macOS runners that a run often waits for. A pull
-request into `develop` runs them according to what it changes (`.github/scripts/mobile-jobs.cmake`, checked by the case
-`MobileJobsDecision`):
+request into `develop` runs them according to what it changes (`.github/scripts/pull-request-jobs.cmake`, checked by the case
+`PullRequestJobs`):
 
 | Jobs | When the pull request changes |
 | --- | --- |
@@ -216,6 +216,12 @@ dispatch with `repeat_desktop_tests`:
 - the `cef-arm64` job (#524): the `web-integration` suite under CEF `linuxarm64` (GCC 13, Xvfb) on `ubuntu-24.04-arm`, weekly and on demand with `cef_arm64=true`, not on pull requests; it fails if the CEF library is not aarch64;
 - the `webkitgtk-arm64` job (#524): the same suite through the WebKitGTK 6.0 frontend of Ubuntu 24.04 (GCC 13, Xvfb) on `ubuntu-24.04-arm`, weekly and on demand with `webkitgtk_arm64=true`, not on pull requests;
 - the address/undefined and thread sanitizers, the five fuzzers, and the GCC and Clang CEF browser integration.
+
+A pull request into `develop` also runs the GCC and Clang CEF browser integration (`web-integration`, about 20 minutes each) when it
+changes the bridge (`js/core/`, `weblink/`, the bridge headers, `WebFront.hpp`), what the server serves to a page (`http/`,
+`system/`), the frontend contract or the CEF frontend, or the Jasmine assets: the paths are in
+`.github/scripts/pull-request-jobs.cmake` and the case `PullRequestJobs` checks them. `AGENTS.md` asked for a manual dispatch
+for these changes, which ran both sanitizer jobs too: 135 minutes of runner time against 40 (run 52383534389).
 
 Every pull request also runs the `webkitgtk-sandbox` job (#827): the `WebKitGTKSharedImages-*` cases on an Ubuntu 26.04
 host, where WebKit's sandbox can start; it fails if the sandboxed case does not pass.
