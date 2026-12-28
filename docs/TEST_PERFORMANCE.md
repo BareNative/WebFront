@@ -57,16 +57,6 @@ Mutated test archives use gzip level 1 to reduce fixture-generation CPU cost. Th
 endpoint reuse and Unicode bootstrap error delivery together; successful builds remain covered by
 the functional owned/shared-window scenario.
 
-### The cases that take turns start first (#966)
-
-The cases that hold `webfront_port_9002` open their windows one after the other. CTest starts the costliest cases first, but a new build
-tree knows no duration, so they followed their order of declaration and most were left for the end: in a Windows job of a pull request
-(2026-12-27), a single case ran at a time for 223 s of the 415 s of the standard step. `webfront_set_browser_test_properties()` gives them
-a `COST` of 1000, so that they run beside the other cases from the start. No case is removed and the lock stays.
-
-The least time the same durations allow, in five Windows jobs, is 65 to 140 s under the one measured; the cases beside the windows make the
-machine busier, so what a job gains is to be read in its summary.
-
 ### The steps of a journey (#966)
 
 `webfront-wf -- check --then test --then embed AppUI` runs its commands one after the other in the same page, as in a terminal,
