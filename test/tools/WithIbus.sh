@@ -10,8 +10,9 @@ if [[ ${1-} != --inside ]]; then
         fi
     done
     # A home of its own: the session reads and writes no setting of the user's.
+    source "$(dirname "$0")/RemoveSessionHome.sh"
     home=$(mktemp -d)
-    trap 'rm -rf "$home"' EXIT
+    trap 'remove_session_home "$home"' EXIT
     mkdir -m 700 "$home/runtime"
     env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11 HOME="$home" XDG_RUNTIME_DIR="$home/runtime" XDG_CONFIG_HOME="$home/config" \
         XDG_DATA_HOME="$home/data" XDG_CACHE_HOME="$home/cache" GSETTINGS_BACKEND=memory \
