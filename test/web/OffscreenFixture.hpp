@@ -3,7 +3,7 @@
 // Created: 2026-12-17
 //
 // WebFront — tests/web
-// Role: What the windowless view tests share: textures kept in memory and the host's loop (Linux, macOS).
+// Role: What the windowless view tests share: textures kept in memory and the host's loop (Linux, macOS, Windows).
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: test/web/CEFOffscreenTest.cpp and CEFOffscreenRendering.cpp
 
@@ -14,6 +14,8 @@
 #include <webfront/frontend/CEFOffscreen.hpp>
 #ifdef __APPLE__
     #include "../../examples/native-rendering/MetalInterfaceTexture.hpp"
+#elif defined(_WIN32)
+    #include "../../examples/native-rendering/VulkanD3D11Texture.hpp"
 #endif
 
 #include <chrono>
@@ -56,12 +58,12 @@ struct PixelFactory final : graphics::UiTextureFactory {
     }
 };
 
-#ifdef __APPLE__
-/// The shared images: imported and copied by Metal as an engine does, then read back so that the same checks see their pixels.
+#if defined(__APPLE__) || defined(_WIN32)
+/// The shared images: imported and copied by Metal or Vulkan as an engine does, then read back so that the same checks see their pixels.
 struct SharedPixels final : Pixels {
     std::unique_ptr<graphics::UiTexture> texture;
 
-    SharedPixels(graphics::UiSize wanted, std::unique_ptr<graphics::UiTexture> metal) : Pixels(wanted), texture(std::move(metal)) { }
+    SharedPixels(graphics::UiSize wanted, std::unique_ptr<graphics::UiTexture> engine) : Pixels(wanted), texture(std::move(engine)) { }
     std::expected<void, std::string> copy(const graphics::UiSource& source) override {
         if (!std::holds_alternative<graphics::UiSharedImage>(source))
             return std::unexpected("not a shared image");
@@ -78,10 +80,14 @@ struct SharedPixels final : Pixels {
     }
 };
 struct SharedPixelFactory final : graphics::UiTextureFactory {
-    nativerender::MetalInterfaceTextureFactory metal;
+    #ifdef __APPLE__
+    nativerender::MetalInterfaceTextureFactory engine;
+    #else
+    nativerender::VulkanD3D11TextureFactory engine;
+    #endif
 
     std::expected<std::unique_ptr<graphics::UiTexture>, std::string> create(graphics::UiSize size) override {
-        auto texture = metal.create(size);
+        auto texture = engine.create(size);
         if (!texture)
             return std::unexpected(texture.error());
         return std::make_unique<SharedPixels>(size, std::move(*texture));
@@ -91,7 +97,7 @@ struct SharedPixelFactory final : graphics::UiTextureFactory {
 
 /// The textures of a test: of shared images, which only the systems whose engine is here can read, or of pixels in memory.
 inline std::shared_ptr<graphics::UiTextureFactory> textures(bool shared) {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
     if (shared)
         return std::make_shared<SharedPixelFactory>();
 #endif

@@ -62,7 +62,7 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   ([guide](NATIVE_RENDERING_WINDOWS_OVERLAY.md)); touch is relayed but was not exercised.
 - **The interface as a texture (opt-in, CEF).** A windowless view composed by the application's engine: shared images on
   Linux in a Wayland session (one AMD GPU) and on macOS (one Apple M2, run by hand: CI does not build CEF there), pixels
-  painted in memory on Linux otherwise; not built nor run with CEF on Windows, and no screen reader reaches the page. See [the guide](INTERFACE_TEXTURE.md) for the matrix and measures.
+  painted in memory on Linux otherwise; on Windows both were run by hand on one GeForce and one Intel GPU. No screen reader reaches the page. See [the guide](INTERFACE_TEXTURE.md) for the matrix and measures.
 - **Application spaces.** One process serves several independent users, each under `prefix/<segment>/` with its own
   functions, page handlers, broadcasts and routes (`app.spaces()`, `WebFront::Space`, #671); the application owns the
   spaces and ends them. A space isolates dispatch, not users of one process from each other. See [spaces](SPACES.md).
@@ -353,7 +353,7 @@ WebFront enforces, on the side of C++.
 - Native windows require their platform event loop; WKWebView, WebKitGTK and CEF also require the main thread, while
   WebView2 runs on any thread that is not already MTA (`webfront::UIThread`). Hidden WKWebView tests
   require macOS 14+ and a WindowServer session. Automated CEF coverage is Linux/Xvfb;
-  Windows/macOS CEF deployment is not qualified; the windowless view and its composition with a scene were tested on one Apple M2. WebView2 needs its installed Evergreen runtime;
+  Windows/macOS CEF deployment is not qualified; the windowless view and its composition with a scene were tested on one Apple M2 and on one Windows machine. WebView2 needs its installed Evergreen runtime;
   fixed-version runtime packaging and accessibility remain application work (`webfront_package()` detects the runtime,
   [distribution](DISTRIBUTION.md); checks and measured limits: [accessibility](ACCESSIBILITY.md)).
 - `WebView2Frontend::open()` releases the STA it initialized. When a window is closed while the runtime is still

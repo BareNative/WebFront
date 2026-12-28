@@ -520,7 +520,7 @@ int run(const Options& options) {
         if (!loop.until(
                 [&] {
                     const auto last = overlay.capture();
-                    return last.width < before && graphics::UiSize{last.width, last.height} == wanted() && last.interface == wanted();
+                    return last.width < before && graphics::UiSize{last.width, last.height} == wanted() && last.interfaceSize == wanted();
                 },
                 5s))
             fail("the frames did not follow the window's new size");

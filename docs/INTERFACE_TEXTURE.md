@@ -29,7 +29,7 @@ before the download.
 | Linux, X11 (Xvfb included) | refused, not offered | **supported** (run under Xvfb) |
 | Linux, NVIDIA or Intel drivers, two GPUs | untested; offered only after [the proof](NATIVE_RENDERING.md#shared-images-by-system-and-api) | untested |
 | macOS (IOSurface to Metal) | supported on [an Apple M2](CEF_OFFSCREEN.md#macos-an-iosurface-read-by-metal), [composed by the example](NATIVE_RENDERING_EXAMPLE.md#on-macos); other GPUs untested | tested on the same machine |
-| Windows (D3D11) | untested, not offered | not built nor run with CEF |
+| Windows (D3D11 to Vulkan) | imported, proved and [composed with a scene](NATIVE_RENDERING_EXAMPLE.md#on-windows) on [one GeForce RTX 4060 Ti](CEF_OFFSCREEN.md#windows-a-d3d11-texture-read-by-vulkan) and [one Intel Iris Plus 655](CEF_OFFSCREEN.md#on-an-intel-gpu); other GPUs untested | tested on the same machines |
 
 The causes are in [the verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api). Limits of
 [input](NATIVE_RENDERING.md#inputs-of-a-windowless-view) (no real device; IBus is the only input method tried) and of
@@ -42,7 +42,7 @@ both paths.
 |---|---|
 | Nothing below in particular | **the web view of the system**: a [proven overlay](NATIVE_RENDERING_LINUX.md#overlay-the-page-over-the-scene), or the page beside the scene |
 | A screen reader, the system's input method and gestures without a relay of your own | the web view of the system |
-| Windows or macOS | the web view of the system: the texture is not offered on Windows, and was not measured on macOS |
+| Windows or macOS | the web view of the system: the texture was measured on neither |
 | The interface in the engine's own image (capture, 3D placement, one presentation whose pace the engine owns), on Linux | the texture, [at the cost of CEF](#before-you-choose-cef); on X11, uploaded pixels only |
 
 On the one machine where both were measured ([below](#measures)), neither path missed the pace of the display because of the page:
@@ -123,7 +123,7 @@ in separate runs traced with `WAYLAND_DEBUG=client`, the time the compositor say
 - GNOME Shell used 8 to 10 % of a core in every mode, the engine alone included; XWayland 3 % for the texture and 1 % for the overlay, whose window is Wayland's.
 - The copies of one run are counted by the exchange; the uploaded still run's one is a paint that came after the warm-up.
 - No latency or load threshold is checked by CI. Under Xvfb, CI runs the paths (`NativeRenderingInterface*`), not measures.
-- Not measured: another GPU, rate or compositor, a fractional scale, Windows, where the texture is not offered, and macOS.
+- Not measured: another GPU, rate or compositor, a fractional scale, Windows and macOS.
 
 ## The epic's criteria
 

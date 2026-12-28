@@ -3,20 +3,28 @@
 // Created: 2026-12-24
 //
 // WebFront — examples
-// Role: Ends the subprocesses of CEF that this program started, to see what their loss does (Linux, macOS).
+// Role: Ends the subprocesses of CEF that this program started, to see what their loss does (Linux, macOS, Windows).
 // Thread: worker-safe | Alloc: unrestricted
 // LLM: for the checks of the example and of test/web only; never a process that is not a descendant of this one
 
 #pragma once
 
 #include <csignal>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
 
-#include <unistd.h>
+#ifdef _WIN32
+    #include <webfront/system/WindowsCompat.hpp>
+
+    #include <tlhelp32.h>
+    #include <winternl.h>
+#else
+    #include <unistd.h>
+#endif
 #ifdef __APPLE__
     #include <libproc.h>
     #include <sys/sysctl.h>
@@ -40,6 +48,48 @@ inline int killProcesses(const std::string& type) {
         if (sysctl(query, 3, line.data(), &size, nullptr, 0) == 0 && line.find("--type=" + type) != std::string::npos)
             killed += ::kill(process, SIGKILL) == 0;
     }
+    return killed;
+}
+#elifdef _WIN32
+/// The command line of a process, empty when it is gone or cannot be read (Windows).
+inline std::wstring commandLineOf(HANDLE process) {
+    using Query           = NTSTATUS(NTAPI*)(HANDLE, ULONG, void*, ULONG, ULONG*);
+    static const auto ask = reinterpret_cast<Query>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess")));
+    constexpr ULONG   commandLine = 60;  // ProcessCommandLineInformation: a UNICODE_STRING, then its characters
+    ULONG             size        = 0;
+    if (!ask)
+        return {};
+    ask(process, commandLine, nullptr, 0, &size);
+    std::vector<std::max_align_t> storage(size / sizeof(std::max_align_t) + 1);
+    if (size == 0 || ask(process, commandLine, storage.data(), size, &size) < 0)
+        return {};
+    const auto* text = reinterpret_cast<const UNICODE_STRING*>(storage.data());
+    return {text->Buffer, text->Length / sizeof(wchar_t)};
+}
+
+/// Ends the processes of `type` this program started (Windows): "renderer" or "gpu-process". CEF starts them itself.
+inline int killProcesses(const std::string& type) {
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE)
+        return 0;
+    const std::wstring wanted = L"--type=" + std::wstring(type.begin(), type.end());
+    int                killed = 0;
+    PROCESSENTRY32W    entry{};
+    entry.dwSize = sizeof entry;
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+        if (entry.th32ParentProcessID != GetCurrentProcessId())
+            continue;
+        const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, FALSE, entry.th32ProcessID);
+        if (!process)
+            continue;
+        // An identifier is used again: a process older than this one is not its child.
+        FILETIME own{}, started{}, ignored{};
+        if (GetProcessTimes(GetCurrentProcess(), &own, &ignored, &ignored, &ignored) && GetProcessTimes(process, &started, &ignored, &ignored, &ignored)
+            && CompareFileTime(&started, &own) >= 0 && commandLineOf(process).find(wanted) != std::wstring::npos)
+            killed += TerminateProcess(process, 1) != 0;
+        CloseHandle(process);
+    }
+    CloseHandle(snapshot);
     return killed;
 }
 #else

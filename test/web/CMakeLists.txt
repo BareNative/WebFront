@@ -622,6 +622,39 @@ if(WEBFRONT_EMBED_CEF AND APPLE)
     endif()
 endif()
 
+# The windowless view on Windows: pixels in memory, then the D3D11 texture that Vulkan reads (#1073). On the machine's own GPU; CEF is
+# not built on Windows by CI.
+if(WEBFRONT_EMBED_CEF AND WIN32)
+    find_package(Vulkan REQUIRED)
+    foreach(case "cef_offscreen|CEFOffscreenTest|upload|shared|elsewhere" "cef_offscreen_rendering|CEFOffscreenRendering|upload|shared"
+            "cef_offscreen_input|CEFOffscreenInput|page|regions")
+        string(REPLACE "|" ";" case "${case}")
+        list(POP_FRONT case target source)
+        string(REGEX REPLACE "Test$" "" name "${source}")
+        webfront_add_test_program(${target} ${source}.cpp)
+        target_link_libraries(${target} PRIVATE Vulkan::Vulkan d3d11 dxgi)
+        foreach(mode IN LISTS case)
+            add_test(NAME ${name}-${mode} COMMAND ${target} ${mode})
+            webfront_set_browser_test_properties(${name}-${mode} "${CMAKE_CURRENT_SOURCE_DIR}" 180)
+        endforeach()
+    endforeach()
+    # Its characters outside ASCII, whatever the code page of the machine.
+    target_compile_options(cef_offscreen_input PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+    set_tests_properties(CEFOffscreenRendering-upload PROPERTIES SKIP_RETURN_CODE 77)  # the loss of the GPU process needs one to stop
+    # The example that composes that view with a Vulkan scene, in a window on screen (docs/NATIVE_RENDERING_EXAMPLE.md).
+    if(WEBFRONT_ENABLE_NATIVE_RENDERING AND WEBFRONT_BUILD_EXAMPLES)  # built after this directory
+        add_test(NAME NativeRenderingInterfaceUpload COMMAND WebFrontNativeInterface --cpu --block --popup --resize --seconds 2)
+        add_test(NAME NativeRenderingInterfaceShared COMMAND WebFrontNativeInterface --block --popup --resize --seconds 2)
+        add_test(NAME NativeRenderingInterfaceDeviceLoss COMMAND WebFrontNativeInterface --lose-device --popup --seconds 1)
+        add_test(NAME NativeRenderingInterfaceGpuLoss COMMAND WebFrontNativeInterface --kill-gpu-process --seconds 1)
+        add_test(NAME NativeRenderingInterfaceFallback COMMAND WebFrontNativeInterface --no-acceleration --fallback --seconds 1)
+        foreach(mode Upload Shared DeviceLoss GpuLoss Fallback)
+            webfront_set_browser_test_properties(NativeRenderingInterface${mode} "${CMAKE_CURRENT_SOURCE_DIR}" 120)
+            set_tests_properties(NativeRenderingInterface${mode} PROPERTIES SKIP_RETURN_CODE 77)
+        endforeach()
+    endif()
+endif()
+
 if(_browser_tests_available)
     webfront_add_test_program(developer_integration DeveloperTest.cpp)
     # The programs that open a window run under Xvfb on Linux for the frontends that need it.

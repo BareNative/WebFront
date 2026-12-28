@@ -21,10 +21,21 @@
 #include <mutex>
 #include <vector>
 
-#include <unistd.h>
+#ifdef _WIN32
+    #include <process.h>
+#else
+    #include <unistd.h>
+#endif
 
 namespace {
 using namespace std::chrono_literals;
+int processId() {
+#ifdef _WIN32
+    return ::_getpid();
+#else
+    return ::getpid();
+#endif
+}
 namespace gfx = webfront::graphics;
 using App     = webfront::BasicWF<webfront::NetProvider, webfront::fs::Multi<webfront::fs::NativeDebugFS, webfront::fs::IndexFS>>;
 
@@ -137,7 +148,7 @@ struct Host {
 
 int run(bool regions) {
     struct Folder {
-        std::filesystem::path path = std::filesystem::temp_directory_path() / ("webfront-cef-input-" + std::to_string(::getpid()));
+        std::filesystem::path path = std::filesystem::temp_directory_path() / ("webfront-cef-input-" + std::to_string(processId()));
         ~Folder() {
             std::error_code ignored;
             std::filesystem::remove_all(path, ignored);

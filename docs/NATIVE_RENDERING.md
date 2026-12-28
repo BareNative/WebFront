@@ -487,7 +487,8 @@ What is supported, what it costs and when to choose a texture: [INTERFACE_TEXTUR
 | Linux, X11 session or XWayland platform for CEF, DMA-BUF to Vulkan | **refused**: the images name no layout (`DRM_FORMAT_MOD_INVALID`, [observed](CEF_OFFSCREEN.md#why-ozone-x11-is-refused)) | no offer, with that reason (`CEFOffscreen-x11`) |
 | Linux, Wayland, NVIDIA or Intel drivers | **untested** (no hardware) | the offer, **provisional** until the proof below; a refused proof gives no image and the cause |
 | Linux, two GPUs | **untested** (one physical GPU) | the same; a GPU and a software device were tried in their place: refused at import, with that cause (`NativeRenderingInterfaceSharedRefused`) |
-| Windows, D3D11 shared handle to Vulkan | **untested** (no hardware to qualify it) | no offer: the handle is not read |
+| Windows, D3D11 shared handle to Vulkan, NVIDIA GeForce RTX 4060 Ti and Intel Iris Plus 655 | **supported** ([example](NATIVE_RENDERING_EXAMPLE.md#on-windows), `CEFOffscreen-shared`, `CEFOffscreenRendering-shared`; run by hand, CI does not build CEF on Windows) | the offer, **provisional** until the proof below |
+| Windows, another GPU or two GPUs | **untested** (one physical GPU in each machine) | the same; an engine on another adapter, here the software one, is refused at import with that cause (`CEFOffscreen-elsewhere`) |
 | macOS, IOSurface to Metal, Apple M2 | **supported** ([example](NATIVE_RENDERING_EXAMPLE.md#on-macos), `CEFOffscreen-shared`, `CEFOffscreenRendering-shared`; run by hand, CI does not build CEF on macOS) | the offer; another GPU is **untested** and provisional until the proof below |
 
 **The proof (#1075).** The offer of `uiTexture` is provisional until a 64 x 64 test image of four colours, painted by a small
@@ -508,7 +509,7 @@ verdict, with a temporary timer that is not kept in the sources; the image's imp
 
 Where there is no offer, or the proof is refused, the application that lists `uiTextureUpload` asks for it (`NativeRenderingInterfaceFallback`).
 The adapter was built and run on Linux and, by hand, on macOS (Apple M2, 2026-12-28): both paths, the refusal and its fallback, in an
-application bundle with CEF's subprocesses. On Windows none of this was compiled or run with CEF.
+application bundle with CEF's subprocesses. On Windows the same was run by hand (GeForce RTX 4060 Ti and Intel Iris Plus 655, 2026-12-28).
 
 On the supported pair, the composition example ran on a physical GPU with shared images: still and blocked page, new window
 size, drop-down list, composed image against source-over of the page. The reference colours at several scales, the lost
@@ -601,7 +602,7 @@ and scrolling, and route the reader's actions back. WebFront does not do it, and
 system's web view or `CEFFrontend`'s window), or an `overlay` whose accessibility was checked.
 
 The `CEFOffscreen` test runs the CPU path with the real engine under Xvfb, on Linux; on macOS it was run by hand, in memory and with
-shared images, in an application bundle; Windows is untested. The
+shared images, in an application bundle, and on Windows in the same two ways. The
 accelerated path is run on a physical GPU with [the example](NATIVE_RENDERING_EXAMPLE.md#scene-and-interface-in-one-gpu-frame).
 
 ## Diagnostics

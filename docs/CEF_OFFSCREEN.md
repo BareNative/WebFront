@@ -27,7 +27,10 @@ right.
 | Linux, no display server at all | - | - | - | **refused**: `CefInitialize` fails (`Missing X server or $DISPLAY`) |
 | Linux, NVIDIA or Intel drivers | - | Vulkan | - | not tested (no hardware) |
 | Linux, two GPUs | - | Vulkan | - | not tested (one physical GPU; llvmpipe is no second GPU) |
-| Windows, D3D11 shared handle | - | D3D11, Vulkan | - | not tested (no hardware; CEF's deployment is not qualified there by this project) |
+| Windows 11, D3D11 shared handle | NVIDIA GeForce RTX 4060 Ti, driver 617.42 | Vulkan 1.2 | called | **observed**: import and copy correct, images complete and in order, no validation error; [details](#windows-a-d3d11-texture-read-by-vulkan) |
+| Windows 11, D3D11 shared handle | Intel Iris Plus 655, driver 31.0.101.2146 | Vulkan 1.3 | called | **observed**: the same, [slower at 2560 x 1600](#on-an-intel-gpu) |
+| Windows, `--use-angle=swiftshader` | none | - | neither callback | **refused**: the view paints nothing |
+| Windows, AMD drivers, two GPUs | - | Vulkan | - | not tested (one physical GPU in each machine) |
 | macOS 27.2, IOSurface | Apple M2 | Metal | called | **observed**: import and copy correct, images complete and in order; [details](#macos-an-iosurface-read-by-metal) |
 
 ## What a paint carries on the observed path
@@ -62,6 +65,35 @@ executable started again:
 
 The adapter offers it, provisional until its proof as on Linux, and [an example](NATIVE_RENDERING_EXAMPLE.md#on-macos) composes it with a scene
 ([verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api)).
+
+## Windows: a D3D11 texture read by Vulkan
+
+Observed with the probe on 2026-12-28 (Windows 11 Pro 10.0.22631, GeForce RTX 4060 Ti, driver 617.42, CEF 156.0.28):
+
+- One `OnAcceleratedPaint` per new image, `CEF_COLOR_TYPE_BGRA_8888`; `shared_texture_handle` is an NT handle to a `DXGI_FORMAT_B8G8R8A8_UNORM`
+  texture of the size of the view, **without a keyed mutex**, as `cef_types_win.h` says. The value of the handle changes from one paint to the next
+  and names nothing: the size of the pool is not observable.
+- `ID3D11Device1::OpenSharedResource1` opens it on the adapter that painted it only. Its LUID chooses the Vulkan device
+  (`VkPhysicalDeviceIDProperties`), which imports the texture as `VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT`.
+- **No synchronization is handed over**, as on the other systems. A page whose whole colour counts its frames, under eight blurred layers, gave
+  1547 images of 2560 x 1600, at 60 and 144 Hz: each had one colour, and each was newer than the one before. This is what one machine showed, not
+  a promise of CEF; the copy must still be over before the callback returns.
+- The copy to memory, with the wait and the check of the pixels, took 1.6 to 2.1 ms on average for 800 x 600 and 6.5 to 6.8 ms for 2560 x 1600,
+  the first one included (250 to 320 ms: it creates both devices).
+- `--disable-gpu-compositing`, or both GPU switches of `SimpleCEFApp`, give `OnPaint` with the right colours.
+
+### On an Intel GPU
+
+The same probe on 2026-12-28 on an Intel Iris Plus 655 (Core i5-8279U, driver 31.0.101.2146, Windows 11 build 26200, screen at 120 Hz):
+
+- The texture is the same: BGRA, an NT handle, no keyed mutex, opened and imported on the adapter that painted it.
+- The page whose colour counts its frames gave 1717 images of 800 x 600 and 215 of 2560 x 1600, asked at 60 and 144 Hz: each had one colour, and
+  each was newer than the one before.
+- **At 2560 x 1600 this GPU does not follow**: 122 images in 9 s asked at 60 Hz, 93 asked at 144 Hz. The copy to memory, with the wait and the
+  check of the pixels, took 23 and 39 ms on average, against 2 to 3.2 ms for 800 x 600. The page and its eight blurred layers load the GPU too: this
+  is not the cost of the composed path.
+
+The adapter offers it, provisional until its proof as on Linux ([verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api)).
 
 ## Synchronization: none is handed over
 
@@ -126,7 +158,7 @@ offer shared images without a Wayland session ([verdicts](NATIVE_RENDERING.md#sh
   (`Composition::uiTexture` requires it), which GTK 4 does not: the example needs a window of its own with a Vulkan
   swapchain.
 
-It is not a promise for other drivers, and Windows is not qualified ([verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api)).
+It is not a promise for other drivers ([verdicts](NATIVE_RENDERING.md#shared-images-by-system-and-api)).
 
 ## Reproduce
 
@@ -146,7 +178,8 @@ env -u WAYLAND_DISPLAY -u XDG_RUNTIME_DIR XDG_SESSION_TYPE=x11 xvfb-run -a $B --
 VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation $B --animated
 ```
 
-On macOS, `B=build-probe/WebFrontCefOffscreenProbe.app/Contents/MacOS/WebFrontCefOffscreenProbe`.
+On macOS, `B=build-probe/WebFrontCefOffscreenProbe.app/Contents/MacOS/WebFrontCefOffscreenProbe`; on Windows, `build-probe/WebFrontCefOffscreenProbe.exe`,
+built with Ninja from a developer prompt and with the Vulkan SDK.
 
 Without `XDG_RUNTIME_DIR` removed, libwayland finds the session's compositor even under `xvfb-run` or without
 `WAYLAND_DISPLAY`, and the run stays accelerated: it is not the CI environment.

@@ -134,7 +134,7 @@ public:
             metal::drawInterface(commands, state->pipeline, buffer, width, height, static_cast<MetalInterfaceTexture&>(texture).sampled(), left, top);
         };
         draw(*use->frame.page(), 0, 0);
-        use->capture.interface = use->frame.size();
+        use->capture.interfaceSize = use->frame.size();
         // The place first: a list that closes in between leaves no texture, and one that is drawn is where it was shown.
         const auto place = use->frame.popupRect();
         if (auto* popup = use->frame.popup()) {

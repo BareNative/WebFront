@@ -20,6 +20,7 @@ these entries stays in the GitHub releases and the Git history.
 - `--change-screen` measures the native rendering example while its window visits another screen, on [Windows](NATIVE_RENDERING_WINDOWS.md#measuring-the-window), [macOS](NATIVE_RENDERING_MACOS.md#measuring-the-window) and [Linux](NATIVE_RENDERING_LINUX.md#between-two-screens), where it ran between a 60 Hz and a 120 Hz screen (#932)
 - The input latency of the three routing paths is measured on Windows too, to the composed desktop, with injected presses: under 1 ms to reach the engine without the page, 12 to 14 ms through a free page at p50 ([INPUT_ROUTING_MEASURE](INPUT_ROUTING_MEASURE.md#on-windows), #1265)
 - A windowless CEF view lends its images to a Metal engine on macOS (`Composition::uiTexture`, an IOSurface), and `WebFrontNativeInterface` composes them with the scene there; one Apple M2 ([shared images](NATIVE_RENDERING.md#shared-images-by-system-and-api), #1074)
+- A windowless CEF view runs on Windows, and lends its images as D3D11 textures (`Composition::uiTexture`) to a Vulkan engine on the same adapter, as `WebFrontNativeInterface` shows; one GeForce RTX 4060 Ti and one Intel Iris Plus 655 ([shared images](NATIVE_RENDERING.md#shared-images-by-system-and-api), #1073)
 
 ### Changed
 
@@ -27,6 +28,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
+- Several CEF programs of one directory build in parallel on Windows: each copied CEF's files there at the same time, and a build could fail with "Error copying directory" (#1073)
 - CEF on macOS is no longer unloaded once `webfront::cef::initialize()` returns, nor loaded twice in some subprocesses, and a windowless view understands keys given by their Windows code only (#1074)
 - On Android a page reads a range that starts past the first byte, which failed, so a video can be sought; the answer to a `HEAD` gives its length (#1079)
 - A file provider that may wait, the document root and the developer environment's published files among them, is opened and read off the server's thread: a slow disk no longer holds the bridge or the embedded resources. An application's own provider asks for it with `opensMayWait()` ([provider threads](HTTP_ASSETS.md#provider-threads), #1247)
