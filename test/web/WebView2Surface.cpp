@@ -939,15 +939,15 @@ int displayTimes() {
                       }),
             "the frames did not all complete: " + engine->lastFailure());
     run.window->pumpFor(300ms);
-    const bool seen = nativerender::winstage::whyUnseen(run.window->nativeWindow(), run.window->sceneWindow()).empty();
+    const auto unseen = nativerender::winstage::whyUnseen(run.window->nativeWindow(), run.window->sceneWindow());
     capture.stop();
     require(engine->failedFrames() == 0, "a frame failed: " + engine->lastFailure());
     const std::scoped_lock lock{mutex};
     require(gpu.size() == 30, "the GPU did not time every frame");
     for (const auto& [sequence, seconds] : gpu)
-        require(seconds > 0 && seconds < 1, "a GPU time is not one of a frame");
-    if (!seen)
-        throw Skip{"no window can be seen in this session (locked screen): the display shows none of the frames"};
+        require(seconds > 0 && seconds < 1, "the GPU time of frame " + std::to_string(sequence) + " is not one of a frame: " + std::to_string(seconds) + " s");
+    if (!unseen.empty())
+        throw Skip{unseen + ": the display shows none of the frames"};
     if (const auto why = capture.report().unavailable; !why.empty())
         throw Skip{why};
     std::cout << shown.size() << " of 30 frames were seen on the desktop, " << capture.report().missedUpdates << " updates missed\n";
@@ -1705,6 +1705,27 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
     const HWND top   = window->nativeWindow();
     const HWND sink  = over ? top : renderWindow(*window);
     require(sink != nullptr, "the web view has no render window to receive events");
+    // Over the scene, the window follows the pointer itself: with the real one elsewhere, Windows answers each posted move with WM_MOUSELEAVE,
+    // which ends the page's drags. It stays above the scene meanwhile, then goes back.
+    struct Pointer {
+        POINT before{};
+        bool  moved{false};
+        explicit Pointer(HWND window, double scale) {
+            POINT                 inside{static_cast<LONG>(392 * scale), static_cast<LONG>(269 * scale)};
+            const win32::DpiScope dpiScope;
+            moved = GetCursorPos(&before) && ClientToScreen(window, &inside) && SetCursorPos(inside.x, inside.y);
+        }
+        Pointer(const Pointer&)            = delete;
+        Pointer& operator=(const Pointer&) = delete;
+        ~Pointer() {
+            const win32::DpiScope dpiScope;
+            if (moved)
+                SetCursorPos(before.x, before.y);
+        }
+    };
+    std::optional<Pointer> held;
+    if (over)
+        held.emplace(top, scale);
     const auto at = [&](double x, double y) {
         return MAKELPARAM(static_cast<int>(x * scale), static_cast<int>(y * scale));
     };
