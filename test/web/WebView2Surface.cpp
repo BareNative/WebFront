@@ -1430,6 +1430,8 @@ int overlayRemembered() {
             std::filesystem::remove_all(path, ignored);  // best effort: the browser process may still hold it
         }
     } const folder;
+    std::error_code ignored;
+    std::filesystem::remove_all(folder.path, ignored);  // what an earlier process of the same number left (#1295)
     const auto file = folder.path / "webfront-overlay-proof.txt";
     const auto open = [&](bool opaque = false) {
         win32::Options options;
@@ -1567,11 +1569,30 @@ int overlayInput() {
 /// A real Vulkan engine under a transparent HUD: the scene is on the screen behind the page, a control of the page is usable, frames keep
 /// completing while the page's script blocks, and the same engine in the panel layout is the reference.
 struct HudRun {
-    std::uint32_t frames{0};
-    std::uint32_t duringBlock{0};
-    std::string   clicks;
-    std::uint32_t scene{0};
+    double                    rate{0};     ///< Images per second, over the four images the run waits for.
+    std::chrono::milliseconds longest{0};  ///< The longest wait for one of them.
+    std::uint32_t             duringBlock{0};
+    std::string               clicks;
+    std::uint32_t             scene{0};     ///< What the desktop shows at a point of the sky of the scene, whose colour never changes.
+    std::uint32_t             expected{0};  ///< What the scene has there.
+    std::string               coveredBy;    ///< Whose pixel `scene` is when it is not of this window.
 };
+
+/// What the desktop shows at a point of the client area is `top` when this is empty, else the class and title of the window over it.
+std::string coveredBy(HWND top, int x, int y) {
+    POINT at{x, y};
+    ClientToScreen(top, &at);
+    const auto hit  = WindowFromPoint(at);
+    const auto root = hit ? GetAncestor(hit, GA_ROOT) : nullptr;
+    if (root == top)
+        return {};
+    char name[128]{}, title[128]{};
+    if (root) {
+        GetClassNameA(root, name, sizeof name);
+        GetWindowTextA(root, title, sizeof title);
+    }
+    return root ? "a window of class " + std::string{name} + ", titled '" + title + "'" : std::string{"nothing: the point is off the screen"};
+}
 
 HudRun hudRun(bool overlay, bool animated) {
     needBackend();
@@ -1619,6 +1640,8 @@ HudRun hudRun(bool overlay, bool animated) {
     nativerender::Presenter presenter{session.surface(), *engine, controls, presenting};
     presenter.start();
     HudRun result;
+    // Tests that do not hold the lock of the window tests open windows meanwhile, and one of them came over the point read below (#1295).
+    SetWindowPos(window->nativeWindow(), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     window->pumpFor(1500ms);
     const auto scale = window->environment().scale;
     HWND       top   = window->nativeWindow();
@@ -1633,27 +1656,43 @@ HudRun hudRun(bool overlay, bool animated) {
         click(*window, bx - window->panelRect().left, by);
     }
     result.clicks = view.evaluate("String(window.clicks)", 5s).value_or("none");
-    // The scene is on the screen: the pixel the engine drew, read from the desktop with the page above it.
-    const auto before = engine->completedFrames();
+    // The engine presents with the page mounted. Only the images presented from here on count. A CPU that draws the scene in place of a GPU takes
+    // up to 4.2 s for one beside other tests (#1295), so their rate is told and not judged. It still presented two images at least in each of 96
+    // blocks of 4 s (#1115): the script blocks for that long, or for as long as four images if they are slower still.
+    const auto before = engine->presentedFrames();
     const auto since  = std::chrono::steady_clock::now();
-    window->pumpFor(1s);
-    result.frames = static_cast<std::uint32_t>(engine->completedFrames() - before);
-    // A CPU that draws the scene in place of a GPU takes up to 1.8 s for an image while the script keeps a core busy, and still presented
-    // two images at least in each of 96 blocks of 4 s (#1115): the script blocks for that long, or for as long as four images if they
-    // are slower still.
-    require(pumpUntil(*window,
-                      [&] {
-                          return engine->completedFrames() >= before + 4;
-                      }),
-            "the engine hardly presents: " + std::to_string(engine->completedFrames() - before) + " images");
+    auto       last   = since;
+    auto       seen   = before;
+    require(pumpUntil(
+                *window,
+                [&] {
+                    if (const auto presented = engine->presentedFrames(); presented != seen) {
+                        const auto now = std::chrono::steady_clock::now();
+                        result.longest = std::max(result.longest, std::chrono::duration_cast<std::chrono::milliseconds>(now - last));
+                        last           = now;
+                        seen           = presented;
+                    }
+                    return seen >= before + 4;
+                },
+                11s),
+            "the engine hardly presents: " + std::to_string(engine->presentedFrames() - before) + " images");
+    result.rate      = static_cast<double>(seen - before) / std::chrono::duration<double>(last - since).count();
     const auto block = std::max(4000ms, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since));
     // The page's script blocks for a while: the engine keeps presenting, which a composited page does not hold up.
     const auto blocked = engine->completedFrames();
     static_cast<void>(
         view.evaluate("(function(){const end=performance.now()+" + std::to_string(block.count()) + ";while(performance.now()<end){}return 1})()", block + 5s));
     result.duringBlock = static_cast<std::uint32_t>(engine->completedFrames() - blocked);
-    if (const auto colour = window->colourAt(static_cast<int>(400 * scale), static_cast<int>(300 * scale), true))
-        result.scene = *colour;
+    if (overlay) {
+        // The scene is on the screen, behind the page: at a point of the sky, where the ball never passes and the page has nothing.
+        RECT client{};
+        GetClientRect(top, &client);
+        const int  x = static_cast<int>(60 * scale), y = static_cast<int>(200 * scale);
+        const auto sky   = boing::pixel(boing::sceneAt(0.F, false, client.right, client.bottom, 1), x, y);
+        result.expected  = ((sky & 0xFFU) << 16) | (sky & 0xFF00U) | ((sky >> 16) & 0xFFU);
+        result.scene     = window->colourAt(x, y, true).value_or(0);
+        result.coveredBy = coveredBy(top, x, y);
+    }
     presenter.stop();
     engine->retire();
     return result;
@@ -1849,18 +1888,20 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
 
 int overlayHud(bool animated) {
     const auto over = hudRun(true, animated);
-    std::cout << (animated ? "animated" : "static") << " HUD: overlay frames/s " << over.frames << ", during a blocked script " << over.duringBlock
-              << ", clicks " << over.clicks << ", scene pixel " << std::hex << over.scene << std::dec;
+    std::cout << (animated ? "animated" : "static") << " HUD: overlay images/s " << over.rate << ", longest wait " << over.longest.count()
+              << " ms, during a blocked script " << over.duringBlock << ", clicks " << over.clicks << ", scene pixel " << std::hex << over.scene << std::dec;
     // The same engine beside the page: that it presents there depends on no animation of the page, so one of the two cases runs it (#966).
     if (!animated) {
         const auto side = hudRun(false, animated);
-        std::cout << " | panel frames/s " << side.frames << ", during " << side.duringBlock << ", clicks " << side.clicks;
+        std::cout << " | panel images/s " << side.rate << ", longest wait " << side.longest.count() << " ms, during " << side.duringBlock << ", clicks "
+                  << side.clicks;
     }
     std::cout << '\n';
     require(over.clicks == "1", "the control of the HUD was not usable over the scene: " + over.clicks);
-    require(over.frames > 0, "the engine presented nothing under the HUD");
     require(over.duringBlock > 0, "the engine stopped presenting while the page's script blocked");
-    require(over.scene != 0 && over.scene != 0xFFFFFF, "the scene is not on the screen behind the page");
+    require(over.coveredBy.empty(), "the pixel of the scene cannot be read, the desktop shows there " + over.coveredBy);
+    require(win32::detail::sameColour(over.scene, over.expected, 24),  // the tolerance of qualifyOverlay()
+            "the scene is not on the screen behind the page: " + win32::detail::hex(over.scene) + " instead of " + win32::detail::hex(over.expected));
     return 0;
 }
 #endif
