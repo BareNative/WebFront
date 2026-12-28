@@ -391,11 +391,17 @@ std::string terminalsOfTheSystem() {
     #endif
 }
 
-// macOS keeps an exiting session leader until its terminal is read or closed. A shell hung up in its first milliseconds could
-// outlive SIGHUP, be killed with output nobody read and never be reaped: about one in thirty after 1 ms, hence the number of them.
+    // macOS keeps an exiting session leader until its terminal is read or closed. A shell hung up in its first milliseconds could
+    // outlive SIGHUP, be killed with output nobody read and never be reaped: about one in thirty after 1 ms, hence the number of them.
+    // Elsewhere a few are enough. GCC's coverage writes every counter at each fork and exec: 96 shells took up to 48 s in the Linux job.
+    #ifdef __APPLE__
+constexpr int startingShells = 96;
+    #else
+constexpr int startingShells = 8;
+    #endif
 const Scenario ptyStartingShell{"PTY hangs up shells that are still starting", [] {
                                     std::vector<std::unique_ptr<Pty>> terminals;
-                                    for (int i = 0; i < 96; ++i) {
+                                    for (int i = 0; i < startingShells; ++i) {
                                         try {
                                             terminals.push_back(std::make_unique<Pty>(shell()));
                                         } catch (const std::exception& error) {
