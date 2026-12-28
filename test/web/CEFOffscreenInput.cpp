@@ -21,10 +21,21 @@
 #include <mutex>
 #include <vector>
 
-#include <unistd.h>
+#ifdef _WIN32
+    #include <process.h>
+#else
+    #include <unistd.h>
+#endif
 
 namespace {
 using namespace std::chrono_literals;
+int processId() {
+#ifdef _WIN32
+    return ::_getpid();
+#else
+    return ::getpid();
+#endif
+}
 namespace gfx = webfront::graphics;
 using App     = webfront::BasicWF<webfront::NetProvider, webfront::fs::Multi<webfront::fs::NativeDebugFS, webfront::fs::IndexFS>>;
 
@@ -137,7 +148,7 @@ struct Host {
 
 int run(bool regions) {
     struct Folder {
-        std::filesystem::path path = std::filesystem::temp_directory_path() / ("webfront-cef-input-" + std::to_string(::getpid()));
+        std::filesystem::path path = std::filesystem::temp_directory_path() / ("webfront-cef-input-" + std::to_string(processId()));
         ~Folder() {
             std::error_code ignored;
             std::filesystem::remove_all(path, ignored);
@@ -403,7 +414,7 @@ int run(bool regions) {
     check("nothing of the abandoned composition reaches the field it was not typed in", is("i.value", ""));
     static_cast<void>(desktop.evaluate("i.focus();i.value='漢';'ok'"));
     loop.run(200ms);
-    host.tap(0, U'😀');
+    host.tap(0, U'\U0001F600');                                           // MSVC reads the character itself in the code page of the machine
     check("a character above U+FFFF is typed", is("i.value", "漢😀"));
     host.tap(0, U'@', {.control = true, .alt = true, .altGraph = true});  // AltGr, as some systems report it
     check("a character typed with AltGr arrives", is("i.value", "漢😀@"));

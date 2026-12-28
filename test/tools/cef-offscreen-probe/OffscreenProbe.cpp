@@ -3,12 +3,14 @@
 // Created: 2026-12-17
 //
 // WebFront — test tools
-// Role: Probes what the pinned CEF hands to a windowless view: the paint callback, the DMA-BUF or IOSurface, its import and copy.
+// Role: Probes what the pinned CEF hands to a windowless view: the paint callback, the shared image, its import and copy.
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: a measuring tool, not the contract of the UI texture; its observations are recorded in docs/CEF_OFFSCREEN.md
 
 #ifdef __APPLE__
     #include "MetalImport.hpp"
+#elifdef _WIN32
+    #include "D3D11Import.hpp"
 #else
     #include "VulkanImport.hpp"
 #endif
@@ -39,7 +41,7 @@
 #ifdef __APPLE__
     #include "wrapper/cef_library_loader.h"
     #include <mach-o/dyld.h>
-#else
+#elifndef _WIN32
     #include <sys/stat.h>
 #endif
 
@@ -136,6 +138,28 @@ public:
         } const frame{static_cast<int>(IOSurfaceGetWidth(surface)), static_cast<int>(IOSurfaceGetHeight(surface))};
         // MTLPixelFormatRGBA8Unorm, MTLPixelFormatBGRA8Unorm.
         const auto copied = importer.copy(surface, info.format == CEF_COLOR_TYPE_RGBA_8888 ? 70UL : 80UL);
+#elifdef _WIN32
+        const auto shared  = static_cast<HANDLE>(info.shared_texture_handle);
+        const auto texture = importer.describe(shared);
+        note("format " + std::to_string(info.format) + ", "
+             + (texture ? "D3D11 texture " + std::to_string(texture->width) + "x" + std::to_string(texture->height) + ", DXGI format "
+                              + std::to_string(texture->format) + ", misc flags " + hex(texture->misc) + ", bind flags " + hex(texture->bind)
+                              + (texture->keyedMutex ? ", keyed mutex" : ", no keyed mutex") + ", adapter " + texture->adapterName
+                        : texture.error())
+             + ", coded " + std::to_string(info.extra.coded_size.width) + "x" + std::to_string(info.extra.coded_size.height) + ", visible "
+             + rect(info.extra.visible_rect) + ", content " + rect(info.extra.content_rect));
+        countDirty(dirty, info.extra.coded_size.width, info.extra.coded_size.height);
+        ++resources[reinterpret_cast<std::uintptr_t>(shared)];
+        if (!options.import)
+            return;
+        if (!texture) {
+            ++refusals[texture.error()];
+            return;
+        }
+        struct {
+            int width, height;
+        } const frame{static_cast<int>(texture->width), static_cast<int>(texture->height)};
+        const auto copied = importer.copy(shared, *texture);
 #else
         std::string description = "format " + std::to_string(info.format) + ", modifier " + hex(info.modifier) + ", planes " + std::to_string(info.plane_count)
                                   + ", coded " + std::to_string(info.extra.coded_size.width) + "x" + std::to_string(info.extra.coded_size.height) + ", visible "
@@ -203,7 +227,12 @@ public:
             std::cout << "  " << count << " x " << text << '\n';
         std::cout << "dirty rectangles: " << partial << " partial, " << full << " full frame\n";
         if (accelerated > 0) {
+#ifdef _WIN32
+            // Nothing names the texture behind a handle: the pool is not observable from here.
+            std::cout << "resources: " << resources.size() << " distinct handle value(s)\n";
+#else
             std::cout << "resources: " << resources.size() << " distinct resource(s), " << fds.size() << " distinct fd number(s)\n";
+#endif
             for (const auto& [text, count] : fences)
                 std::cout << "  " << count << " x " << text << '\n';
             std::cout << "import: " << imported << " copied";
@@ -274,6 +303,8 @@ private:
     std::uint64_t     ticks = 0;
 #ifdef __APPLE__
     MetalImport importer;
+#elifdef _WIN32
+    D3D11Import importer;
 #else
     VulkanImport importer;
 #endif
@@ -392,7 +423,11 @@ int main(int argc, char** argv) {
         return 1;
     }
 #endif
+#ifdef _WIN32
+    CefMainArgs arguments(GetModuleHandleW(nullptr));
+#else
     CefMainArgs arguments(argc, argv);
+#endif
     // A subprocess of CEF leaves here, before the probe's own options are read.
     if (const int code = CefExecuteProcess(arguments, nullptr, nullptr); code >= 0)
         return code;
@@ -407,12 +442,22 @@ int main(int argc, char** argv) {
     settings.no_sandbox                   = true;
     settings.windowless_rendering_enabled = true;
     settings.log_severity                 = LOGSEVERITY_ERROR;
-    std::string profile                   = (std::filesystem::temp_directory_path() / "webfront-probe-XXXXXX").string();
+#ifdef _WIN32
+    const auto      profile = std::filesystem::temp_directory_path() / ("webfront-probe-" + std::to_string(GetCurrentProcessId()));
+    std::error_code created;
+    if (!std::filesystem::create_directory(profile, created)) {
+        std::cerr << "no temporary profile\n";
+        return 1;
+    }
+    CefString(&settings.root_cache_path) = profile.wstring();
+#else
+    std::string profile = (std::filesystem::temp_directory_path() / "webfront-probe-XXXXXX").string();
     if (!mkdtemp(profile.data())) {
         std::cerr << "no temporary profile\n";
         return 1;
     }
     CefString(&settings.root_cache_path) = profile;
+#endif
 #ifdef __APPLE__
     probe::makeApplication();
     std::string   executable(4096, '\0');

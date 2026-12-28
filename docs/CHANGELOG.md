@@ -20,6 +20,7 @@ these entries stays in the GitHub releases and the Git history.
 - `--change-screen` measures the native rendering example while its window visits another screen, on [Windows](NATIVE_RENDERING_WINDOWS.md#measuring-the-window), [macOS](NATIVE_RENDERING_MACOS.md#measuring-the-window) and [Linux](NATIVE_RENDERING_LINUX.md#between-two-screens), where it ran between a 60 Hz and a 120 Hz screen (#932)
 - The input latency of the three routing paths is measured on Windows too, to the composed desktop, with injected presses: under 1 ms to reach the engine without the page, 12 to 14 ms through a free page at p50 ([INPUT_ROUTING_MEASURE](INPUT_ROUTING_MEASURE.md#on-windows), #1265)
 - A windowless CEF view lends its images to a Metal engine on macOS (`Composition::uiTexture`, an IOSurface), and `WebFrontNativeInterface` composes them with the scene there; one Apple M2 ([shared images](NATIVE_RENDERING.md#shared-images-by-system-and-api), #1074)
+- A windowless CEF view runs on Windows, and lends its images as D3D11 textures (`Composition::uiTexture`) to a Vulkan engine on the same adapter; one GeForce RTX 4060 Ti ([shared images](NATIVE_RENDERING.md#shared-images-by-system-and-api), #1073)
 
 ### Changed
 
