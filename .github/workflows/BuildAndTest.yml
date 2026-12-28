@@ -112,7 +112,7 @@ jobs:
   # the Jasmine assets or the CEF frontend. .github/scripts/pull-request-jobs.cmake says which paths. A push, the weekly run and
   # the full tier run every mobile job.
   changes:
-    if: github.event_name != 'workflow_dispatch' || inputs.repeat_desktop_tests
+    # On every event, in ten seconds: a job that depends on it then never depends on a skipped job.
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
