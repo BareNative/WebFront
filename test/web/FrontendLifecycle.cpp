@@ -7,6 +7,7 @@
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: real-browser test; a stage is selected through the bridge by the specs
 
+#include "../driver/BrowserStall.hpp"
 #include "../driver/TestFrontend.hpp"
 #include "../driver/TestPort.hpp"
 #include "UiaTree.hpp"
@@ -129,13 +130,16 @@ class LifecycleWatchdog {
     std::thread             worker;
 
 public:
-    explicit LifecycleWatchdog(std::chrono::seconds timeout)
-        : worker([this, timeout] {
+    /// `report`: say what the browser does before the end; the probes of the watchdog itself have no browser to tell about.
+    explicit LifecycleWatchdog(std::chrono::seconds timeout, bool report = true)
+        : worker([this, timeout, report] {
               std::unique_lock lock{mutex};
               if (!changed.wait_for(lock, timeout, [this] {
                       return finished;
                   })) {
                   std::cerr << "Lifecycle timeout at stage: " << stageName(lifecycleStage.load()) << std::endl;
+                  if (report)
+                      webfront::testdriver::stallReport();
                   std::_Exit(EXIT_FAILURE);
               }
           }) { }
@@ -1907,9 +1911,11 @@ int run(std::string_view mode) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (const auto dumped = webfront::testdriver::dumpRequested(argc, argv))
+        return *dumped;
     try {
         if (argc == 2 && (std::string_view(argv[1]) == "watchdog-probe" || std::string_view(argv[1]) == "watchdog-uninstrumented-probe")) {
-            LifecycleWatchdog watchdog(std::chrono::seconds(1));
+            LifecycleWatchdog watchdog(std::chrono::seconds(1), false);
             if (std::string_view(argv[1]) == "watchdog-probe")
                 lifecycleStage = LifecycleStage::associationSecondSocket;
             std::this_thread::sleep_for(std::chrono::seconds(5));

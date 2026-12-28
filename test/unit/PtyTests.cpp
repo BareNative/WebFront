@@ -12,16 +12,24 @@
 #include <webfront/testing/Bdd.hpp>
 
 #include <algorithm>
+#include <cerrno>
 #include <charconv>
 #include <fstream>
 #include <future>
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #ifndef _WIN32
     #include <fcntl.h>
     #include <sys/socket.h>
+#endif
+#ifdef __APPLE__
+    #include <stdlib.h>
+    #include <sys/sysctl.h>
 #endif
 
 namespace {
@@ -334,12 +342,70 @@ const Scenario ptyReopen{"PTY resumes output when the live child reopens its sla
                              require(output.exit == 0);
                          }};
 
+    #ifdef __APPLE__
+const Scenario ptyRacedOpen{"PTY opens its master again when the macOS kernel lost a race, and only then", [] {
+                                // The answers of posix_openpt in order: a descriptor, or the errno of a refusal; the last one repeats.
+                                const auto opened = [](std::vector<int> refusals, int descriptor) {
+                                    std::size_t calls  = 0;
+                                    const int   result = pty::detail::openMasterAgain([&] {
+                                        const auto call = calls++;
+                                        if (call >= refusals.size() && descriptor >= 0)
+                                            return descriptor;
+                                        errno = refusals[std::min(call, refusals.size() - 1)];
+                                        return -1;
+                                    });
+                                    return std::tuple{result, result < 0 ? errno : 0, calls};
+                                };
+                                constexpr int redriveOpen = -6;
+                                require(opened({}, 7) == std::tuple{7, 0, std::size_t{1}});
+                                require(opened({ENXIO}, 7) == std::tuple{7, 0, std::size_t{2}});
+                                require(opened({redriveOpen, ENXIO}, 7) == std::tuple{7, 0, std::size_t{3}});
+                                // Any other error is not a race.
+                                require(opened({EMFILE}, 7) == std::tuple{-1, EMFILE, std::size_t{1}});
+                                // A refusal that lasts ends, with its first error.
+                                require(opened({ENXIO}, -1) == std::tuple{-1, ENXIO, std::size_t{8}});
+                                require(opened({ENXIO, EMFILE}, 7) == std::tuple{-1, ENXIO, std::size_t{2}});
+                            }};
+    #endif
+
+/// What the system says of its terminals when it refuses one: hosted macOS machines answered ENXIO far from their limit (#1115),
+/// which `openMasterAgain` explains. Empty where the system keeps no such count.
+std::string terminalsOfTheSystem() {
+    #ifdef __APPLE__
+    int         limit = -1;
+    std::size_t size  = sizeof limit;
+    if (::sysctlbyname("kern.tty.ptmx_max", &limit, &size, nullptr, 0) != 0)
+        limit = -1;
+    std::error_code error;
+    int             nodes = 0;
+    for (std::filesystem::directory_iterator entry{"/dev", error}, end; !error && entry != end; entry.increment(error))
+        nodes += entry->path().filename().string().starts_with("ttys") ? 1 : 0;
+    const auto listed = error ? "unknown (" + error.message() + ")" : std::to_string(nodes);
+    // Only says whether the refusal lasts: the scenario fails all the same.
+    const pty::detail::PtyFd again{::posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC)};
+    const int                refused = again.get() < 0 ? errno : 0;
+    return "; kern.tty.ptmx_max " + std::to_string(limit) + ", /dev/ttys* " + listed
+           + ", another terminal just after: " + (refused == 0 ? std::string("opened") : "errno " + std::to_string(refused));
+    #else
+    return {};
+    #endif
+}
+
 // macOS keeps an exiting session leader until its terminal is read or closed. A shell hung up in its first milliseconds could
 // outlive SIGHUP, be killed with output nobody read and never be reaped: about one in thirty after 1 ms, hence the number of them.
 const Scenario ptyStartingShell{"PTY hangs up shells that are still starting", [] {
                                     std::vector<std::unique_ptr<Pty>> terminals;
                                     for (int i = 0; i < 96; ++i) {
-                                        terminals.push_back(std::make_unique<Pty>(shell()));
+                                        try {
+                                            terminals.push_back(std::make_unique<Pty>(shell()));
+                                        } catch (const std::exception& error) {
+                                            const auto ended = std::ranges::count_if(terminals, [](const auto& terminal) {
+                                                return terminal->exitCode().has_value();
+                                            });
+                                            throw std::runtime_error(std::string(error.what())
+                                                                     + "; terminals of this scenario: " + std::to_string(terminals.size()) + ", "
+                                                                     + std::to_string(ended) + " with an ended shell" + terminalsOfTheSystem());
+                                        }
                                         std::this_thread::sleep_for(1ms);
                                         terminals.back()->hangUp();
                                     }

@@ -30,10 +30,14 @@ MAX_WINDOW_RUNS = 1000  # what `gh run list` returns at most
 FAILED_CASE = re.compile(r"(?:\d+/\d+ )?Test +#\d+: (?P<name>.+?) \.*\*\*\*(?P<kind>Failed|Timeout|Exception[^ ]*|Not Run)")
 
 
+# The colours of a terminal: CTest can put one between the name of a case and its result.
+COLOUR = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
 def failed_cases(log):
     """The (case, kind) pairs of a CTest log; cases that did not run because a dependency failed are left out."""
     found = []
-    for line in log.splitlines():
+    for line in COLOUR.sub("", log).splitlines():
         match = FAILED_CASE.search(line)
         if match and match["kind"] != "Not Run":
             found.append((match["name"].strip(), match["kind"]))
@@ -76,8 +80,15 @@ def failed_jobs(run, attempt):
 def job_log(job):
     """The log of one job, which is one attempt's. Read from the API: `gh run view --job --log` can print nothing and still
     exit 0 (seen with gh 2.46), which would report a failed job as one without a failed case."""
+    path = f"repos/{{owner}}/{{repo}}/actions/jobs/{job['id']}/logs"
     try:
-        return gh("api", f"repos/{{owner}}/{{repo}}/actions/jobs/{job['id']}/logs")
+        try:
+            return gh("api", path)
+        except RuntimeError as refused:
+            # A recent gh (seen with 2.108) refuses a log with colours unless told otherwise, an option that older ones do not know.
+            if "--allow-escape-sequences" not in str(refused):
+                raise
+            return gh("api", path, "--allow-escape-sequences")
     except RuntimeError:  # GitHub drops the logs of old runs
         return ""
 
