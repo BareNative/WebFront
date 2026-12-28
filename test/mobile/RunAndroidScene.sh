@@ -60,6 +60,14 @@ upright() {
     done
     return 1
 }
+# Ends the activity, waits until its engine and its views have let go of the surface, then ends the process. A process killed while it draws
+# in a TextureView leaves fences behind, and the kernel of the emulator (6.6.50) then panics now and then in goldfish_sync_timeline_signal():
+# Android starts again under the next test, and adb only says that the device is offline (#1295).
+leave() {
+    order finish  # not the BACK key, which is lost while the window has no focus yet
+    await '@state = detached'
+    $adb shell am force-stop $package </dev/null
+}
 # Takes a picture of the screen and prints, for each place x,y given, a line of its red, green and blue: 16 bytes of header, whose first
 # four are the width, then rows of R, G, B, A. The picture stays on the device: its 2.6 MB cut the connection of adb to the emulator about
 # once in 35, for want of memory for the packets (BootEmulator.sh).
@@ -106,7 +114,8 @@ for variant in surface-over surface-beside texture-over texture-beside; do
     case $variant in texture-*) texture=true ;; esac
     case $variant in *-beside) beside=true ;; esac
     upright || fail "the screen did not come back upright"
-    $adb shell am force-stop $package </dev/null
+    await '@state = available'
+    leave
     $adb shell pm clear $package </dev/null >/dev/null 2>&1 || true
     $adb logcat -c </dev/null || true
     $adb shell am start -W -n $activity --ez texture $texture --ez beside $beside </dev/null >/dev/null
@@ -173,11 +182,13 @@ for variant in surface-over surface-beside texture-over texture-beside; do
     [ "$(value failed)" = 0 ] || fail "$(value failed) frames failed"
     [ "$(value late)" = 0 ] || fail "$(value late) frames were drawn for a surface that is not presentable"
     if $adb logcat -d </dev/null | grep -E 'FATAL EXCEPTION|Fatal signal|still holds the surface'; then fail "the log tells of a failure"; fi
-    $adb shell am force-stop $package </dev/null
+    leave
     echo "$variant: pixels, touch, hidden three times, background, rotation and end"
 done
 # The contacts split by the regions of the page (AndroidInput.hpp). The block is the page's, the rest of the window the scene's.
 upright || fail "the screen did not come back upright"
+await '@state = available'
+leave
 $adb shell pm clear $package </dev/null >/dev/null 2>&1 || true
 $adb logcat -c </dev/null || true
 $adb shell am start -W -n $activity --ez regions true </dev/null >/dev/null
@@ -201,12 +212,23 @@ split() {
     order "$1"
     await "@page = $2 -a @scene = $3"
 }
+# A mouse without a button goes from the block to the scene. WebView looks at it once a frame: it goes on when the page has seen it, whatever
+# the time a frame takes, or the page would see neither its arrival nor its departure.
+hover() {
+    order places
+    await '-n @block -a -z @page -a -z @scene'
+    order hover-page
+    await '@page = mouse-enter'
+    [ -z "$(value scene)" ] || fail "the scene saw the mouse over the block of the page"
+    order hover-scene
+    await '@page = mouse-enter,mouse-leave -a @scene = mouse-hover'
+}
 contacts() {
     both 'tap %s' touch-down,touch-up,click touch-down,touch-up
     both 'stylus tap %s' pen-down,pen-up,click pen-down,pen-up
     both 'mouse tap %s' mouse-down,mouse-up,click mouse-down,mouse-up
     both 'mouse scroll %s --axis VSCROLL,-1' wheel-down wheel-down
-    split hover mouse-enter,mouse-leave mouse-hover
+    hover
     split page-second touch-down,touch-up,click touch-down,touch-up
     split page-first touch-down,touch-cancel touch-down,touch-cancel
 }
@@ -217,6 +239,6 @@ size=$(value size)
 [ "${size%x*}" -gt "$((${size#*x} / 2))" ] || fail "the surface is $size after the rotation"
 contacts
 if $adb logcat -d </dev/null | grep -E 'FATAL EXCEPTION|Fatal signal'; then fail "the log tells of a failure"; fi
-$adb shell am force-stop $package </dev/null
+leave
 echo "regions: finger, pen, mouse, wheel and two fingers, upright and turned"
 echo "scene: a native surface under the page and beside it, in a SurfaceView and in a TextureView"
