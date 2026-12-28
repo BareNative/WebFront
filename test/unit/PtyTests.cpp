@@ -16,12 +16,18 @@
 #include <fstream>
 #include <future>
 #include <memory>
+#include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #ifndef _WIN32
     #include <fcntl.h>
     #include <sys/socket.h>
+#endif
+#ifdef __APPLE__
+    #include <stdlib.h>
+    #include <sys/sysctl.h>
 #endif
 
 namespace {
@@ -334,12 +340,44 @@ const Scenario ptyReopen{"PTY resumes output when the live child reopens its sla
                              require(output.exit == 0);
                          }};
 
+/// What the system says of its terminals when it refuses one: hosted macOS machines answered ENXIO, which the kernel gives at its
+/// limit of terminals and also when it lacks memory (#1115). Empty where the system keeps no such count.
+std::string terminalsOfTheSystem() {
+    #ifdef __APPLE__
+    int         limit = -1;
+    std::size_t size  = sizeof limit;
+    if (::sysctlbyname("kern.tty.ptmx_max", &limit, &size, nullptr, 0) != 0)
+        limit = -1;
+    std::error_code error;
+    int             nodes = 0;
+    for (std::filesystem::directory_iterator entry{"/dev", error}, end; !error && entry != end; entry.increment(error))
+        nodes += entry->path().filename().string().starts_with("ttys") ? 1 : 0;
+    const auto listed = error ? "unknown (" + error.message() + ")" : std::to_string(nodes);
+    // Only says whether the refusal lasts: the scenario fails all the same.
+    const pty::detail::PtyFd again{::posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC)};
+    const int                refused = again.get() < 0 ? errno : 0;
+    return "; kern.tty.ptmx_max " + std::to_string(limit) + ", /dev/ttys* " + listed
+           + ", another terminal just after: " + (refused == 0 ? std::string("opened") : "errno " + std::to_string(refused));
+    #else
+    return {};
+    #endif
+}
+
 // macOS keeps an exiting session leader until its terminal is read or closed. A shell hung up in its first milliseconds could
 // outlive SIGHUP, be killed with output nobody read and never be reaped: about one in thirty after 1 ms, hence the number of them.
 const Scenario ptyStartingShell{"PTY hangs up shells that are still starting", [] {
                                     std::vector<std::unique_ptr<Pty>> terminals;
                                     for (int i = 0; i < 96; ++i) {
-                                        terminals.push_back(std::make_unique<Pty>(shell()));
+                                        try {
+                                            terminals.push_back(std::make_unique<Pty>(shell()));
+                                        } catch (const std::exception& error) {
+                                            const auto ended = std::ranges::count_if(terminals, [](const auto& terminal) {
+                                                return terminal->exitCode().has_value();
+                                            });
+                                            throw std::runtime_error(std::string(error.what())
+                                                                     + "; terminals of this scenario: " + std::to_string(terminals.size()) + ", "
+                                                                     + std::to_string(ended) + " with an ended shell" + terminalsOfTheSystem());
+                                        }
                                         std::this_thread::sleep_for(1ms);
                                         terminals.back()->hangUp();
                                     }
