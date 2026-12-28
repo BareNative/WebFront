@@ -235,12 +235,13 @@ int frozenBrowser() {
     auto  html = run.window->mountHtml("<!doctype html><body>page</body>");
     auto& view = static_cast<win32::detail::View&>(*html);
     DWORD id   = 0;
-    pumpUntil(*run.window, [&] {
+    // One turn of the loop at a time, with no wait in it: the process exists as soon as the runtime asked for it, long before it can answer.
+    for (const auto limit = std::chrono::steady_clock::now() + 10s; id == 0 && std::chrono::steady_clock::now() < limit;) {
+        run.window->pump();
         for (const auto& browser : webfront::testdriver::browserProcesses())
             if (browser.parent == GetCurrentProcessId())
                 id = browser.id;
-        return id != 0;
-    });
+    }
     require(id != 0, "the runtime started no browser process");
     struct Frozen {
         HANDLE process;
