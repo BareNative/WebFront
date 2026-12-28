@@ -1820,6 +1820,8 @@ int overlayHud(bool animated) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (const auto dumped = webfront::testdriver::dumpRequested(argc, argv))
+        return *dumped;
     const std::string_view mode = argc == 2 || (argc == 3 && std::string_view{argv[1]} == "input-latency") ? argv[1] : "";
     try {
         std::optional<webfront::testdriver::StallWatch> watch;

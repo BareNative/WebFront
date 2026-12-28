@@ -1908,6 +1908,8 @@ int run(std::string_view mode) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (const auto dumped = webfront::testdriver::dumpRequested(argc, argv))
+        return *dumped;
     try {
         if (argc == 2 && (std::string_view(argv[1]) == "watchdog-probe" || std::string_view(argv[1]) == "watchdog-uninstrumented-probe")) {
             LifecycleWatchdog watchdog(std::chrono::seconds(1));

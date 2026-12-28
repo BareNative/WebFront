@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -80,17 +81,45 @@ inline bool dumpThreads(HANDLE process, DWORD id, const std::filesystem::path& p
     return written != FALSE;
 }
 
+/// The arguments that make a test program dump another process instead of running a test: `--dump-process <id> <path>`.
+inline constexpr std::string_view dumpArgument = "--dump-process";
+
+/// Has this program started again to dump process `id`. A stalled thread may hold a lock that DbgHelp needs, so that a dump made in the stalled
+/// process could stall too: the wait is bounded, and what does not end is ended.
+inline bool dumpFromAnotherProcess(DWORD id, const std::filesystem::path& path) {
+    std::wstring self(32768, L'\0');
+    const auto   length = GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size()));
+    if (length == 0 || length >= self.size())
+        return false;
+    self.resize(length);
+    std::wstring line = L"\"" + self + L"\" " + std::wstring(dumpArgument.begin(), dumpArgument.end()) + L" " + std::to_wstring(id) + L" \"" + path.wstring()
+                        + L"\"";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION made{};
+    if (!CreateProcessW(self.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &made))
+        return false;
+    CloseHandle(made.hThread);
+    DWORD status = EXIT_FAILURE;
+    if (WaitForSingleObject(made.hProcess, 4000) == WAIT_OBJECT_0)
+        GetExitCodeProcess(made.hProcess, &status);
+    else
+        TerminateProcess(made.hProcess, EXIT_FAILURE);
+    CloseHandle(made.hProcess);
+    return status == EXIT_SUCCESS;
+}
+
 /// One line for each browser process: its parent, its threads and the processor time it takes in half a second, which tells a blocked
 /// one from a slow one. This process and the browsers it started are dumped in `directory`.
 inline std::string browserReport(const std::filesystem::path& directory) {
     std::error_code ignored;
     std::filesystem::create_directories(directory, ignored);
     const auto self = GetCurrentProcessId();
-    const auto dump = [&](HANDLE process, DWORD id, std::string_view role) {
+    const auto dump = [&](DWORD id, std::string_view role) {
         const auto path = directory / ("stall-" + std::to_string(self) + "-" + std::string(role) + "-" + std::to_string(id) + ".dmp");
-        return dumpThreads(process, id, path) ? "dumped to " + path.string() : std::string("not dumped");
+        return dumpFromAnotherProcess(id, path) ? "dumped to " + path.string() : std::string("not dumped");
     };
-    std::string text = "this process " + std::to_string(self) + ": " + dump(GetCurrentProcess(), self, "test") + '\n';
+    std::string text = "this process " + std::to_string(self) + ": " + dump(self, "test") + '\n';
     struct Sample {
         BrowserProcess browser;
         HANDLE         process;
@@ -98,10 +127,7 @@ inline std::string browserReport(const std::filesystem::path& directory) {
     };
     std::vector<Sample> samples;
     for (const auto& browser : browserProcesses()) {
-        const bool own     = browser.parent == self;
-        const auto process = OpenProcess(own ? PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE : PROCESS_QUERY_LIMITED_INFORMATION,
-                                         FALSE,
-                                         browser.id);
+        const auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, browser.id);
         samples.push_back({browser, process, process ? processorMilliseconds(process) : 0});
     }
     if (samples.empty())
@@ -120,13 +146,30 @@ inline std::string browserReport(const std::filesystem::path& directory) {
         const auto after = processorMilliseconds(process);
         text            += ", " + std::to_string(after) + " ms of processor, " + std::to_string(after - before) + " ms in the last half second";
         if (own)
-            text += ", " + dump(process, browser.id, "browser");
+            text += ", " + dump(browser.id, "browser");
         CloseHandle(process);
         text += '\n';
     }
     return text;
 }
 #endif
+
+/// To call first in `main()` of a program that reports stalls: the exit status when it was started to dump another process, else empty.
+inline std::optional<int> dumpRequested([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
+#ifdef _WIN32
+    if (argc != 4 || std::string_view{argv[1]} != dumpArgument)
+        return std::nullopt;
+    const auto id      = static_cast<DWORD>(std::strtoul(argv[2], nullptr, 10));
+    const auto process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE, FALSE, id);
+    if (!process)
+        return EXIT_FAILURE;
+    const auto written = dumpThreads(process, id, argv[3]);
+    CloseHandle(process);
+    return written ? EXIT_SUCCESS : EXIT_FAILURE;
+#else
+    return std::nullopt;
+#endif
+}
 
 /// The state of the browser processes, in the directory that CI retains; empty where nothing can be told.
 inline std::string stallReport() {

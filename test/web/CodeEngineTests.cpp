@@ -19,6 +19,8 @@ int runCodeModeReplay();                    // CodeModeReplay.cpp
 int runWebProcessLoss();                    // WebProcessLossTest.cpp
 
 int main(int argc, char** argv) {
+    if (const auto dumped = webfront::testdriver::dumpRequested(argc, argv))
+        return *dumped;
 #ifdef WEBFRONT_EMBED_CEF
     // CEF starts this program again for its subprocesses, with its own arguments: they leave here.
     webfront::detail::ensureFrontendInitialized<WEBFRONT_TEST_FRONTEND>();
