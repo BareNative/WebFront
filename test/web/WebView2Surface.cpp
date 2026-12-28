@@ -932,7 +932,7 @@ int displayTimes() {
     const std::scoped_lock lock{mutex};
     require(gpu.size() == 30, "the GPU did not time every frame");
     for (const auto& [sequence, seconds] : gpu)
-        require(seconds > 0 && seconds < 1, "a GPU time is not one of a frame");
+        require(seconds > 0 && seconds < 1, "the GPU time of frame " + std::to_string(sequence) + " is not one of a frame: " + std::to_string(seconds) + " s");
     if (!seen)
         throw Skip{"no window can be seen in this session (locked screen): the display shows none of the frames"};
     if (const auto why = capture.report().unavailable; !why.empty())
