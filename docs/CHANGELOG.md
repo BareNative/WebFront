@@ -32,6 +32,7 @@ these entries stays in the GitHub releases and the Git history.
 - On Windows, `webfront_bdd_discover_tests()` keeps the accents of a title when the build runs in a console that is not in UTF-8: the case was registered under an altered name and failed with "No scenario matches the filters" ([BDD](BDD.md), #1168)
 - The native rendering example holds the pace asked for on Windows, where the steps of the system's timer lost up to a fifth of the frames at 120 Hz, and a minimized window no longer fails a frame of its measured run (#932)
 - A lost scene window on Windows no longer freezes the application on an Intel GPU: the adapter makes the next one once the engine returned the old one ([Windows adapter](NATIVE_RENDERING_WINDOWS.md), #1274)
+- On macOS, a `Pty` opens although other processes open and close terminals at the same moment: the system could refuse it with "Device not configured" (#1115)
 
 ## [1.7.1] - 2026-12-26
 
