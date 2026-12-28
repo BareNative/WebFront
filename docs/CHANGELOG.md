@@ -19,6 +19,7 @@ these entries stays in the GitHub releases and the Git history.
 - The native rendering example measures its four modes on Windows (`--report --mode`), also on a monitor turned upright; at 120 Hz it displayed 120 frames a second in each ([campaign](NATIVE_RENDERING_WINDOWS.md#campaign-at-120-hz), #932)
 - `--change-screen` measures the native rendering example while its window visits another screen, on [Windows](NATIVE_RENDERING_WINDOWS.md#measuring-the-window), [macOS](NATIVE_RENDERING_MACOS.md#measuring-the-window) and [Linux](NATIVE_RENDERING_LINUX.md#between-two-screens), where it ran between a 60 Hz and a 120 Hz screen (#932)
 - The input latency of the three routing paths is measured on Windows too, to the composed desktop, with injected presses: under 1 ms to reach the engine without the page, 12 to 14 ms through a free page at p50 ([INPUT_ROUTING_MEASURE](INPUT_ROUTING_MEASURE.md#on-windows), #1265)
+- A windowless CEF view lends its images to a Metal engine on macOS (`Composition::uiTexture`, an IOSurface), tested on one Apple M2 ([shared images](NATIVE_RENDERING.md#shared-images-by-system-and-api), #1074)
 
 ### Changed
 
@@ -26,6 +27,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
+- CEF on macOS is no longer unloaded once `webfront::cef::initialize()` returns, nor loaded twice in some subprocesses, and a windowless view understands keys given by their Windows code only (#1074)
 - A file provider that may wait, the document root and the developer environment's published files among them, is opened and read off the server's thread: a slow disk no longer holds the bridge or the embedded resources. An application's own provider asks for it with `opensMayWait()` ([provider threads](HTTP_ASSETS.md#provider-threads), #1247)
 - `BundleInputsFresh` no longer advises to rebuild the bundles in an old Windows checkout whose files only have CRLF line endings: it names them and the command that restores them (#1275)
 - The native rendering example holds the pace asked for on Windows, where the steps of the system's timer lost up to a fifth of the frames at 120 Hz, and a minimized window no longer fails a frame of its measured run (#932)

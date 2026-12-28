@@ -353,7 +353,7 @@ WebFront enforces, on the side of C++.
 - Native windows require their platform event loop; WKWebView, WebKitGTK and CEF also require the main thread, while
   WebView2 runs on any thread that is not already MTA (`webfront::UIThread`). Hidden WKWebView tests
   require macOS 14+ and a WindowServer session. Automated CEF coverage is Linux/Xvfb;
-  Windows/macOS CEF deployment is not qualified. WebView2 needs its installed Evergreen runtime;
+  Windows/macOS CEF deployment is not qualified; the windowless view was tested on one Apple M2. WebView2 needs its installed Evergreen runtime;
   fixed-version runtime packaging and accessibility remain application work (`webfront_package()` detects the runtime,
   [distribution](DISTRIBUTION.md); checks and measured limits: [accessibility](ACCESSIBILITY.md)).
 - `WebView2Frontend::open()` releases the STA it initialized. When a window is closed while the runtime is still
