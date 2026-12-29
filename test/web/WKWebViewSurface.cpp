@@ -899,8 +899,11 @@ int command(bool covering = false) {
             cocoa::msg<void>(target, type == 1UL ? "mouseDown:" : type == 2UL ? "mouseUp:" : "mouseDragged:", event);
             window.pumpFor(100ms);
         };
-        if (covering)
+        if (covering) {
             cover(window);
+            if (!waitFor("document.visibilityState", "hidden"))
+                return "the page of a covered window does not find itself hidden";
+        }
         mouse(1UL, 100);
         mouse(6UL, 150);
         mouse(6UL, 200);
