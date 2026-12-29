@@ -359,15 +359,24 @@ jobs:
       # Three times a page of the browser suite waited for a request that the server never saw (#1115): the engine writes what its
       # network did. As a policy of the machine, since WebView2 ignores its environment variables in an elevated process, which a
       # hosted runner's is.
-      - name: Keep the network log of the browser suite
+      # Before version 161 the engine asks Windows for a random port and gives up when Windows refuses it, about once in 16,384
+      # connections (https://crbug.com/572515601, #1295): the tests do without that port. Remove the option at the warning below.
+      - name: Set the browser of the tests and keep the network log of its suite
         if: runner.os == 'Windows' && runner.environment == 'github-hosted'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force build/diagnostics | Out-Null
           $policy = 'HKLM:/SOFTWARE/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments'
+          $port = '--disable-features=TcpPortRandomizationWin'
           New-Item -Force $policy | Out-Null
+          New-ItemProperty -Force $policy -Name '*' -PropertyType String -Value $port | Out-Null
           New-ItemProperty -Force $policy -Name 'webtest.exe' -PropertyType String `
-            -Value "--log-net-log=$((Resolve-Path build/diagnostics).Path)\webview2-net-log.json" | Out-Null
+            -Value "$port --log-net-log=$((Resolve-Path build/diagnostics).Path)\webview2-net-log.json" | Out-Null
+          $versions = Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Directory -ErrorAction SilentlyContinue |
+            Where-Object Name -Match '^\d+(\.\d+){3}$' | ForEach-Object { [version]$_.Name }
+          if ($versions -and ($versions | Measure-Object Major -Maximum).Maximum -ge 161) {
+            Write-Host "::warning::WebView2 is at version 161 or later: remove $port from this step (#1295)."
+          }
       # A hosted runner has no GPU: the runtime of WebView2 comes with a Vulkan loader and a software device (SwiftShader), which the
       # tests that present in a window use instead of being skipped. The loader of an elevated process reads the drivers of the
       # registry only, so this is not done on a machine that is kept.
