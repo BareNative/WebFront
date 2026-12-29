@@ -394,3 +394,12 @@ shards, 155 s in the 32 `WebView2Surface` cases, 109 s in five `Automation*` cas
 `FrontendLifecycle` cases, 52 s in the thirteen cases of the consumers' Jasmine runner and of the driver, and the rest in single cases of
 1 to 20 s. Three of the automation cases then left the Windows and macOS jobs of such a pull request (72 s,
 `docs/TEST_TIERS.md`). A start of the WebView2 window takes 4 to 6 s on the hosted runner, which is most of a case that needs one.
+
+The job of that pull request took 7 min 29 s: 16 s to configure, 62 s to build with a warm compiler cache, 21 s of fast tests and
+317 s for the other tests. The programs that open a window share one CTest lock, since they share the display, the keyboard
+focus and the machine's time: the 114 cases that hold it took 304 s one after another, which is the length of the step, whatever
+the number of workers. Half of it is `WebView2Surface` (155 s); then `WebView2Lifecycle` (47 s), `CodeSandbox` (24 s) and the
+shared Jasmine suite (22 s). A second taken from a case of this chain is a second of the job; the automation and driver cases hold
+other locks and count in worker time only. Of the last 40 Windows jobs of pull requests that passed (to 29 December 2026), the
+median is 13.0 min and the shortest 7.5 min: most pull requests change the library, the build system or the workflow, and run more
+than this one.
