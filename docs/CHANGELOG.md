@@ -24,14 +24,18 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Changed
 
+- A page that gives up on H.264 says in its console at which image, after how long, and what its decoder held ([video](VIDEO.md#showing-it-in-the-page), #1295)
 - A pull request into `develop` runs the iOS and Android CI jobs only when it changes what they compile or run; a push to `develop` runs them all ([test tiers](TEST_TIERS.md#mobile-jobs), #966)
 - A pull request into `develop` that changes the bridge or the CEF frontend runs the CEF browser integration by itself, and the sanitizers when it changes the bridge, the server or the network, with no manual dispatch ([test tiers](TEST_TIERS.md#advanced-checks), #966)
 - A pull request into `develop` runs the automation session cases (`AutomationMcpWindow`, `AutomationStableMcp`, `AutomationConsumerWindow`, `AutomationSdkWindow`) on Linux only, unless it changes the automation, MCP or frontend headers; `AutomationMcpWatchdog` stays on the three systems ([test tiers](TEST_TIERS.md#what-one-system-is-enough-for), #966)
 - A pull request into `develop` that changes only documents runs the fast tier alone on Windows and macOS; Linux keeps its whole standard tier, with the checks that read the documents ([test tiers](TEST_TIERS.md#a-pull-request-of-documents-only), #966)
+- The MSVC code analysis of a pull request into `develop` runs in its own CI job, beside the Windows one, whose tests no longer wait 11 to 21 minutes for it ([study](BUILD_TIME_STUDY.md#windows-the-analysis-of-a-pull-request-1273), #966)
+- A pull request into `develop` compiles and tests Windows in two parallel CI jobs, by directory of the tests ([study](BUILD_TIME_STUDY.md#windows-a-pull-request-in-two-jobs-966), #966)
 - `webfront-wf` and `webfront_embed_project()` run developer environment 1.7.1 by default instead of 1.5.1: every page-side package is provided by name without `--environment sources`, and `wf embed --check` works ([packages](DEVELOPER_ENVIRONMENT.md#the-packages-wf-provides), #1222)
 
 ### Fixed
 
+- An application whose file provider always throws compiles again with Visual Studio 2022 when its warnings are errors: `HTTPServer.hpp` had unreachable code there (C4702, #1247)
 - On macOS, a discreet window (`ViewOptions::discreet`) stays drawn under a video that another application plays in full screen: its page was suspended there ([window visibility](WKWEBVIEW.md#window-visibility), #1295)
 - On macOS, the page of a hidden window (`visible = false`) no longer runs at the background priority of the system, where a busy machine could leave it unanswered for tens of seconds ([window visibility](WKWEBVIEW.md#window-visibility), #1295)
 - Several CEF programs of one directory build in parallel on Windows: each copied CEF's files there at the same time, and a build could fail with "Error copying directory" (#1073)

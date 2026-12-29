@@ -140,15 +140,19 @@ for variant in surface-over surface-beside texture-over texture-beside; do
     $adb shell input tap "${block%,*}" "${block#*,}" </dev/null
     await '@touches = 1'
 
+    # Frames submitted before the view was hidden, and counted as presented only when the GPU has finished them, may still arrive:
+    # as many as the engine has in flight, VulkanPresenter::Options::framesInFlight. An engine that went on drawing gives more in 2 s.
+    inflight=2
+
     # The view of the scene is hidden while the engine draws, and shown again; the page stays. A SurfaceView loses its surface and makes
     # another, a TextureView keeps the one it has: nothing is presented meanwhile in either.
     for _ in 1 2 3; do
         order hide
         await '@shown = no'
         shown=$(value presented)
-        sleep 1
+        sleep 2
         look
-        [ $(($(value presented) - shown)) -le 1 ] || fail "$(($(value presented) - shown)) frames were presented in a hidden view"
+        [ $(($(value presented) - shown)) -le $inflight ] || fail "$(($(value presented) - shown)) frames were presented in a hidden view"
         order show
         await '@shown = yes'
         shown=$(value presented)
@@ -163,7 +167,7 @@ for variant in surface-over surface-beside texture-over texture-beside; do
     shown=$(value presented)
     sleep 2
     look
-    [ $(($(value presented) - shown)) -le 1 ] || fail "$(($(value presented) - shown)) frames were presented in the background"
+    [ $(($(value presented) - shown)) -le $inflight ] || fail "$(($(value presented) - shown)) frames were presented in the background"
     $adb shell am start -n $activity --ez texture $texture --ez beside $beside </dev/null >/dev/null 2>&1
     await "@state = available -a @presented -gt $((shown + 5))"
     [ "$(value hellos)" = 1 ] && [ "$(value mounts)" = 1 ] || fail "the return from the background loaded or mounted the page again"

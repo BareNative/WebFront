@@ -129,12 +129,21 @@ class LifecycleWatchdog {
     bool                    finished = false;
     std::thread             worker;
 
+    static constexpr std::chrono::seconds step{10};  ///< Several times what a case takes: most end in 2 s.
+
 public:
     /// `report`: say what the browser does before the end; the probes of the watchdog itself have no browser to tell about.
     explicit LifecycleWatchdog(std::chrono::seconds timeout, bool report = true)
         : worker([this, timeout, report] {
               std::unique_lock lock{mutex};
-              if (!changed.wait_for(lock, timeout, [this] { return finished; })) {
+              const auto       started = std::chrono::steady_clock::now();
+              // A case that ends after a stall passes, without a word otherwise on where it waited.
+              for (auto told = step; told < timeout; told += step) {
+                  if (changed.wait_until(lock, started + told, [this] { return finished; }))
+                      return;
+                  std::cerr << "Lifecycle still at stage after " << told.count() << " s: " << stageName(lifecycleStage.load()) << std::endl;
+              }
+              if (!changed.wait_until(lock, started + timeout, [this] { return finished; })) {
                   std::cerr << "Lifecycle timeout at stage: " << stageName(lifecycleStage.load()) << std::endl;
                   if (report)
                       webfront::testdriver::stallReport();

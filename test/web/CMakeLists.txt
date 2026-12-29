@@ -1080,3 +1080,15 @@ foreach(_case IN LISTS _web_cases)
         set_property(TEST ${_case} APPEND PROPERTY LABELS one-system)
     endif()
 endforeach()
+
+# The cases of this directory, which a Windows pull request builds and runs in a job of their own (#966): it builds test/web/all,
+# so the programs that these cases start from another directory are part of it.
+if(_web_cases)
+    set_property(TEST ${_web_cases} APPEND PROPERTY LABELS web-programs)
+endif()
+add_custom_target(web_cases_other_programs ALL)
+foreach(_program forms_declaration mcp_declarations)
+    if(TARGET ${_program})
+        add_dependencies(web_cases_other_programs ${_program})
+    endif()
+endforeach()

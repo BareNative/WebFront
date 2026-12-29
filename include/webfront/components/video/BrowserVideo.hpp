@@ -26,7 +26,8 @@ namespace webfront::video {
  *
  * `webFrontVideo.painter(canvas)` gives `await painter.accepts()`, whether this page can decode H.264, and
  * `await painter.draw(bytes, keyframe)`, which resolves true once the image is on the canvas. A decoder that fails
- * makes draw() resolve false and accepts() false from then on: the page then asks the host for pixels. */
+ * makes draw() resolve false and accepts() false from then on: the page then asks the host for pixels. The console says
+ * which image failed, after how long, and what the decoder held then. */
 inline constexpr std::string_view pageScript = R"js(
 (() => {
     if (globalThis.webFrontVideo) return;
@@ -39,7 +40,7 @@ inline constexpr std::string_view pageScript = R"js(
     };
     globalThis.webFrontVideo = {
         painter(canvas) {
-            let decoder = null, waiting = null, broken = false, timestamp = 0;
+            let decoder = null, waiting = null, broken = false, timestamp = 0, given = 0;
             const supported = typeof VideoDecoder === "function"
                 ? VideoDecoder.isConfigSupported({codec: "avc1.42e028"}).then(answer => answer.supported === true, () => false)
                 : Promise.resolve(false);
@@ -49,12 +50,16 @@ inline constexpr std::string_view pageScript = R"js(
                 if (pending) { clearTimeout(pending.timer); pending[settle](value); }
             };
             const open = () => new VideoDecoder({
-                output: frame => waiting && frame.timestamp === waiting.timestamp ? give("resolve", frame) : frame.close(),
+                output: frame => {
+                    ++given;
+                    if (waiting && frame.timestamp === waiting.timestamp) give("resolve", frame);
+                    else frame.close();
+                },
                 error: error => give("reject", error)
             });
             const decode = (bytes, keyframe) => new Promise((resolve, reject) => {
                 const timer = setTimeout(() => give("reject", new Error("The decoder gave no image")), 5000);
-                waiting = {timestamp: ++timestamp, resolve, reject, timer};
+                waiting = {timestamp, resolve, reject, timer};
                 try {
                     decoder.decode(new EncodedVideoChunk({type: keyframe ? "key" : "delta", timestamp, data: bytes}));
                 } catch (error) { give("reject", error); }
@@ -63,6 +68,8 @@ inline constexpr std::string_view pageScript = R"js(
                 async accepts() { return !broken && await supported; },
                 async draw(bytes, keyframe) {
                     if (broken) return false;
+                    const start = performance.now();
+                    ++timestamp;
                     try {
                         if (keyframe) {
                             decoder ??= open();
@@ -75,7 +82,11 @@ inline constexpr std::string_view pageScript = R"js(
                         frame.close();
                         return true;
                     } catch (error) {
-                        console.warn("H.264 decoding failed, asking for pixels:", error);
+                        // Before the decoder is closed. A time well over the limit is a page that was held, not a slow decoder.
+                        const held = decoder ? `decoder ${decoder.state}, ${decoder.decodeQueueSize} in its queue` : "no decoder";
+                        console.warn("H.264 decoding failed, asking for pixels:", error, `(image ${timestamp}, ` +
+                            `${keyframe ? "keyframe" : "delta"} of ${bytes.length} bytes, after ${Math.round(performance.now() - start)} ms; ` +
+                            `${held}, ${given} given before)`);
                         broken = true;
                         if (decoder && decoder.state !== "closed") decoder.close();
                         return false;
