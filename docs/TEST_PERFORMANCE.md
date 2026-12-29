@@ -159,6 +159,38 @@ left out:
 Durations and coverage per file are not in this table: the JUnit reports of a run give the durations, and the coverage
 capture runs on Linux only.
 
+## Inventory of the cases (#966)
+
+The cases of one pull request that ran everything (it changed the workflow; run 52499026044), by family: how many on Linux,
+Windows and macOS, what they prove, and the worker time of each system in seconds. One run, not a median: the same family varies
+by a factor of two or more from a run to the next on a hosted runner (the Windows lifecycle cases: 47 s in run 52406777053, 144 s
+here). "On a pull request" is what an ordinary pull request into `develop` runs (`docs/TEST_TIERS.md`); a push to `develop` runs
+every row on the three systems.
+
+| Family | Cases | What it proves | Linux | Windows | macOS | On a pull request |
+| --- | --- | --- | --- | --- | --- | --- |
+| Unit shards and fast tier | 4 shards | The library over deterministic doubles; scripts of the repository that answer in seconds | 93 | 70 | 73 | Everywhere |
+| `WebFront<Engine>Integration` | 1, 1, 1 | The shared Jasmine suite of the bridge in the native engine | 88 | 33 | 41 | Everywhere |
+| `<Engine>Lifecycle-*`, `FrontendLifecycle*`, `FrontendSelection` | 23, 49, 60 | Start, close, dialogs, files, services and failures of the window of a frontend, one process a mode | 45 | 144 | 223 | Everywhere |
+| `<Engine>Surface*`, `WebKitGTKNativeRendering*`, `WebKitGTKAdapter*`, direct view, shared images, transport contracts, start-up time | 72, 35, 30 | The native rendering contract of ADR-031 on a real window (surface, overlay, inputs, measures) and what is particular to an engine | 328 | 161 | 187 | Everywhere |
+| `SceneWindow*`, `NativeSceneStage*`, `VulkanPresenter*`, `MetalPresenter*` | 22, 17, 18 | The common window of ADR-034 and the presenters, over the adapters | 27 | 30 | 42 | Everywhere |
+| `DeveloperBrowserIntegration*` | 7 | The developer journey in a browser, in parts | 362 | 186 | 159 | The first part and the terminal everywhere; the other parts on Linux (`one-system`) |
+| `AutomationMcpWindow`, `AutomationMcpWatchdog`, `AutomationStableMcp`, `AutomationConsumerWindow` | 4 | The session of an agent with the application, and its watchdog | 176 | 153 | 118 | The watchdog everywhere; the sessions on Linux (`one-system`) |
+| `SelfBuild*` | 12 | The environment builds itself with `wf`, byte for byte | 172 | 64 | 99 | `SelfBuildSite*` and the permissions case on Linux (`one-system`); the rest everywhere |
+| `WfDriver*` | 15 | Status, output and time limit of the driver | 120 | 82 | 105 | The cases that end a window everywhere; the others on Linux (`one-system`) |
+| `Journey*`, `StoreStarter*` | 18 | A project from `wf create` to its embedded build | 138 | 85 | 161 | Linux (`one-system`) |
+| `ConsumerJasmine*` | 18 | The Jasmine runner of a consuming application | 49 | 57 | 90 | The runs an engine carries out everywhere; reports and refusals on Linux (`one-system`) |
+| `Embed*`, `AddSubdirectoryNativeConsumer`, `FrontendConsumerConfiguration`, `NativeAutodetectReconfiguration`, `ApplicationPackageConfiguration`, `InstalledPackageLayout`, `WebFrontDistribution`, the packages | 21 | WebFront configured, built or packaged from another project | 220 | 405 | 568 | When the build system changes (`configuration`), or on Linux (`one-system`) |
+| `McpExposeRejects*`, `McpValuesRejects*` | 5, 0, 0 | Exposures the compiler must refuse | 106 | 0 | 0 | Linux |
+| `McpReferenceHost*`, `CodeSandbox*`, `CodeModeReplay`, `CodeViewProcessLoss`, `McpViewRefusals` | 8, 9, 9 | MCP Apps in the reference host; the sandbox of an agent's script, engine by engine | 59 | 62 | 81 | The reference host on Linux (`one-system`); the sandbox everywhere |
+| `HostLoop*`, `ImageStream*`, `MultiInstance*` | 10 | The examples that keep their own loop, stream images, or run twice | 33 | 29 | 48 | Everywhere |
+| `WebSuiteInstall`, `TestRegistry`, `DirectSuiteBuild`, `DeveloperSpecs`, `DeveloperFixtures` | 5, 4, 4 | The fixtures of the suites and the specs of the environment | 87 | 46 | 79 | The fixtures everywhere; `DeveloperSpecs` on Linux (`one-system`) |
+| Every other case | 52, 30, 33 | Mostly the repository: layout, headers, documentation, versions, pins, freshness of the embedded assets | 88 | 52 | 68 | The `repository` cases on Linux; the others everywhere |
+
+The overlaps found and removed are in the next section. Two remain on purpose: the lifecycle of a window is checked by each
+engine's own program and by `FrontendLifecycle`, which proves the contract over a frontend that fails on demand; and an input that
+reaches the page is checked by the surface of each engine and by the common window, which is another path to the same adapter.
+
 ## Cases removed, merged or moved (#966)
 
 No contract goes without a test: each case that left a pull request names what keeps its contract.
