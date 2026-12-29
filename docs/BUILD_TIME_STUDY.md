@@ -387,3 +387,10 @@ Shortening the suite further means removing worker time; the largest cases on Li
 
 `FrontendConsumerConfiguration` and `AddSubdirectoryNativeConsumer` (about 65 s each on Windows) configure and build separate
 projects on purpose, each proving another option set from a clean state; they are off the chain.
+
+After #966, an ordinary pull request (one that changes neither the build system, the workflow nor the developer environment)
+spent 618 s of worker time in its Windows job (run 52406777053, 200 cases, 7 min 29 s of job): 79 s in the fast tier and the unit
+shards, 155 s in the 32 `WebView2Surface` cases, 109 s in five `Automation*` cases, 47 s in the 47 `WebView2Lifecycle` and
+`FrontendLifecycle` cases, 52 s in the thirteen cases of the consumers' Jasmine runner and of the driver, and the rest in single cases of
+1 to 20 s. Three of the automation cases then left the Windows and macOS jobs of such a pull request (72 s,
+`docs/TEST_TIERS.md`). A start of the WebView2 window takes 4 to 6 s on the hosted runner, which is most of a case that needs one.
