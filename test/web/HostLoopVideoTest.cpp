@@ -287,6 +287,10 @@ int main(int argc, char** argv) {
             passed = passed && video;
         if (expected == "pixels")
             passed = passed && !video;
+        // A page that tried to decode and gave up says at which image, after how long, and what the decoder held.
+        if (mode == "broken" && shown.find("H.264 decoding failed") != std::string::npos)
+            for (const std::string_view said : {"(image ", " of 36 bytes, after ", " ms; decoder ", " in its queue, ", " given before)"})
+                passed = passed && shown.find(said) != std::string::npos;
         return passed ? 0 : 1;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
