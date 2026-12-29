@@ -92,6 +92,9 @@ touches (`ctest -R <name>`) are enough; the complete suite runs before the work 
 
 ## What the desktop jobs compile
 
+On Windows, a pull request into `develop` has two desktop jobs: `unit` for `test/unit` and the checks of the root, `web` for `test/web`
+(label `web-programs`). Together they run what one job runs elsewhere ([study](BUILD_TIME_STUDY.md#windows-a-pull-request-in-two-jobs-966)).
+
 A pull request into `develop` builds the library, the tests and the test applications, with the MSVC code analysis (`/analyze`)
 off and without the examples (`WEBFRONT_MSVC_ANALYZE=OFF`, `WEBFRONT_BUILD_EXAMPLES=OFF`): about 22 % and 190 s of compiler
 time on Windows (docs/BUILD_TIME_STUDY.md). The advanced checks below turn both on again, so a warning that only the analysis
@@ -118,7 +121,7 @@ checks always run them. They are off by default: `-DWEBFRONT_TEST_REPRODUCIBILIT
 ## Time budgets
 
 `test/tools/case-budgets.json` gives the longest time a case may take: 45 s, except for the cases it lists with the reason
-that makes them long, and a total worker time per system. Each limit is about 1.5 times the longest duration seen in 84
+that makes them long, and a total worker time per system, and per job on Windows. Each limit is about 1.5 times the longest duration seen in 84
 desktop jobs of December 2026 (32 on Linux, 30 on Windows, 22 on macOS), so that a slow runner passes and a case that grew does
 not. A pull request into `develop` fails when it goes over (`CiTimings.py --budget`). Make the case shorter before raising its
 limit; a new exception says why it cannot be. The summary of each job lists its ten slowest cases.
