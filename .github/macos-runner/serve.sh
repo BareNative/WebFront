@@ -4,9 +4,10 @@
 # other and keeps the Mac awake meanwhile. A job that cannot be served yet only keeps it awake on mains power.
 # Written for the bash 3.2 of macOS. Needs gh, logged in with admin rights on the repository.
 #
-# The Mac serves its owner only: the pull requests they opened, whose last push and whose every commit are theirs. Who reviews
-# or merges them does not matter. The repository is public, so no runner stays registered: one is made for one job, under a
-# label nobody can guess, and refuses on arrival any job of another run.
+# The Mac serves its owner only: the pull requests they opened, whose last push and whose every commit are theirs, then what they
+# pushed or merged into develop, while it is its last commit. Who reviews or merges a pull request does not matter. The
+# repository is public, so no runner stays registered: one is made for one job, under a label nobody can guess, and refuses on
+# arrival any job of another run.
 set -uo pipefail
 
 repo="${WEBFRONT_RUNNER_REPO:?the repository, owner/name}"
@@ -136,6 +137,7 @@ display_pid=""
 stop_runner() {   # stop_runner <process group>
     local i
     [ -n "$1" ] && pgrep -g "$1" -f "$here/runner|run\.sh" >/dev/null || return 0
+    log "stopping the runner of process group $1"
     kill -- "-$1" 2>/dev/null
     wait "$1" 2>/dev/null
     for i in $(seq 1 30); do
@@ -153,7 +155,9 @@ finish() {
     stop_runner "${runner_pid:-$group}"
     runner_pid=""
     release   # only once the runner is gone: another repository may then start a job
-    if give_back "$run"; then
+    if [ "$runner" = served ]; then
+        withdraw "$run" && rm -f "$state"
+    elif give_back "$run"; then
         [ "$runner" != - ] && gh api -X DELETE "$api/runners/$runner" >/dev/null 2>&1   # gone by itself after its job
         rm -f "$state"
     fi
@@ -177,12 +181,13 @@ install_runner() {
     echo "$file" >"$here/runner/.archive"
 }
 
-# The two checks below answer 0 for yes, 1 for no, and 2 when GitHub did not answer: only a no is remembered.
+# The checks below answer 0 for yes, 1 for no, and 2 when GitHub did not answer: only a no is remembered.
 
 # Whether the workflow a run uses reads the variable. For a pull request it is the one of the merge with its base.
-reads_variable() {   # reads_variable <pull request>
-    local text
-    text="$(gh api "repos/$repo/contents/.github/workflows/$workflow?ref=refs/pull/$1/merge" -H "Accept: application/vnd.github.raw" 2>/dev/null)" || return 2
+reads_variable() {   # reads_variable <pull request, or develop> <commit>
+    local text ref="refs/pull/$1/merge"
+    [ "$1" != develop ] || ref="$2"
+    text="$(gh api "repos/$repo/contents/.github/workflows/$workflow?ref=$ref" -H "Accept: application/vnd.github.raw" 2>/dev/null)" || return 2
     grep -q "$variable" <<<"$text"
 }
 
@@ -198,6 +203,17 @@ is_owners() {   # is_owners <pull request> <commit>
         own="$(gh api "repos/$repo/compare/develop...$ref" --jq "([.commits[] | select(.author.login == \"$owner\")] | length) == .total_commits")" || return 2
         [ "$own" = true ] || return 1
     done
+}
+
+# Whether a commit is the last one of develop: what a push there builds is then in develop, and no newer run replaces it.
+heads_develop() {   # heads_develop <commit>
+    local head
+    head="$(gh api "repos/$repo/branches/develop" --jq .commit.sha 2>/dev/null)" || return 2
+    [ "$head" = "$1" ]
+}
+
+may_serve() {   # may_serve <pull request, or develop> <commit>
+    if [ "$1" = develop ]; then heads_develop "$2"; else is_owners "$1" "$2"; fi
 }
 
 forget() { gh api "$api/runs/$1" --jq '"\(.id)/\(.run_attempt)"' >>"$skipped"; }
@@ -223,7 +239,10 @@ HOOK
     # sandbox: it runs as the user, and is trusted because its code is theirs. Its PATH holds the system and the tools that
     # install.sh linked, not Homebrew's: the jobs check that no Node.js is reachable.
     mkdir -p "$here/home"
-    rm -rf "$here/runner/_work/WebFront" "$here/runner/_diag"
+    # The logs of the runner before this one are kept: they say why it left.
+    rm -rf "$here/runner/_work/WebFront" "$here/previous"
+    mkdir -p "$here/previous"
+    mv "$here/runner/_diag" "$here/runner.log" "$here/previous/" 2>/dev/null
     rm -f "$here/runner/.runner" "$here/runner/.credentials" "$here/runner/.credentials_rsaparams"
     # WEBFRONT_TEST_DISCREET_WINDOWS: the person at this Mac neither sees the windows of the tests nor loses the keyboard to them.
     # The windows the jobs open are only drawn on a display that is on. The runner itself needs nothing: the Mac is already held.
@@ -246,27 +265,46 @@ stop_display() {
 }
 
 # Waits until the runner has served its job and left. It is stopped when, for two looks a minute apart, no job waits for it
-# any more: one cancelled before it arrived would leave it waiting for ever.
+# any more: one cancelled before it arrived would leave it waiting for ever. A look that GitHub did not answer says nothing.
 wait_runner() {   # wait_runner <run> <label>
-    local ticks=0 idle=0
+    local ticks=0 idle=0 open
     while kill -0 "$runner_pid" 2>/dev/null; do
         sleep 5
         ticks=$((ticks + 1))
         [ $((ticks % 12)) = 0 ] || continue
-        if [ "$(labelled "$1" "$2" open)" = 0 ]; then idle=$((idle + 1)); else idle=0; fi
-        [ "$idle" -lt 2 ] || kill -- "-$runner_pid" 2>/dev/null
+        open="$(labelled "$1" "$2" open)" || continue
+        if [ "$open" = 0 ]; then idle=$((idle + 1)); else idle=0; fi
+        [ "$idle" -ge 2 ] || continue
+        log "run $1: no job waits for its runner any more, stopping it"
+        kill -- "-$runner_pid" 2>/dev/null
     done
     runner_pid=""
     stop_display
 }
 
-# Jobs of the run that carry the label: all of them, or those not completed.
+# Jobs of the run that carry the label: all of them, or those not completed. Answers 2, and writes nothing, when GitHub did not
+# answer: that is not the same as no job.
 labelled() {   # labelled <run> <label> [open]
-    macos_jobs "$1" | awk -v l="$2" -v open="${3:-}" '$4 == l && (open == "" || $2 != "completed")' | grep -c .
+    local jobs
+    jobs="$(macos_jobs "$1")" || return 2
+    awk -v l="$2" -v open="${3:-}" '$4 == l && (open == "" || $2 != "completed") { n++ } END { print n + 0 }' <<<"$jobs"
+}
+
+# Jobs still to serve: those not completed and, while the run goes on, those expected that GitHub has not listed yet. One that
+# is skipped is never listed with the label: the end of the run settles it. Answers 2 when GitHub did not answer.
+remaining() {   # remaining <run> <label> <expected>
+    local jobs open all status
+    jobs="$(macos_jobs "$1")" || return 2   # both counts from one answer: a job may appear between two
+    read -r open all <<<"$(awk -v l="$2" '$4 == l { all++; if ($2 != "completed") open++ } END { print open + 0, all + 0 }' <<<"$jobs")"
+    if [ "$all" -lt "$3" ]; then
+        status="$(gh api "$api/runs/$1" --jq .status)" || return 2
+        [ "$status" = completed ] || open=$((open + $3 - all))
+    fi
+    echo "$open"
 }
 
 serve() {   # serve <run>
-    local run="$1" label number i left
+    local run="$1" label number i expected left now
     label="$prefix$(uuidgen | tr '[:upper:]' '[:lower:]')"
     install_runner || return 1
     choose "$run"
@@ -285,33 +323,39 @@ serve() {   # serve <run>
     [ "$restarted" != 0 ] || { log "run $run: nothing to start again"; return 1; }
     for i in $(seq 1 60); do
         sleep 5
-        [ "$(labelled "$run" "$label")" -ge "$restarted" ] && break
+        now="$(labelled "$run" "$label")" && [ "$now" -ge "$restarted" ] && break
         kill -0 "$runner_pid" 2>/dev/null || break
     done
-    left="$(labelled "$run" "$label")"
     withdraw "$run"   # read once: a later manual rerun asks for a hosted runner again
-    if [ "$left" -lt "$restarted" ] && kill -0 "$runner_pid" 2>/dev/null; then
+    if [ -z "$now" ]; then
+        log "run $run: GitHub does not answer, its runner is left to its job"
+    elif [ "$now" -lt "$restarted" ] && kill -0 "$runner_pid" 2>/dev/null; then
         log "run $run: its workflow does not ask for this runner"
         forget "$run"
         return 1
     fi
 
+    # Seen all at once, they are only waited for to their end; otherwise one may still be to come.
+    if [ "${now:-0}" -ge "$restarted" ]; then expected=0; left="$now"; else expected="$restarted"; left="$restarted"; fi
     number=1
     while true; do
         wait_runner "$run" "$label"
         for i in 1 2 3 4 5 6; do
             sleep 5
-            [ "$(labelled "$run" "$label" open)" -lt "$left" ] && break
+            now="$(remaining "$run" "$label" "$expected")" && [ "$now" -lt "$left" ] && break
         done
-        [ "$(labelled "$run" "$label" open)" -lt "$left" ] || { log "run $run: the runner stopped before the end of its job"; return 1; }
-        left="$(labelled "$run" "$label" open)"
+        # The state stays until finish() can ask GitHub what is left, now or at the next start.
+        [ -n "$now" ] || { log "run $run: the runner left and GitHub does not answer"; return 1; }
+        [ "$now" -lt "$left" ] || { log "run $run: the runner stopped before the end of its job"; return 1; }
+        left="$now"
         [ "$left" != 0 ] || break
         number=$((number + 1))
         start_runner "$run" "$label" "$number" || return 1
     done
-    # Served to their end, whatever the result: nothing is left for finish() to repair.
+    # Served to their end, whatever the result: finish() starts none of them again. It only withdraws a variable that an outage kept.
     log "run $run: done on this Mac"
-    rm -f "$state"
+    echo "$run served" >"$state"
+    withdraw "$run" && rm -f "$state"
     release
     served=1
 }
@@ -368,22 +412,24 @@ choose() {   # choose <run>
 # Writes in "chosen" the run to serve, and nothing when none can be now. Answers 0 when jobs of the owner wait, 1 when none
 # do, 2 when GitHub did not answer. A run that failed is looked at for a day: GitHub may have given up while the Mac slept.
 look() {
-    local waiting=1 status run attempt pull commit
+    local waiting=1 status run attempt source commit
     : >"$here/chosen"
     for status in queued in_progress failure; do
         gh api "$api/workflows/$workflow/runs?status=$status&per_page=100" --jq ".workflow_runs[]
-            | select(.head_repository.full_name == \"$repo\" and .event == \"pull_request\" and .actor.login == \"$owner\")
+            | select(.head_repository.full_name == \"$repo\" and .actor.login == \"$owner\")
+            | (if .event == \"pull_request\" then .pull_requests[0].number elif .event == \"push\" and .head_branch == \"develop\" then \"develop\" else null end) as \$source
+            | select(\$source)
             | select(.status != \"completed\" or (now - (.run_started_at | fromdate)) < 86400)
-            | select(.pull_requests[0]) | \"\(.run_started_at) \(.id) \(.run_attempt) \(.pull_requests[0].number) \(.head_sha)\"" || return 2
+            | \"\(if \$source == \"develop\" then 0 else 1 end) \(.run_started_at) \(.id) \(.run_attempt) \(\$source) \(.head_sha)\"" || return 2
     done >"$here/runs"
-    while read -r _ run attempt pull commit; do
+    while read -r _ _ run attempt source commit; do
         grep -qx "$run/$attempt" "$skipped" 2>/dev/null && continue
         choose "$run"
         case "$choice" in
             never) echo "$run/$attempt" >>"$skipped"; continue ;;
             unknown) continue ;;
         esac
-        is_owners "$pull" "$commit" && reads_variable "$pull"
+        may_serve "$source" "$commit" && reads_variable "$source" "$commit"
         case $? in
             0) waiting=0 ;;
             1) echo "$run/$attempt" >>"$skipped"; continue ;;
@@ -392,7 +438,7 @@ look() {
         [ "$choice" = ready ] || continue
         echo "$run" >"$here/chosen"
         break
-    done < <(sort -r "$here/runs")   # the latest first: it is the one its author is working on
+    done < <(sort -r "$here/runs")   # the pull requests before develop, the latest first: it is the one its author is working on
     return $waiting
 }
 

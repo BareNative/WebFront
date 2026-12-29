@@ -1,6 +1,6 @@
 # Projects and products using WebFront
 
-State on 2026-12-27, from public sources only. A project is listed when its build takes WebFront; one that only mentions
+State on 2026-12-29, from public sources only. A project is listed when its build takes WebFront; one that only mentions
 it is not. Being listed says nothing about the maturity of the project, nor that WebFront's maintainers support it.
 
 ## Projects
@@ -25,6 +25,7 @@ no released commercial product.
 
 - **Mentions without a build dependency:** [MduX](https://github.com/Compliatory/MduX) (conventions taken from WebFront),
   [mddlog](https://github.com/Compliatory/mddlog) (a library WebFront can use, not the reverse),
+  [cppmcache](https://github.com/ambroise-leclerc/cppmcache) (a compiler cache that builds WebFront to measure itself),
   [kagami](https://github.com/carrotciallo/kagami) (a design document cites a WebFront pull request), and indexes such as
   [llmref](https://github.com/reclear-io/llmref) (a copy of the documentation for coding tools).
 - **Namesakes:** classes or projects called `WebFront` that have nothing to do with this library, for example in

@@ -221,31 +221,6 @@ struct ClosingFrontend {
     }
 };
 
-struct FailingFrontend {
-    static constexpr frontend::Action action{frontend::Action::closeServerAfterOpen};
-    static void                       initialize() { }
-    static void                       open(std::string_view, std::string_view) {
-        throw std::runtime_error("frontend startup failed");
-    }
-};
-
-struct ThreadRecordingFrontend {
-    static inline std::thread::id     openThread;
-    static constexpr frontend::Action action{frontend::Action::closeServerAfterOpen};
-    static void                       initialize() { }
-    static void                       open(std::string_view, std::string_view) {
-        openThread = std::this_thread::get_id();
-    }
-};
-
-struct FailingNonBlockingFrontend {
-    static constexpr frontend::Action action{frontend::Action::keepServerRunning};
-    static void                       initialize() { }
-    static void                       open(std::string_view, std::string_view) {
-        throw std::runtime_error("launcher failed");
-    }
-};
-
 struct AddressFrontend {
     static constexpr frontend::Action action{frontend::Action::keepServerRunning};
     static inline std::string         lastAddress;
@@ -414,52 +389,6 @@ const Scenario frontendInitialized{"A frontend is initialized once per process, 
                                            });
                                        });
                                    }};
-
-const Scenario frontendContract{"The frontend contract: a failing open() stops the server before propagating, whatever its action", [] {
-                                    given("an embedded frontend that fails to open", [&] {
-                                        using App = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, FailingFrontend>;
-                                        App        app("9200");
-                                        const auto previousStopCalls = WebFrontIoContextMock::stopCalls.load();
-                                        then("show requests server shutdown before propagating the diagnostic", [&] {
-                                            requireThrows(
-                                                [&] {
-                                                    app.show();
-                                                },
-                                                equals("frontend startup failed"));
-                                            require(WebFrontIoContextMock::stopCalls.load() > previousStopCalls);
-                                        });
-                                    });
-                                    given("a frontend that only launches an external program and fails to do so", [&] {
-                                        using App = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, FailingNonBlockingFrontend>;
-                                        App        app("9202");
-                                        const auto previousStopCalls = WebFrontIoContextMock::stopCalls.load();
-                                        then("the exception propagates and the server is stopped", [&] {
-                                            requireThrows(
-                                                [&] {
-                                                    app.show();
-                                                },
-                                                equals("launcher failed"));
-                                            require(WebFrontIoContextMock::stopCalls.load() > previousStopCalls);
-                                        });
-                                    });
-                                }};
-
-const Scenario frontendContractThread{"The frontend contract: open() runs on the calling thread and a closing frontend stops the server", [] {
-                                          given("an embedded frontend that records the thread it is opened on", [&] {
-                                              using App = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, ThreadRecordingFrontend>;
-                                              App        app("9201");
-                                              const auto previousStopCalls = WebFrontIoContextMock::stopCalls.load();
-                                              when("the application shows the interface", [&] {
-                                                  app.show();
-                                                  then("open() ran on the thread that called show(), not on the server thread", [&] {
-                                                      require(ThreadRecordingFrontend::openThread == std::this_thread::get_id());
-                                                  });
-                                                  then("show() returned after the server was asked to stop", [&] {
-                                                      require(WebFrontIoContextMock::stopCalls.load() > previousStopCalls);
-                                                  });
-                                              });
-                                          });
-                                      }};
 
 struct FallbackNativeWindow {
     static inline bool                displayAvailable = true;

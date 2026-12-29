@@ -234,6 +234,20 @@ const Scenario singleCommand{"A single-command watchdog has a separate budget af
                                          parseDriver({"--command-timeout", "bad", "list"});
                                      });
                                  });
+                                 given("an option whose value is refused", [&] {
+                                     const auto refusal = [](const std::vector<std::string>& line) -> std::string {
+                                         try {
+                                             parseDriver(line);
+                                         } catch (const webfront::testdriver::UsageError& error) {
+                                             return error.what();
+                                         }
+                                         return {};
+                                     };
+                                     then("the usage error names the option, before any engine starts", [&] {
+                                         requireEqual(refusal({"--timeout", "abc", "list"}), std::string{"--timeout expects whole seconds"});
+                                         require(refusal({"--manifest-dir", "../outside", "list"}).starts_with("--manifest-dir expects a relative"));
+                                     });
+                                 });
                              }};
 
 const Scenario severalCommands{"The driver splits the commands of one session", [] {

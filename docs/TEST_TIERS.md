@@ -6,7 +6,7 @@ to the standard tier.
 | Tier | Label | Content | When it runs |
 | --- | --- | --- | --- |
 | Fast | `fast` | C++ unit tests (`include/webfront/testing/Bdd.hpp`) and the Python tool tests; no browser, no nested build | Locally on demand, and as the first test step of every Linux/Windows/macOS desktop job |
-| Standard | none, or `web-integration` | Everything but the portability tests: unit tests, real-browser integration, `wf` commands, embedded builds, the iOS simulator jobs `ios-simulator` (`test/mobile/`, docs/IOS.md) and `ios-life` (the iOS examples, Game of Life included) and the Android emulator jobs `android-emulator` (`test/mobile/`, docs/CROSS_COMPILING.md), `android-direct-view` (a real application, docs/ANDROID.md) and `android-life` (the Game of Life example, then the shared Jasmine specs over the direct view) | Every pull request and every push to `develop` or `master` |
+| Standard | none, or `web-integration` | Everything but the portability tests: unit tests, real-browser integration, `wf` commands, embedded builds, the iOS simulator jobs `ios-simulator` (`test/mobile/`, docs/IOS.md) and `ios-life` (the iOS examples, Game of Life included) and the Android emulator jobs `android-emulator` (`test/mobile/`, docs/CROSS_COMPILING.md), `android-direct-view` (a real application, docs/ANDROID.md) and `android-life` (the Game of Life example, then the shared Jasmine specs over the direct view) | Every pull request and every push to `develop` or `master`; the mobile jobs on a pull request into `develop` that changes [what they compile](#mobile-jobs) |
 | Portability | `portability` | The library consumed from another project: `AddSubdirectoryConsumer`, `BddConsumer`, `InstalledPackageConsumer`, the iOS consumer `ios-consumer`, the Android consumer `android-consumer` and the riscv64 scenarios `riscv64-qemu` | Weekly, and on every pull request into `master` |
 
 ```sh
@@ -148,10 +148,13 @@ label `repository` (`ctest -N -L repository`): their verdict does not depend on 
 The developer environment is the same scripts on Linux, Windows and macOS. The cases that check it, and not the system under it,
 carry the label `one-system` (`ctest -N -L one-system`, which also lists the steps their fixtures need): the `Journey*` and
 `StoreStarter*` cases, the parts `scripts`, `typescript`, `jasmine`, `workspace` and `hot` of the developer journey, the
-packages, the site, the reference host of MCP Apps, the driver's refusals, `AddSubdirectoryNativeConsumer`, and
+packages, the site, the reference host of MCP Apps, the driver's refusals and what it reports of `wf test` (`WfDriverInstall`,
+`WfDriverTestFails`, `WfDriverTestStage`), the reports of the consumers' Jasmine runner that no engine shapes (an empty or broken
+suite, the bounded report, the diagnostics, the refusals of a native program), `AddSubdirectoryNativeConsumer`, and
 `WebFrontDistribution`, whose subject is the sandbox of WebKitGTK. In 26 Windows
 jobs of pull requests, before `WebFrontDistribution` joined them, they took 440 s of the 1437 s of worker time, and 454 s of 1510 s in
 19 macOS jobs (medians).
+The driver and Jasmine cases joined them later: 72 s of worker time in one Windows job (run 52355848796).
 
 A pull request into `develop` runs them in the Linux job, and on Windows and macOS only when it changes one of their inputs: the
 scripts and the starters (`js/`, `examples/life/`), their specs and fixtures, the C++ side of the developer environment and of the
@@ -159,7 +162,26 @@ PTY, the build system, the lines that declare them in `test/web/CMakeLists.txt` 
 fault that only Windows shows in a journey, from a change outside these inputs, appears after the merge.
 
 Windows and macOS always keep the unit tests, the shared Jasmine suite in the native engine, the lifecycle and the surfaces of the
-frontend, the first part of the developer journey and its terminal, and the driver cases that end a window.
+frontend, the first part of the developer journey and its terminal, the driver cases that end a window, and the runs of the
+consumers' Jasmine runner that an engine carries out: a passing suite, Unicode names, a window that closes or hangs, a capture,
+the file services and a native program.
+
+## Mobile jobs
+
+The five mobile jobs take 40 to 90 minutes of runner time, two of them on macOS runners that a run often waits for. A pull
+request into `develop` runs them according to what it changes (`.github/scripts/pull-request-jobs.cmake`, checked by the case
+`PullRequestJobs`):
+
+| Jobs | When the pull request changes |
+| --- | --- |
+| `ios-simulator`, `ios-life` | iOS code: a file named for it (UIKit, Swift, the simulator), code that only iOS compiles, a header that the UIKit frontend includes directly, the example's Metal engine of its scene test |
+| `android-direct-view`, `android-life` | Android code, by the same rules (Android, Gradle, the emulator; the example's Vulkan engine) |
+| both systems | An input of both: the root `CMakeLists.txt`, the toolchains, the files that pin the dependencies, `js/core/`, `js/regions/`, `examples/life/`, the shared specs, `test/mobile/`, the sources and CMake scripts that a file of `test/mobile/` names, the headers of the unit tests, `Platform.hpp`, the transport of the direct views (`weblink/ChannelTransport.hpp`, `Transport.hpp`), the workflow |
+| `android-emulator` | Any of the above for Android, or any other header of the library that is not named for a desktop engine: the unit scenarios on the emulator are the cheapest proof that the library still compiles and runs on a phone |
+
+A document never counts. A pull request that changes only desktop code, tests or tools runs no mobile job. A push to `develop`,
+the weekly run and the full tier run the five jobs, so what only a phone shows in a change outside these inputs appears after
+the merge; the macOS desktop job has compiled the common headers with the compiler and the standard library of iOS before it.
 
 ## Coverage and installer
 
@@ -194,6 +216,17 @@ dispatch with `repeat_desktop_tests`:
 - the `cef-arm64` job (#524): the `web-integration` suite under CEF `linuxarm64` (GCC 13, Xvfb) on `ubuntu-24.04-arm`, weekly and on demand with `cef_arm64=true`, not on pull requests; it fails if the CEF library is not aarch64;
 - the `webkitgtk-arm64` job (#524): the same suite through the WebKitGTK 6.0 frontend of Ubuntu 24.04 (GCC 13, Xvfb) on `ubuntu-24.04-arm`, weekly and on demand with `webkitgtk_arm64=true`, not on pull requests;
 - the address/undefined and thread sanitizers, the five fuzzers, and the GCC and Clang CEF browser integration.
+
+A pull request into `develop` also runs the GCC and Clang CEF browser integration (`web-integration`, about 20 minutes each) when it
+changes the bridge (`js/core/`, `weblink/`, the bridge headers, `WebFront.hpp`), what the server serves to a page and how (`http/`,
+`system/`, `networking/`, the pinned dependencies), the frontend contract, `FrontendLifecycle.cpp` or the CEF frontend, the Jasmine
+assets, or the workflow: the paths are in
+`.github/scripts/pull-request-jobs.cmake` and the case `PullRequestJobs` checks them. `AGENTS.md` asked for a manual dispatch
+for these changes, which ran both sanitizer jobs too (135 minutes of runner time, run 52383534389). The two `sanitizers` jobs
+still run by themselves when the pull request changes the bridge, the server or the network (`weblink/`, `http/`,
+`networking/`, the bridge headers, `WebFront.hpp`, the pinned dependencies), where lifetimes and threads meet. What is given up:
+a pull request that only changes the script of the page, the Jasmine assets or the CEF frontend no longer has the sanitizers
+before the weekly run or the pull request into `master`, unless its author dispatches the workflow on the branch.
 
 Every pull request also runs the `webkitgtk-sandbox` job (#827): the `WebKitGTKSharedImages-*` cases on an Ubuntu 26.04
 host, where WebKit's sandbox can start; it fails if the sandboxed case does not pass.

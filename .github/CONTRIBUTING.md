@@ -199,8 +199,8 @@ by Runner of type hosted"). A maintainer's Apple Silicon Mac can take those jobs
 ```
 
 The Mac needs `ninja` (Homebrew) and Xcode in `/Applications/Xcode.app` with an iOS simulator runtime. launchd starts
-`serve.sh` every minute; `~/.webfront-runner/serve.log` says what it did. The script is installed as a copy: run `install.sh`
-again after changing it.
+`serve.sh` every minute; `~/.webfront-runner/serve.log` says what it did, and `~/.webfront-runner/previous` holds the logs of the
+runner before the current one. The script is installed as a copy: run `install.sh` again after changing it.
 
 - When the macOS jobs of a run have waited three minutes and every other job is done, the run is cancelled, the repository
   variable `WEBFRONT_MACOS_RUNNER` names a label for that run, and the cancelled jobs are started again. `runs-on` reads the
@@ -209,8 +209,9 @@ again after changing it.
 - With several macOS jobs waiting, GitHub can only start them together with every job of the run that did not succeed: a
   hosted job that had failed runs again too.
 - **Only the owner of the Mac is served**: the pull requests they opened, whose last push and every commit not yet in
-  `develop` are theirs. The repository is public: no runner stays registered, each one is made for one job under a random
-  label, and refuses any job of another run.
+  `develop` are theirs, then what they pushed or merged into `develop`. Of `develop`, only the `push` run of the last commit
+  is served: no other branch, no manual run, and not what someone else merged. The repository is public: no runner stays
+  registered, each one is made for one job under a random label, and refuses any job of another run.
   An author is who the address of a commit names: the check keeps out code from forks and from other branches, not someone who
   may already push to the repository, forges the owner's address and gets the commit under one of the owner's pushes.
 - **There is no isolation.** The job runs as the user of the Mac. It gets a `HOME` of its own, which Cocoa frameworks ignore,
