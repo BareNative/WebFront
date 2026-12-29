@@ -92,6 +92,9 @@ touches (`ctest -R <name>`) are enough; the complete suite runs before the work 
 
 ## What the desktop jobs compile
 
+On Windows, a pull request into `develop` has two desktop jobs: `unit` for `test/unit` and the checks of the root, `web` for `test/web`
+(label `web-programs`). Together they run what one job runs elsewhere ([study](BUILD_TIME_STUDY.md#windows-a-pull-request-in-two-jobs-966)).
+
 A pull request into `develop` builds the library, the tests and the test applications, with the MSVC code analysis (`/analyze`)
 off and without the examples (`WEBFRONT_MSVC_ANALYZE=OFF`, `WEBFRONT_BUILD_EXAMPLES=OFF`): about 22 % and 190 s of compiler
 time on Windows (docs/BUILD_TIME_STUDY.md). The advanced checks below turn both on again, so a warning that only the analysis

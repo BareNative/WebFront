@@ -354,6 +354,23 @@ name generated pages.
 What this does not check: a warning of the analyzer in a file that is not Windows code, as before, and in a Windows file
 that no unit of the pull request build compiles (the examples are not built), which the script names.
 
+## Windows: a pull request in two jobs (#966)
+
+A pull request into `develop` compiles and tests Windows in two jobs, by directory of the tests: `unit` builds `test/unit/all` and runs
+its cases and those of the root, `web` builds `test/web/all` and runs its cases (label `web-programs`). The compiler time of the
+`/Od` builds of 16 December 2026 (#978, three runs, empty cache, four compiles at a time) divides almost evenly, 143 units and
+48 units; the last two columns give what four workers need for each part when its units start in the same order:
+
+| Run | Whole build, measured | `unit`, computed | `web`, computed |
+|---|---:|---:|---:|
+| 1 | 909 s | 517 s | 402 s |
+| 2 | 1120 s | 641 s | 494 s |
+| 3 | 1254 s | 697 s | 575 s |
+
+No fixture crosses the two directories. Two programs of `test/unit` are started by cases of `test/web` and are built with them
+(`web_cases_other_programs`). The programs that open a window all are in `test/web`, so their chain stays in one job. It costs one more
+Windows runner, and a second configuration. A push, the weekly run and the full tier keep one job.
+
 ## Who writes the shared compiler cache
 
 GitHub keeps 10 GB of caches for the repository, and drops what was read the longest ago. A pull request reads its own

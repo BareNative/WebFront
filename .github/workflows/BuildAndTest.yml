@@ -197,6 +197,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Only the Linux job runs in the prebuilt toolchain image; an empty value means no container.
     container: ${{ matrix.use_image && fromJSON(format('{{"image":"{0}","credentials":{{"username":"{1}","password":"{2}"}},"options":"--shm-size=1g"}}', needs.linux-image.outputs.image, github.actor, github.token)) || '' }}
+    env:
+      WEBFRONT_PART: all
     steps: &desktop-steps
       - uses: actions/checkout@v7
         with:
@@ -309,7 +311,11 @@ jobs:
       - name: Build
         # A pull request stops at the first failed unit (Ninja's default): 21 Windows builds went on to the end after a few
         # MSVC-only errors (#966). Pushes and the full tier keep going, to list every error.
-        run: cmake --build build --config ${{ matrix.build_type }} --parallel 4 ${{ runner.os == 'Windows' && (github.event_name != 'pull_request' || env.FULL_TIER == 'true') && '-- -k 0' || '' }}
+        # One of the two parts of a Windows pull request builds the programs of its own cases (job desktop-native).
+        run: >-
+          cmake --build build --config ${{ matrix.build_type }} --parallel 4
+          ${{ env.WEBFRONT_PART == 'unit' && '--target test/unit/all' || (env.WEBFRONT_PART == 'web' && '--target test/web/all' || '') }}
+          ${{ runner.os == 'Windows' && (github.event_name != 'pull_request' || env.FULL_TIER == 'true') && '-- -k 0' || '' }}
       - name: Stop the build timer
         if: ${{ !cancelled() && env.WEBFRONT_BUILD_START != '' }}
         shell: bash
@@ -376,9 +382,15 @@ jobs:
         run: echo "WEBFRONT_TEST_START=$(date +%s)" >> "$GITHUB_ENV"
       - name: Fast tests
         shell: bash
-        run: >-
-          ctest --test-dir build -C ${{ matrix.build_type }} -L fast -LE '${{ runner.os == 'Linux' && (env.WEBFRONT_CONFIGURATION == 'true' && '^$' || '^configuration$') || (env.WEBFRONT_CONFIGURATION == 'true' && '^repository$' || '^(configuration|repository)$') }}'
-          --parallel 4 --output-on-failure --no-tests=error --output-junit "$PWD/build/fast-results.xml"
+        run: |
+          exclude=none
+          if [ "$WEBFRONT_CONFIGURATION" != true ]; then exclude="$exclude|configuration"; fi
+          if [ "$RUNNER_OS" != Linux ]; then exclude="$exclude|repository"; fi
+          if [ "$WEBFRONT_PART" = unit ]; then exclude="$exclude|web-programs"; fi
+          only=()
+          if [ "$WEBFRONT_PART" = web ]; then only=(-L '^web-programs$'); fi
+          ctest --test-dir build -C ${{ matrix.build_type }} -L fast "${only[@]}" -LE "^($exclude)\$" \
+            --parallel 4 --output-on-failure --no-tests=error --output-junit "$PWD/build/fast-results.xml"
       # The fast tier has just run: a single pass does not run it again; the three passes of the complete tier run everything.
       - name: Choose the cases of this run
         shell: bash
@@ -390,6 +402,7 @@ jobs:
             if [ "$WEBFRONT_CONFIGURATION" != true ]; then exclude="$exclude|configuration"; fi
             if [ "$RUNNER_OS" != Linux ]; then exclude="$exclude|repository"; fi
             if [ "$WEBFRONT_JOURNEYS" != true ]; then exclude="$exclude|one-system"; fi
+            if [ "$WEBFRONT_PART" = unit ]; then exclude="$exclude|web-programs"; fi
             exclude="^($exclude)\$"
           fi
           echo "Labels left out: $exclude"
@@ -402,6 +415,7 @@ jobs:
           cmake -DBUILD_DIR=build -DCONFIG=${{ matrix.build_type }}
           -DREPEAT=${{ (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests) && inputs.desktop_passes || ((github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master')) && '3' || '1') }}
           '-DLABEL_EXCLUDE=${{ env.WEBFRONT_LABEL_EXCLUDE }}'
+          '-DLABEL_INCLUDE=${{ env.WEBFRONT_PART == 'web' && '^web-programs$' || '' }}'
           -P test/cmake/RunTestSuite.cmake
       - name: Stop the test timer
         if: ${{ !cancelled() && env.WEBFRONT_TEST_START != '' }}
@@ -410,13 +424,13 @@ jobs:
       # The installer of the embedded Life example (docs/DISTRIBUTION.md), from the provider that the developer journey of the
       # tests above wrote with wf embed: built, installed, checked and removed on this runner.
       - name: Ensure NSIS
-        if: runner.os == 'Windows' && env.WEBFRONT_JOURNEYS == 'true'
+        if: runner.os == 'Windows' && env.WEBFRONT_JOURNEYS == 'true' && env.WEBFRONT_PART != 'unit'
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) { choco install nsis -y --no-progress }
           if (-not (Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) { throw 'NSIS is not available' }
       - name: Package the Life example, install it and remove it
-        if: env.WEBFRONT_JOURNEYS == 'true'
+        if: env.WEBFRONT_JOURNEYS == 'true' && env.WEBFRONT_PART != 'unit'
         shell: bash
         run: |
           set -euo pipefail
@@ -448,7 +462,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
       - name: Retain the Life installer
-        if: env.WEBFRONT_JOURNEYS == 'true'
+        if: env.WEBFRONT_JOURNEYS == 'true' && env.WEBFRONT_PART != 'unit'
         uses: actions/upload-artifact@v4
         with:
           name: life-installer-${{ runner.os }}
@@ -499,7 +513,7 @@ jobs:
         run: |
           python="$(command -v python3 || command -v python)"
           sccache --show-stats --stats-format=json > sccache-stats.json || true
-          "$python" test/tools/CiTimings.py --title "Desktop job on ${{ runner.os }}" --build-dir build \
+          "$python" test/tools/CiTimings.py --title "Desktop job on ${{ runner.os }} (${{ env.WEBFRONT_PART }})" --build-dir build \
             --junit 'build/fast-results.xml' 'build/test-results-*.xml' --sccache-stats sccache-stats.json \
             --phase "Build=${WEBFRONT_BUILD_SECONDS:-}" --phase "Test steps=${WEBFRONT_TEST_SECONDS:-}" \
             | tee -a "$GITHUB_STEP_SUMMARY"
@@ -523,7 +537,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-log-${{ runner.os }}
+          name: test-log-${{ runner.os }}${{ env.WEBFRONT_PART != 'all' && format('-{0}', env.WEBFRONT_PART) || '' }}
           path: |
             build/test-results-*.xml
             build/fast-results.xml
@@ -589,6 +603,15 @@ jobs:
       fail-fast: false
       matrix:
         platform: [windows-msvc-webview2, macos-clang-wkwebview]
+        # A pull request into develop compiles and tests Windows in two jobs, by directory of the tests: `unit` is test/unit and the
+        # checks of the root, `web` is test/web, whose programs open windows one at a time. They share no fixture, and with an empty
+        # compiler cache each has about half of the compiler time (#966, docs/BUILD_TIME_STUDY.md). Everything else is one job, `all`.
+        part: ${{ fromJSON(github.event_name == 'pull_request' && github.base_ref != 'master' && '["all", "unit", "web"]' || '["all"]') }}
+        exclude:
+          - platform: ${{ github.event_name == 'pull_request' && github.base_ref != 'master' && 'windows-msvc-webview2' || 'none' }}
+            part: all
+          - {platform: macos-clang-wkwebview, part: unit}
+          - {platform: macos-clang-wkwebview, part: web}
         include:
           - platform: windows-msvc-webview2
             os: windows-2025
@@ -603,6 +626,8 @@ jobs:
     # A Mac of the maintainer takes the macOS jobs when GitHub gives them no runner: it then names itself in this variable,
     # for one run (.github/macos-runner, .github/CONTRIBUTING.md). Without it, every job goes to the hosted runners.
     runs-on: ${{ matrix.os == 'macos-26' && fromJSON(vars.WEBFRONT_MACOS_RUNNER || '{}')[github.run_id] || matrix.os }}
+    env:
+      WEBFRONT_PART: ${{ matrix.part }}
     steps: *desktop-steps
 
   # The MSVC code analysis (/analyze, about 22 % of a Windows build) belongs to the full tier, so a warning of the analyzer
