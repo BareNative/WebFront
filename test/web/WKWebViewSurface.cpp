@@ -5,8 +5,8 @@
 // WebFront — tests/web
 // Role: A real AppKit window with a CAMetalLayer scene and a WKWebView lends a Metal surface to the graphics contract (ADR-031, #928).
 // Thread: ui-loop | Alloc: unrestricted
-// LLM: modes conformance, present, resize, zero-size, close-in-flight, target-lost, page, scale, window-controls, command, absent; exit 77 when the machine
-// lacks what a mode proves
+// LLM: modes conformance, present, present-covered, present-covered-late, present-refused, resize, zero-size, close-in-flight, target-lost, page, scale,
+// window-controls, command, absent; exit 77 when the machine lacks what a mode proves
 
 #include "../../examples/native-rendering/MacWindow.hpp"
 #include "../../examples/native-rendering/MetalEngine.hpp"
@@ -285,10 +285,38 @@ int conformance(bool overlay = false) {
     return failures.empty() ? 0 : 1;
 }
 
+/// What happens to the window while present() runs: nothing, or what its tests provoke.
+enum class During : std::uint8_t {
+    nothing,
+    covered,      ///< covered half way through the frames
+    coveredLate,  ///< covered after the last borrow, and no frame counted as shown
+    refused       ///< a surface that refuses its borrows in a window that is seen
+};
+
+/// Makes AppKit answer that the window is occluded and tell its delegate, as when the person at this Mac goes to a full screen space.
+/// The answer is a double: covering the window for real would put an opaque one on their screen.
+void cover(cocoa::Window& window) {
+    const auto native = window.nativeWindow();
+    const auto nobody = +[](id, SEL) -> unsigned long {
+        return 0;
+    };
+    class_replaceMethod(object_getClass(native), sel_registerName("occlusionState"), reinterpret_cast<IMP>(nobody), "Q@:");
+    cw::Owned name(cw::string("NSWindowDidChangeOcclusionStateNotification"));
+    cocoa::msg<void>(cocoa::msg(cocoa::classNamed("NSNotificationCenter"), "defaultCenter"), "postNotificationName:object:", name.value, native);
+    require(window.environment().occluded, "the window does not count as occluded");
+}
+
 /// A real Metal engine presents the scene into the layer the window lent: frames complete, the display takes them, and the lease
-/// goes back only after the command buffer.
-int present(nativerender::MetalEngine::Shading shading = nativerender::MetalEngine::Shading::gpu) {
-    auto                      run = start();
+/// goes back only after the command buffer. Someone may use this Mac meanwhile: a window covered during the run (a change of space)
+/// refuses its borrows and shows no frame. The frames are then completed all the same, and the display is said not to be verified.
+int present(nativerender::MetalEngine::Shading shading = nativerender::MetalEngine::Shading::gpu, During during = During::nothing) {
+    auto run     = start();
+    bool covered = false;
+    // Whether the window is, or has been, covered: a refusal in a window that is seen stays a failure.
+    const auto isCovered = [&] {
+        covered = covered || (!showsNothing() && run.window->environment().occluded);
+        return covered;
+    };
     nativerender::MetalEngine engine{nativerender::MetalEngine::Options{.shading = shading}};
     const auto                env = run.window->environment();
     std::cout << "Metal device " << env.device << ", scale " << env.scale << ", up to " << env.maxFramesPerSecond << " Hz\n";
@@ -298,8 +326,27 @@ int present(nativerender::MetalEngine::Shading shading = nativerender::MetalEngi
     // One frame per refresh, as an engine presents. The system may show none of twelve frames sent in one burst: 16 times out of 106
     // on an Apple M2 in a visible window, never out of 106 at this rate (#1115).
     const auto interval = std::chrono::milliseconds(1000 / std::clamp(static_cast<int>(env.maxFramesPerSecond), 30, 240) + 1);
+    if (during == During::refused) {
+        run.window->resize(0, 300);
+        require(pumpUntil(*run.window,
+                          [&] {
+                              return !run.session.surface().snapshot().presentable();
+                          }),
+                "a scene of no width stayed presentable");
+    }
     for (std::uint64_t sequence = 1; sequence <= 12; ++sequence) {
+        if (during == During::covered && sequence == 7)
+            cover(*run.window);
         auto lease = run.session.surface().borrow();
+        if (!lease && isCovered()) {
+            run.window->ignoreOcclusion(true);
+            require(pumpUntil(*run.window,
+                              [&] {
+                                  return run.session.surface().snapshot().presentable();
+                              }),
+                    "the surface of a covered window is not presentable once its occlusion is ignored");
+            lease = run.session.surface().borrow();
+        }
         require(lease.has_value(), "no borrow of a presentable surface");
         require(lease->current(), "the borrow is not of the current generation");
         submitLeased(engine, std::make_shared<gfx::Lease>(std::move(*lease)), sequence);
@@ -311,25 +358,33 @@ int present(nativerender::MetalEngine::Shading shading = nativerender::MetalEngi
                       }),
             "the command buffers did not all complete: " + engine.lastFailure());
     require(engine.failedFrames() == 0, "a frame failed: " + engine.lastFailure());
+    if (during == During::coveredLate)
+        cover(*run.window);
+    const auto shown = [&] {
+        return during == During::coveredLate ? 0 : engine.presentedFrames();
+    };
     pumpUntil(
         *run.window,
         [&] {
-            return engine.presentedFrames() > 0;
+            return isCovered() || shown() > 0;
         },
         5s);
-    std::cout << engine.completedFrames() << " frames completed, " << engine.presentedFrames() << " shown by the display\n";
+    std::cout << engine.completedFrames() << " frames completed, " << shown() << " shown by the display\n";
     // A virtual machine's paravirtual GPU has no display that reports presentation times: frames complete, none is "shown".
     const bool virtualGpu = env.device.find("Paravirtual") != std::string::npos;
     if (showsNothing() || virtualGpu)
         std::cout << "NOT VERIFIED: "
                   << (virtualGpu ? "this machine has a paravirtual GPU" : "this session shows no window (a locked screen, a sleeping display)")
                   << ", so no display frame is counted\n";
-    else if (engine.presentedFrames() == 0) {
+    else if (covered)
+        std::cout << "NOT VERIFIED: the window was covered during the run, so the frames shown by the display are not required\n";
+    else if (shown() == 0) {
         const auto dropped = engine.unshownFrames();
         throw Failure{"the display took no frame in 5 s: " + std::to_string(dropped) + " answered for but not shown, "
                       + std::to_string(engine.completedFrames() - dropped) + " without an answer; window "
                       + (run.window->environment().occluded ? "occluded" : "visible")};
     }
+    require(covered || showsNothing() || during == During::nothing, "the window was covered and the run did not see it");
     // The layer is the one the session lent, and its drawable size is the scene in pixels.
     const auto size                      = cocoa::msg<CGSize>(run.window->sceneLayer(), "drawableSize");
     const auto [sceneWidth, sceneHeight] = run.window->sceneSize();
@@ -337,6 +392,17 @@ int present(nativerender::MetalEngine::Shading shading = nativerender::MetalEngi
                 && static_cast<int>(size.height) == static_cast<int>(sceneHeight * env.scale + 0.5),
             "the drawable size is not the scene in pixels");
     return 0;
+}
+
+/// A refusal in a window that is seen is not excused: present() fails with its own message.
+int presentRefused() {
+    try {
+        present(nativerender::MetalEngine::Shading::gpu, During::refused);
+    } catch (const Failure& failure) {
+        require(failure.why == "no borrow of a presentable surface", "present() failed for another reason: " + failure.why);
+        return 0;
+    }
+    throw Failure{"present() accepted a refused borrow in a window that is seen"};
 }
 
 /// The scene and the panel stay usable when the window is resized: the panel keeps its width, the scene takes the rest, the
@@ -1450,6 +1516,12 @@ int main(int argc, char** argv) {
             return present();
         if (mode == "present-cpu")
             return present(nativerender::MetalEngine::Shading::cpu);
+        if (mode == "present-covered")
+            return present(nativerender::MetalEngine::Shading::gpu, During::covered);
+        if (mode == "present-covered-late")
+            return present(nativerender::MetalEngine::Shading::gpu, During::coveredLate);
+        if (mode == "present-refused")
+            return presentRefused();
         if (mode == "gpu-frame")
             return gpuFrame();
         if (mode == "window-controls")
@@ -1485,7 +1557,7 @@ int main(int argc, char** argv) {
         std::cerr
             << "usage: wkwebview_surface "
                "conformance|conformance-overlay|overlay-refused|overlay-control|overlay-declined|overlay-static-hud|overlay-animated-hud|window-controls|"
-               "present|resize|"
+               "present|present-cpu|present-covered|present-covered-late|present-refused|resize|"
                "zero-size|close-in-flight|target-lost|replaced-session|page|scale|command|input-regression|input-regression-overlay|input-regression-regions|"
                "absent\n";
         return 2;
