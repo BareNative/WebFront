@@ -180,6 +180,12 @@ the server loop at each step.
 The tests keep a short lambda on one line (`AllowShortLambdasOnASingleLine: All` in `test/.clang-format` only): the C++ sources of
 `test/` went from 94,972 lines to 88,499 with no other change than their format. The library and the examples keep their style.
 
+The modes of the `*Lifecycle` programs stay one process each. In the jobs of one ordinary pull request (run 52406777053) they
+took 47 s for 47 cases on Windows, 96 s for 57 on macOS and 22 s for 21 on Linux: one to two seconds a case, most of it the
+window the mode is about. Grouping them could not take back more than a part of that, and one process a mode keeps a start
+that fails, a watchdog and a native close apart. The same job spent 155 s in 32 `WebView2Surface` cases and 109 s in five
+`Automation*` cases: the worker time is there.
+
 ## Persistent HTTP connections (#765)
 
 Ninety 4 KiB responses of one route, fetched one after another by one `curl` 8.18.0 invocation over the loopback, median of
