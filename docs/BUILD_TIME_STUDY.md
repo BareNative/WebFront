@@ -19,7 +19,7 @@ runs; Linux runs are steadier.
 | With GCC and Ninja, `tests` compiles one unit at a time per 5000 MB of the machine's memory (`webfront_unit_groups`, 3 on a hosted runner) | A group needs 2.8 to 5.4 GB at `-O0` with the coverage (GCC 16.1): four at once passed the 16 GB of a hosted runner, which stopped with status 137 when its compiler cache was empty (#1115). |
 | MSVC `/analyze` and the examples only in the master and weekly tier | `/analyze` is about 22 % of a Windows build (640 -> 497 s cold); the examples about 190 s of compiler time. |
 | On a pull request into `develop`, `/analyze` only for Windows code, never for documents (`.github/scripts/msvc-analysis.cmake`, #1273) | Three documents, one of them named for Windows, had cost a cold build: 34 min 24 s instead of about 1 min. |
-| That analysis runs after the build, on the units concerned alone (`.github/scripts/msvc-analysis-units.cmake`, #1273) | The build keeps the compiler cache of `develop`; see below. |
+| That analysis has its own job, on the units concerned alone (`.github/scripts/msvc-analysis-units.cmake`, #1273, #966) | The build keeps the compiler cache of `develop`, and the tests do not wait for the analysis; see below. |
 | The reproducibility builds only when a pull request changes their inputs | About 45 s of worker time per job (`SelfBuildRepeat`, `SelfBuildRefresh`). |
 | `JourneyEmbeddedBuild` and `LifeEmbeddedBuild` do not hold `webfront_port_9002` | They only compile; the lock had serialised 175 s (Linux) and 203 s (Windows) of tests. |
 | `RunWithDeadline.sh` returns when its command does | Six Linux `ConsumerJasmine-*` cases waited 30 s each for nothing. |
@@ -342,6 +342,14 @@ request with the analysis had 8 hits for 158 misses and built in 34 min 24 s, th
 On an Intel Core i5-8279U (MSVC 14.52.37025, four at a time, one run), the analysis of the five units that include
 `WebView2Surface.hpp` took 313 s after a build that was already there. A change to the warnings, a CMake module or the
 workflow has no such file: every unit that includes Windows code is analyzed then.
+
+It ran in the Windows job, between the build and the tests, which waited for it: in 16 of the 19 analyses of 26 to 29 December 2026
+it took 11 to 21 minutes, for 57 or 87 units (87 is every unit with Windows code, in 14 of them). The job `msvc-analysis` now
+runs it beside the Windows one, in two parts (#966). It compiles nothing: what a unit includes is read in the sources instead of the
+dependencies that Ninja records during a build, which takes about two seconds. The reading follows every `#include`, whatever the
+conditions around it. Against the dependencies that GCC 16 gives for 184 units of the Linux build, it missed no file of the repository and
+had 3.7 files too many on average, those of the other systems. An `#include` that names a macro is not followed; the only two
+name generated pages.
 
 What this does not check: a warning of the analyzer in a file that is not Windows code, as before, and in a Windows file
 that no unit of the pull request build compiles (the examples are not built), which the script names.
