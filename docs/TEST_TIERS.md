@@ -148,10 +148,13 @@ label `repository` (`ctest -N -L repository`): their verdict does not depend on 
 The developer environment is the same scripts on Linux, Windows and macOS. The cases that check it, and not the system under it,
 carry the label `one-system` (`ctest -N -L one-system`, which also lists the steps their fixtures need): the `Journey*` and
 `StoreStarter*` cases, the parts `scripts`, `typescript`, `jasmine`, `workspace` and `hot` of the developer journey, the
-packages, the site, the reference host of MCP Apps, the driver's refusals, `AddSubdirectoryNativeConsumer`, and
+packages, the site, the reference host of MCP Apps, the driver's refusals and what it reports of `wf test` (`WfDriverInstall`,
+`WfDriverTestFails`, `WfDriverTestStage`), the reports of the consumers' Jasmine runner that no engine shapes (an empty or broken
+suite, the bounded report, the diagnostics, the refusals of a native program), `AddSubdirectoryNativeConsumer`, and
 `WebFrontDistribution`, whose subject is the sandbox of WebKitGTK. In 26 Windows
 jobs of pull requests, before `WebFrontDistribution` joined them, they took 440 s of the 1437 s of worker time, and 454 s of 1510 s in
 19 macOS jobs (medians).
+The driver and Jasmine cases joined them later: 72 s of worker time in one Windows job (run 52355848796).
 
 A pull request into `develop` runs them in the Linux job, and on Windows and macOS only when it changes one of their inputs: the
 scripts and the starters (`js/`, `examples/life/`), their specs and fixtures, the C++ side of the developer environment and of the
@@ -159,7 +162,9 @@ PTY, the build system, the lines that declare them in `test/web/CMakeLists.txt` 
 fault that only Windows shows in a journey, from a change outside these inputs, appears after the merge.
 
 Windows and macOS always keep the unit tests, the shared Jasmine suite in the native engine, the lifecycle and the surfaces of the
-frontend, the first part of the developer journey and its terminal, and the driver cases that end a window.
+frontend, the first part of the developer journey and its terminal, the driver cases that end a window, and the runs of the
+consumers' Jasmine runner that an engine carries out: a passing suite, Unicode names, a window that closes or hangs, a capture,
+the file services and a native program.
 
 ## Mobile jobs
 

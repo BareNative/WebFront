@@ -159,6 +159,19 @@ left out:
 Durations and coverage per file are not in this table: the JUnit reports of a run give the durations, and the coverage
 capture runs on Linux only.
 
+## Cases removed, merged or moved (#966)
+
+No contract goes without a test: each case that left a pull request names what keeps its contract.
+
+| Case | Contract | What happened | Where the contract stays |
+| --- | --- | --- | --- |
+| `WfDriverPinned` | The pinned environment runs a command by itself | Removed | `TestRegistry` runs a script in the pinned environment with no registry, on the three systems |
+| `WfDriverBadTimeout` | A refused `--timeout` is a usage error | Removed | The unit scenario "A single-command watchdog has a separate budget after bootstrap" (`test/unit/WfDriverTests.cpp`) checks the message; `WfDriverUsage` checks that a usage error ends the program before an engine starts |
+| `WfDriverManifestDirectoryUnsafe` | An unsafe `--manifest-dir` is a usage error | Removed | The same unit scenario, and the path rule in `test/unit/DeveloperTests.cpp` |
+| `WfDriverIncompatibleProtocol` | An environment of another protocol is refused with status 70 | Removed | `WfDriverIncompatibleApi` passes through the same refusal with the versions the application declares; `test/developer/specs/environment-specs.mjs` checks both messages |
+| `WfDriverInstall`, `WfDriverTestFails`, `WfDriverTestStage` | What the driver reports of `wf test`: status, report, stage at its limit | Linux only on a pull request (`one-system`) | The three systems on a push to `develop`; `WfDriverTimeout` and `WfDriverBlockedPage` still end a window everywhere |
+| `ConsumerJasmine-pending`, `-broken`, `-report-bounds`, `-async-diagnostics`, `-host-denied`, `-host-unauthorized`, `-host-timeout`, `-host-launch`, `ConsumerJasmineReportShapes` | Reports and refusals of the consumers' Jasmine runner that no engine shapes | Linux only on a pull request (`one-system`) | The three systems on a push to `develop`; `test/unit/JasmineConsumerTests.cpp` and `test/unit/HostTests.cpp` on every system |
+
 ## Persistent HTTP connections (#765)
 
 Ninety 4 KiB responses of one route, fetched one after another by one `curl` 8.18.0 invocation over the loopback, median of

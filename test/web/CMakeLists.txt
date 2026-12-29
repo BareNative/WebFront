@@ -390,7 +390,12 @@ if(_browser_tests_available)
         if(NOT mode STREQUAL "pass")
             set_tests_properties(ConsumerJasmine-${mode} PROPERTIES PASS_REGULAR_EXPRESSION "${_reason_${mode}}")
         endif()
-        set_tests_properties(ConsumerJasmine-${mode} PROPERTIES FIXTURES_SETUP ConsumerJasmineRuns)
+        # The shape of a report is the runner's own, the same on every system: these three have a check of their own (#966).
+        if(mode MATCHES "^(pending|broken|report-bounds)$")
+            set_tests_properties(ConsumerJasmine-${mode} PROPERTIES FIXTURES_SETUP ConsumerJasmineShapes)
+        else()
+            set_tests_properties(ConsumerJasmine-${mode} PROPERTIES FIXTURES_SETUP ConsumerJasmineRuns)
+        endif()
     endforeach()
     # Native programs and temporary spaces of the specs (issue #445): the probe is the only program the owner authorizes,
     # next to a file that is not executable.
@@ -446,7 +451,11 @@ if(_browser_tests_available)
             -P "${PROJECT_SOURCE_DIR}/test/cmake/CheckConsumerCaptures.cmake")
     endif()
     webfront_add_web_step(ConsumerJasmineReports TIMEOUT 15 REQUIRES ConsumerJasmineRuns COMMAND "${CMAKE_COMMAND}"
-        "-DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/webfront-jasmine" -P "${PROJECT_SOURCE_DIR}/test/cmake/CheckConsumerJasmineReports.cmake")
+        "-DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/webfront-jasmine" "-DMODES=pass|unicode|close|hang"
+        -P "${PROJECT_SOURCE_DIR}/test/cmake/CheckConsumerJasmineReports.cmake")
+    webfront_add_web_step(ConsumerJasmineReportShapes TIMEOUT 15 REQUIRES ConsumerJasmineShapes COMMAND "${CMAKE_COMMAND}"
+        "-DDIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/webfront-jasmine" "-DMODES=pending|broken|report-bounds"
+        -P "${PROJECT_SOURCE_DIR}/test/cmake/CheckConsumerJasmineReports.cmake")
     set(_suite_project "${CMAKE_CURRENT_BINARY_DIR}/web-suite-project")
     math(EXPR _suite_timeout "${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_TEST_TIMEOUT} - 10")
     webfront_add_browser_tests(webtest "${WEBFRONT_WEBTEST_FRONTEND}" "${CMAKE_CURRENT_SOURCE_DIR}" frontend_lifecycle
@@ -764,17 +773,15 @@ if(_browser_tests_available)
             COMMAND_TIMEOUT 30 REQUIRES WfDriverInstalled)
         # The entry module is the one environment.json declares, not a fixed name.
         webfront_add_driver_test(WfDriverRenamedEntry 0 "list" RENAME_ENTRY runner.mjs)
-        # The pinned bootstrap environment, downloaded and verified at configure time, runs a command by itself.
-        webfront_add_driver_test(WfDriverPinned 0 "init" PINNED NO_REGISTRY OUTPUT "Created webfront.project.json" FRESH_PROJECT "${CMAKE_CURRENT_BINARY_DIR}/wf-driver-pinned")
         # The application may keep the manifest and the lock in a directory of the project: wf init, then wf install, write there
-        # and leave the project root alone. An unsafe directory is a usage error.
+        # and leave the project root alone. An unsafe directory is a usage error, which
+        # the unit scenario of the driver's limits checks (test/unit/WfDriverTests.cpp).
         webfront_add_driver_test(WfDriverManifestDirectory 0 "init" MANIFEST_DIR config/wf OUTPUT "Created config/wf/webfront.project.json"
             FRESH_PROJECT "${CMAKE_CURRENT_BINARY_DIR}/wf-driver-manifest-dir" EXPECT_PRESENT "config/wf/webfront.project.json"
             EXPECT_ABSENT "webfront.project.json" PROVIDES WfDriverManifestDirectoryInitialized)
         webfront_add_driver_test(WfDriverManifestDirectoryInstall 0 "install|jasmine-core" MANIFEST_DIR config/wf OUTPUT "Installed 1 packages"
             PROJECT_DIR "${CMAKE_CURRENT_BINARY_DIR}/wf-driver-manifest-dir" REQUIRES WfDriverManifestDirectoryInitialized
             EXPECT_PRESENT "config/wf/webfront-packages.lock.json" EXPECT_ABSENT "webfront-packages.lock.json|webfront.project.json")
-        webfront_add_driver_test(WfDriverManifestDirectoryUnsafe 64 "list" MANIFEST_DIR ../outside OUTPUT "--manifest-dir expects a relative")
         webfront_add_driver_test(WfDriverUnknownCommand 1 "nosuchcommand" OUTPUT "nosuchcommand")
         # What a script writes to its console before it ends reaches the result of the command.
         webfront_add_driver_test(WfDriverScriptOutput 0 "run|echo|one|two" OUTPUT "echo says one two")
@@ -787,14 +794,13 @@ if(_browser_tests_available)
             INTEGRITY "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==")
         webfront_add_driver_test(WfDriverMissingArchive 70 "list" OUTPUT "archive not found"
             ENVIRONMENT "${CMAKE_CURRENT_BINARY_DIR}/wf-driver-work/absent.tgz")
+        # The versions an environment declares are checked against those of the application; the message for the protocol is that
+        # of the same function (test/developer/specs/environment-specs.mjs).
         webfront_add_driver_test(WfDriverIncompatibleApi 70 "list" OUTPUT "api version 2, this application supports 1" FORGE "1:2")
-        webfront_add_driver_test(WfDriverIncompatibleProtocol 70 "list" OUTPUT "protocol version 2, this application supports 1" FORGE "2:1")
-        # Usage errors are reported before an engine starts (#628): these two cases run without Xvfb, so that they do not
-        # depend on a display server starting.
+        # Usage errors are reported before an engine starts (#628): this case runs without Xvfb, so that it does not
+        # depend on a display server starting. The unit scenarios of the driver check each refused option.
         webfront_add_web_step(WfDriverUsage PROPERTIES PASS_REGULAR_EXPRESSION "A wf command is required"
             COMMAND $<TARGET_FILE:webfront-wf> --project "${_wf_project}")
-        webfront_add_web_step(WfDriverBadTimeout PROPERTIES PASS_REGULAR_EXPRESSION "--timeout expects whole seconds"
-            COMMAND $<TARGET_FILE:webfront-wf> --project "${_wf_project}" --timeout abc -- list)
 
         # The developer journey (#316), from the environment built from the sources and the local registry, on one project in an
         # empty directory: wf create, init, install, check, test, build, embed; the embedded application is then compiled
@@ -1066,7 +1072,8 @@ foreach(_case IN LISTS _web_cases)
     if(_case MATCHES "^(Journey|StoreStarter|McpReferenceHost|SelfBuildSite|DeveloperBrowserIntegration-(scripts|typescript|jasmine|workspace|hot)$)"
         OR _case MATCHES "^(React|Store|Services|Pty)[A-Za-z]*Package(Contents)?$"
         OR _case MATCHES "^(ReactAdapterCheck|ProvidedPackages[A-Za-z]*|DeveloperSpecs|SelfBuildOutsidePermissions)$"
-        OR _case MATCHES "^WfDriver(RenamedEntry|ManifestDirectory.*|UnknownCommand|ScriptOutput|WrongIntegrity|MissingArchive|Incompatible.*)$")
+        OR _case MATCHES "^WfDriver(Install|TestFails|TestStage|RenamedEntry|ManifestDirectory.*|UnknownCommand|ScriptOutput|WrongIntegrity|MissingArchive|Incompatible.*)$"
+        OR _case MATCHES "^ConsumerJasmine(-(pending|broken|report-bounds|async-diagnostics|host-denied|host-unauthorized|host-timeout|host-launch)|ReportShapes)$")
         set_property(TEST ${_case} APPEND PROPERTY LABELS one-system)
     endif()
 endforeach()
