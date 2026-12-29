@@ -27,9 +27,8 @@ const Scenario androidContract{"The Android frontend declares what the applicati
                                        then("it has no window to control and says so as unsupported, not as a window yet to come", [&] {
                                            check(AndroidWebViewFrontend::windowControl().get().error() == webfront::frontend::WindowFailure::unsupported);
                                        });
-                                       then("it satisfies the frontend contract", [&] {
-                                           static_assert(webfront::frontend::FrontendType<AndroidWebViewFrontend>);
-                                       });
+                                       then("it satisfies the frontend contract",
+                                            [&] { static_assert(webfront::frontend::FrontendType<AndroidWebViewFrontend>); });
                                    });
                                }};
 

@@ -49,13 +49,7 @@ const Scenario mddlogFacade{
         LoggingScope             scope;
         for (const auto level : {log::Error, log::Warn, log::Info, log::Debug})
             require(!log::is(level));
-        const auto handles = log::addSinks(
-            [&](std::string_view text) {
-                lines.emplace_back(text);
-            },
-            [&](std::string_view) {
-                ++otherWrites;
-            });
+        const auto handles = log::addSinks([&](std::string_view text) { lines.emplace_back(text); }, [&](std::string_view) { ++otherWrites; });
         scope.handles.assign(handles.begin(), handles.end());
         log::set(log::Error, true);
         log::set(log::Warn, false);
@@ -91,9 +85,7 @@ const Scenario mddlogFacadeRenders{
         namespace log = webfront::log;
         std::vector<std::string> lines;
         LoggingScope             scope;
-        scope.handles.push_back(log::addSinks([&](std::string_view text) {
-            lines.emplace_back(text);
-        }));
+        scope.handles.push_back(log::addSinks([&](std::string_view text) { lines.emplace_back(text); }));
         log::setLogLevel(log::Info);
         std::array<std::byte, 256> bytes{};
         for (std::size_t index = 0; index < bytes.size(); ++index)
@@ -120,9 +112,7 @@ const Scenario mddlogFacadePreserves{
         std::vector<std::string> lines;
         std::vector<std::string> operations;
         LoggingScope             scope;
-        scope.handles.push_back(log::addSinks([&](std::string_view text) {
-            lines.emplace_back(text);
-        }));
+        scope.handles.push_back(log::addSinks([&](std::string_view text) { lines.emplace_back(text); }));
         log::setLogLevel(log::Info);
         bool admit = true;
         log::setRecordWriter([&](const log::DiagnosticRecord& record) {
@@ -172,9 +162,7 @@ const Scenario mddlogHex{
         log::HexWriteOutcome            result;
 
         section("a refused message remains unmarked while an admitted dump is truncated", [&] {
-            log::setRecordWriter([&](const log::DiagnosticRecord&) {
-                return ++writes != 1;
-            });
+            log::setRecordWriter([&](const log::DiagnosticRecord&) { return ++writes != 1; });
             result = log::infoHex("refused message", largeDump);
             require(result.message.status == log::WriteStatus::RingFull);
             require(!result.message.messageTruncated);
@@ -184,9 +172,7 @@ const Scenario mddlogHex{
             require(log::lastWriteOutcome().messageTruncated);
         });
         section("a refused dump cannot erase an admitted message's truncation", [&] {
-            log::setRecordWriter([&](const log::DiagnosticRecord&) {
-                return ++writes == 1;
-            });
+            log::setRecordWriter([&](const log::DiagnosticRecord&) { return ++writes == 1; });
             result = log::infoHex(largeMessage, smallDump);
             require(result.message.status == log::WriteStatus::Written);
             require(result.message.messageTruncated);

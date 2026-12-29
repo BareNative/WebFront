@@ -78,36 +78,14 @@ int main(int argc, char** argv) {
         return 64;
     }
     webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
-    app.mcpTool(
-        "measure",
-        [](const Probe&) {
-            return Reading{};
-        },
-        mcp::expose{.model = true, .readOnly = true, .description = "Measure a signal on a pin"});
-    app.mcpTool(
-        "is_ready",
-        [] {
-            return true;
-        },
-        mcp::expose{.model = true, .readOnly = true, .description = "Whether the bench is ready"});
-    app.mcpTool(
-        "name",
-        [] {
-            return std::string{"bench"};
-        },
-        mcp::expose{.model = true, .readOnly = true, .description = "The name of the bench"});
-    app.mcpTool(
-        "pins",
-        [] {
-            return std::vector<int>{1, 2};
-        },
-        mcp::expose{.model = true, .readOnly = true, .description = "The pins in use"});
+    app.mcpTool("measure", [](const Probe&) { return Reading{}; }, mcp::expose{.model = true, .readOnly = true, .description = "Measure a signal on a pin"});
+    app.mcpTool("is_ready", [] { return true; }, mcp::expose{.model = true, .readOnly = true, .description = "Whether the bench is ready"});
+    app.mcpTool("name", [] { return std::string{"bench"}; }, mcp::expose{.model = true, .readOnly = true, .description = "The name of the bench"});
+    app.mcpTool("pins", [] { return std::vector<int>{1, 2}; }, mcp::expose{.model = true, .readOnly = true, .description = "The pins in use"});
     app.mcpTool("reset", [] { }, mcp::expose{.model = true, .description = "Reset the bench"});
     app.mcpTool(
         "settings",
-        [](const std::string&) {
-            return mcp::JsonResult{};
-        },
+        [](const std::string&) { return mcp::JsonResult{}; },
         mcp::expose{.model = true, .readOnly = true, .description = "The settings, by name"},
         mcp::JsonSchema{
             .input = R"({"type":"object","properties":{"prefix":{"type":"string"}}})",
@@ -115,9 +93,7 @@ int main(int argc, char** argv) {
                 R"({"type":"object","properties":{"values":{"type":"object","additionalProperties":{"anyOf":[{"type":"string"},{"type":"number"},{"type":"boolean"}]}}},"required":["values"]})"});
     app.mcpTool(
         "legacy",
-        [](const std::string&) {
-            return mcp::JsonResult{.text = "done"};
-        },
+        [](const std::string&) { return mcp::JsonResult{.text = "done"}; },
         mcp::expose{.model = true, .description = "A tool that announces no result"},
         mcp::JsonSchema{.input = R"({"type":"object","properties":{"what":{"type":"string"}}})"});
     app.mcpTool("view_only", [](const Probe&) { }, mcp::expose{.app = true, .description = "A tool for a view alone"});

@@ -19,9 +19,7 @@ int main() {
             ++deliveries;
             valid = valid && text.ends_with(" | answer 42");
         },
-        [&](std::string_view) {
-            ++deliveries;
-        });
+        [&](std::string_view) { ++deliveries; });
     log::info("answer {}", 42);
     log::removeSinks(handles[0]);
     log::info("answer {}", 43);

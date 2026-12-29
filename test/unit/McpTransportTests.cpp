@@ -127,9 +127,7 @@ struct Waiting {
             std::unique_lock lock{mutex};
             ++waiters;
             changed.notify_all();
-            const bool released = changed.wait_until(lock, deadline, [&] {
-                return releases != since || cancelled.contains(request);
-            });
+            const bool released = changed.wait_until(lock, deadline, [&] { return releases != since || cancelled.contains(request); });
             --waiters;
             changed.notify_all();
             if (!released)
@@ -139,9 +137,7 @@ struct Waiting {
         /// Whether `count` requests wait now.
         bool waiting(std::size_t count) {
             std::unique_lock lock{mutex};
-            return changed.wait_for(lock, std::chrono::seconds{10}, [&] {
-                return waiters == count;
-            });
+            return changed.wait_for(lock, std::chrono::seconds{10}, [&] { return waiters == count; });
         }
     };
     struct Conversation {
@@ -158,9 +154,7 @@ struct Waiting {
             if (method == "initialize") {
                 ready = true;
                 // Deferred as well: the session is created once the answer is there.
-                return transport::Reply::later([id](auto) {
-                    return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{}}";
-                });
+                return transport::Reply::later([id](auto) { return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{}}"; });
             }
             return transport::Reply::later([id, held = gate, since = gate->current()](auto deadline) {
                 return "{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":{\"ended\":\"" + held->wait(id, since, deadline) + "\"}}";
@@ -217,13 +211,10 @@ const Scenario mcpPendingRequest{"A pending MCP request is ended by its cancella
                                      const auto port    = server->port();
                                      const auto session = "Mcp-Session-Id: " + openSession(port, secret) + "\r\n";
                                      const auto call    = [&](unsigned id) {
-                                         return std::async(std::launch::async, [&, id] {
-                                             return roundTrip(port, post(port, secret, request(id), session)).body;
-                                         });
+                                         return std::async(std::launch::async,
+                                                           [&, id] { return roundTrip(port, post(port, secret, request(id), session)).body; });
                                      };
-                                     const auto notify = [&](unsigned id) {
-                                         return roundTrip(port, post(port, secret, cancellation(id), session)).status;
-                                     };
+                                     const auto notify = [&](unsigned id) { return roundTrip(port, post(port, secret, cancellation(id), session)).status; };
                                      then("a notification of the session is handled while the request waits", [&] {
                                          auto pending = call(2);
                                          require(served->gate().waiting(1));
@@ -259,9 +250,8 @@ const Scenario mcpPendingRequest{"A pending MCP request is ended by its cancella
                                          const auto other = "Mcp-Session-Id: " + openSession(port, secret) + "\r\n";
                                          const auto first = "Mcp-Session-Id: " + openSession(port, secret) + "\r\n";
                                          const auto ask   = [&](const std::string& from) {
-                                             return std::async(std::launch::async, [&, from] {
-                                                 return roundTrip(port, post(port, secret, request(7), from)).body;
-                                             });
+                                             return std::async(std::launch::async,
+                                                               [&, from] { return roundTrip(port, post(port, secret, request(7), from)).body; });
                                          };
                                          auto kept = ask(other);
                                          require(served->gate(1).waiting(1));
@@ -300,9 +290,8 @@ const Scenario mcpEvictedSession{"The eviction of the least recently used MCP se
                                      const auto                         port   = server.port();
                                      const auto                         oldest = "Mcp-Session-Id: " + openSession(port, secret) + "\r\n";
                                      then("a request waiting in the evicted session is answered as terminated, the others go on", [&] {
-                                         auto pending = std::async(std::launch::async, [&] {
-                                             return roundTrip(port, post(port, secret, request(2), oldest)).body;
-                                         });
+                                         auto pending = std::async(std::launch::async,
+                                                                   [&] { return roundTrip(port, post(port, secret, request(2), oldest)).body; });
                                          require(served->gate(0).waiting(1));
                                          for (std::size_t index = 0; index < transport::maxSessions; ++index)
                                              static_cast<void>(openSession(port, secret));
@@ -344,12 +333,10 @@ const Scenario mcpAnswerDelay{"An MCP answer is awaited and written within one d
                                   using namespace mcptransporttests;
                                   using namespace std::chrono_literals;
                                   const std::chrono::steady_clock::time_point taken{};
-                                  then("what the wait used is not given again to the writing", [&] {
-                                      require(transport::writeDeadline(taken, taken + 10s) == taken + 30s);
-                                  });
-                                  then("an answer that used the whole delay still has the time to leave", [&] {
-                                      require(transport::writeDeadline(taken, taken + 30s) == taken + 32s);
-                                  });
+                                  then("what the wait used is not given again to the writing",
+                                       [&] { require(transport::writeDeadline(taken, taken + 10s) == taken + 30s); });
+                                  then("an answer that used the whole delay still has the time to leave",
+                                       [&] { require(transport::writeDeadline(taken, taken + 30s) == taken + 32s); });
                               }};
 
 const Scenario mcpServerTokens{"An MCP listener refuses a token its clients could not send back", [] {
@@ -357,9 +344,8 @@ const Scenario mcpServerTokens{"An MCP listener refuses a token its clients coul
                                    webfront::test::TemporaryDirectory root;
                                    transport::PrivateDirectory        directory{root.path() / "private"};
                                    for (const auto& refused : {std::string{}, std::string(31, 'a'), std::string(64, 'a') + " ", std::string(1025, 'a')})
-                                       requireThrows<std::invalid_argument>([&] {
-                                           transport::Server<Facade> server{std::make_shared<Facade>(), directory.path, "bench", refused};
-                                       });
+                                       requireThrows<std::invalid_argument>(
+                                           [&] { transport::Server<Facade> server{std::make_shared<Facade>(), directory.path, "bench", refused}; });
                                    require(!std::filesystem::exists(directory.path / transport::configurationFile));
                                }};
 
@@ -394,9 +380,7 @@ const Scenario mcpTwoFacades{
 
             const auto developerSession   = openSession(developer.port(), developerToken);
             const auto applicationSession = openSession(application->port(), applicationToken);
-            const auto with               = [](const std::string& session) {
-                return "Mcp-Session-Id: " + session + "\r\n";
-            };
+            const auto with               = [](const std::string& session) { return "Mcp-Session-Id: " + session + "\r\n"; };
             require(roundTrip(developer.port(), post(developer.port(), developerToken, listTools, with(applicationSession))).status == 404);
             require(roundTrip(application->port(), post(application->port(), applicationToken, listTools, with(developerSession))).status == 404);
 

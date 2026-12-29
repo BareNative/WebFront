@@ -221,9 +221,7 @@ Session attached(testing::TestLoop& loop, const Controller& controller, const At
 }  // namespace
 
 const Scenario uikitSceneConforms{"The scene of a UIKit view controller passes the scenarios every adapter owes the contract", {"graphics"}, [] {
-                                      const auto findings = adapterConformance([](AdapterKind kind) {
-                                          return std::make_unique<SceneDriver>(kind);
-                                      });
+                                      const auto findings = adapterConformance([](AdapterKind kind) { return std::make_unique<SceneDriver>(kind); });
                                       requireEqual(findings, std::vector<std::string>{});
                                   }};
 
@@ -232,9 +230,7 @@ const Scenario uikitSceneBackground{"A scene that goes to the background returns
                                         given("an engine that draws while the scene leaves the screen", [&] {
                                             std::atomic<bool> returned{false};
                                             std::vector<bool> stopped;
-                                            Controller        controller{Layout::over, [&] {
-                                                                      stopped.push_back(returned);
-                                                                         }};
+                                            Controller        controller{Layout::over, [&] { stopped.push_back(returned); }};
                                             auto              session = attached(loop, controller);
                                             controller.laidOut();
                                             const auto generation = session.surface().snapshot().generation;
@@ -310,24 +306,18 @@ const Scenario uikitSceneBackground{"A scene that goes to the background returns
                                             };
                                             when("its view left the window before the background", [&] {
                                                 controller.scene->lost("the view left its window");
-                                                require(ends([&] {
-                                                    controller.scene->background();
-                                                }));
+                                                require(ends([&] { controller.scene->background(); }));
                                                 require(controller.port->notes.empty());
                                             });
                                             when("its view has another layer before the background", [&] {
                                                 int another = 0;
                                                 controller.scene->shown(&another, phone());
                                                 require(session.surface().snapshot().presentable());
-                                                require(ends([&] {
-                                                    controller.scene->background();
-                                                }));
+                                                require(ends([&] { controller.scene->background(); }));
                                                 require(controller.port->notes.empty());
                                             });
                                             when("the application replaces its controller, whose background nobody tells the scene of", [&] {
-                                                require(ends([&] {
-                                                    controller.scene->destroyed(false);
-                                                }));
+                                                require(ends([&] { controller.scene->destroyed(false); }));
                                                 require(controller.port->notes.empty());
                                             });
                                         });

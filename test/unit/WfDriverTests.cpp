@@ -33,12 +33,8 @@ const Scenario usageBeforeEngine{"A missing project directory is a usage error t
                                          webfront::testdriver::Options present = parseDriver({"list"});
                                          present.project                       = std::filesystem::temp_directory_path();
                                          then("only the missing one is refused, with a usage error", [&] {
-                                             requireThrows<webfront::testdriver::UsageError>([&] {
-                                                 webfront::testdriver::requireProject(missing);
-                                             });
-                                             requireNothrow([&] {
-                                                 webfront::testdriver::requireProject(present);
-                                             });
+                                             requireThrows<webfront::testdriver::UsageError>([&] { webfront::testdriver::requireProject(missing); });
+                                             requireNothrow([&] { webfront::testdriver::requireProject(present); });
                                          });
                                      });
                                  }};
@@ -175,9 +171,7 @@ const Scenario pageEnd{"The page's end releases the driver's close without a tim
                            using namespace std::chrono_literals;
                            webfront::testdriver::DriverDeadline deadline{1h};
                            std::stop_source                     shown;
-                           std::jthread                         page([&] {
-                               deadline.finish();
-                           });
+                           std::jthread                         page([&] { deadline.finish(); });
                            require(!deadline.expired(shown.get_token()));
                            require(!shown.stop_requested());
                        }};
@@ -223,16 +217,10 @@ const Scenario singleCommand{"A single-command watchdog has a separate budget af
                                          require(options.command == std::vector<std::string>{"run", "sleep"});
                                      });
                                  });
-                                 given("no separate command limit", [&] {
-                                     require(!parseDriver({"list"}).commandTimeout);
-                                 });
+                                 given("no separate command limit", [&] { require(!parseDriver({"list"}).commandTimeout); });
                                  given("invalid or ambiguous limits", [&] {
-                                     requireThrows<webfront::testdriver::UsageError>([&] {
-                                         parseDriver({"--command-timeout", "0", "list"});
-                                     });
-                                     requireThrows<webfront::testdriver::UsageError>([&] {
-                                         parseDriver({"--command-timeout", "bad", "list"});
-                                     });
+                                     requireThrows<webfront::testdriver::UsageError>([&] { parseDriver({"--command-timeout", "0", "list"}); });
+                                     requireThrows<webfront::testdriver::UsageError>([&] { parseDriver({"--command-timeout", "bad", "list"}); });
                                  });
                                  given("an option whose value is refused", [&] {
                                      const auto refusal = [](const std::vector<std::string>& line) -> std::string {
@@ -292,13 +280,7 @@ const Scenario driverWatchdog{"The driver watchdog keeps a native command limit 
                                       std::mutex                  mutex;
                                       std::condition_variable_any wake;
                                       std::unique_lock            lock{mutex};
-                                      if (!wake.wait_for(lock,
-                                                         stop,
-                                                         10s,
-                                                         [] {
-                                                             return false;
-                                                         })
-                                          && !stop.stop_requested())
+                                      if (!wake.wait_for(lock, stop, 10s, [] { return false; }) && !stop.stop_requested())
                                           fallback.request_stop();
                                   });
                                   require(deadline.expired(fallback.get_token()));
@@ -317,9 +299,7 @@ const Scenario driverStage{"The driver's time limit names the stage that wf test
                                using webfront::testdriver::Outcome;
                                const auto failureOf = [](const Outcome& outcome) {
                                    std::string text;
-                                   outcome.inspect([&](bool, int, bool, const std::string&, const std::string& failure) {
-                                       text = failure;
-                                   });
+                                   outcome.inspect([&](bool, int, bool, const std::string&, const std::string& failure) { text = failure; });
                                    return text;
                                };
                                given("a command that reported no stage", [&] {

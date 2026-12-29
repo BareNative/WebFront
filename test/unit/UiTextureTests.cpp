@@ -37,9 +37,7 @@ struct Scene {
     }
     TestInterfaceProducer view(ViewId id = 1, UiSize size = small) {
         TestInterfaceProducer producer{*exchange, id, size};
-        exchange->onRepaintNeeded(producer.view(), [this] {
-            ++repaints;
-        });
+        exchange->onRepaintNeeded(producer.view(), [this] { ++repaints; });
         return producer;
     }
     [[nodiscard]] const UiTextureLog& log() const {
@@ -65,9 +63,7 @@ public:
                 finish.acquire();
             }
         };
-        thread = std::thread([this, &producer, mark] {
-            result = producer.paint(mark);
-        });
+        thread = std::thread([this, &producer, mark] { result = producer.paint(mark); });
         entered.acquire();
     }
     BlockedPaint(const BlockedPaint&)            = delete;
@@ -115,9 +111,7 @@ const Scenario stillInterface{
         given("a view that has not painted", [&] {
             Scene scene;
             auto  view = scene.view();
-            then("there is nothing to compose, without any wait", [&] {
-                check(scene.exchange->acquire().error() == UiAcquireError::nothingYet);
-            });
+            then("there is nothing to compose, without any wait", [&] { check(scene.exchange->acquire().error() == UiAcquireError::nothingYet); });
         });
       }
 };
@@ -142,12 +136,8 @@ const Scenario fastProducer{
                     checkEqual(shown(*first), 1U);
                     checkEqual(shown(*second), 2U);
                 });
-                then("at most framesInFlight + 2 textures exist", [&] {
-                    check(scene.log().alive() <= 4);
-                });
-                then("the images never composed are counted", [&] {
-                    checkEqual(scene.exchange->statistics().abandoned, 19U);
-                });
+                then("at most framesInFlight + 2 textures exist", [&] { check(scene.log().alive() <= 4); });
+                then("the images never composed are counted", [&] { checkEqual(scene.exchange->statistics().abandoned, 19U); });
                 then("one more frame is refused until one is given back", [&] {
                     check(scene.exchange->acquire().error() == UiAcquireError::tooManyInFlight);
                     first->release();
@@ -174,9 +164,7 @@ const Scenario blockedProducer{
                     require(frame.has_value());
                     checkEqual(shown(*frame), 1U);
                 });
-                then("another publication meanwhile is refused", [&] {
-                    check(view.paint(3).error().error == UiPublishError::busy);
-                });
+                then("another publication meanwhile is refused", [&] { check(view.paint(3).error().error == UiPublishError::busy); });
                 blocked.complete();
                 then("the finished copy is the next one composed", [&] {
                     require(blocked.result.has_value());
@@ -207,9 +195,7 @@ const Scenario lateCallbacks{
                     check(result.error().error == UiPublishError::staleView);
                     checkEqual(scene.log().copies.load(), 1);
                 });
-                then("nothing of the old view is composed", [&] {
-                    check(scene.exchange->acquire().error() == UiAcquireError::nothingYet);
-                });
+                then("nothing of the old view is composed", [&] { check(scene.exchange->acquire().error() == UiAcquireError::nothingYet); });
             });
         });
         given("a view that was resized", [&] {
@@ -284,9 +270,7 @@ const Scenario popups{
             Scene scene;
             auto  view = scene.view();
             require(view.paint(1).has_value());
-            then("a popup image is refused", [&] {
-                check(view.paintPopup(5, {2, 2}).error().error == UiPublishError::noPopup);
-            });
+            then("a popup image is refused", [&] { check(view.paintPopup(5, {2, 2}).error().error == UiPublishError::noPopup); });
             when("a popup is shown and painted", [&] {
                 view.showPopup({
                     1,
@@ -386,9 +370,7 @@ const Scenario teardownRaces{
                 entered.release();
                 finish.acquire();
             });
-            std::thread engine([&] {
-                scene.exchange->replaceFactory(scene.factory);
-            });
+            std::thread engine([&] { scene.exchange->replaceFactory(scene.factory); });
             entered.acquire();
             std::thread host([&] {
                 view.end();
@@ -462,9 +444,7 @@ const Scenario repaintPerView{
             });
             then("the new one is asked at its first failure", [&] {
                 int asked = 0;
-                scene.exchange->onRepaintNeeded(view.view(), [&asked] {
-                    ++asked;
-                });
+                scene.exchange->onRepaintNeeded(view.view(), [&asked] { ++asked; });
                 scene.factory->control->failCopies = false;
                 require(view.paint(3).has_value());
                 scene.factory->control->failCopies = true;
@@ -529,9 +509,7 @@ const Scenario failures{
                     checkEqual(first.error().diagnostic, std::string("the test refuses to copy"));
                     checkEqual(shown(*scene.exchange->acquire()), 1U);
                 });
-                then("one repaint is asked, not one per failure", [&] {
-                    checkEqual(scene.repaints, 1);
-                });
+                then("one repaint is asked, not one per failure", [&] { checkEqual(scene.repaints, 1); });
             });
         });
         given("an engine that cannot create a texture", [&] {

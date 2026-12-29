@@ -122,9 +122,7 @@ const Scenario gzipRejectsReserved{"Gzip rejects reserved distance declarations 
                                        });
                                        given("zero padding after a complete member", [&] {
                                            const auto bytes = std::string(gzipfixtures::empty) + std::string(8, '\0');
-                                           then("strict member parsing rejects the padding", [&] {
-                                               require(!decodeGzip(bytes));
-                                           });
+                                           then("strict member parsing rejects the padding", [&] { require(!decodeGzip(bytes)); });
                                        });
                                    }};
 
@@ -134,9 +132,7 @@ const Scenario gzipDefault{"Gzip default output budget is four MiB across concat
                                std::string bytes;
                                for (std::size_t index = 0; index < memberCount; ++index)
                                    bytes += gzipfixtures::fixed;
-                               then("the default rejects a response just above four MiB", [&] {
-                                   require(!decodeGzip(bytes));
-                               });
+                               then("the default rejects a response just above four MiB", [&] { require(!decodeGzip(bytes)); });
                                then("an explicitly larger budget can permit the same valid content", [&] {
                                    const auto decoded = decodeGzip(bytes, memberCount * memberSize);
                                    require(decoded);
@@ -162,9 +158,7 @@ const Scenario gzipMatch{"Gzip match copies preserve overlapping history across 
                                  context.copyMatch(258, 1);
                                  then("the copy grows safely and the next copy fails without modifying output", [&] {
                                      require(output == std::string(259, 'x'));
-                                     requireThrows<webfront::http::gzip::InvalidGzip>([&] {
-                                         context.copyMatch(3, 1);
-                                     });
+                                     requireThrows<webfront::http::gzip::InvalidGzip>([&] { context.copyMatch(3, 1); });
                                      require(output == std::string(259, 'x'));
                                  });
                              });
@@ -174,26 +168,18 @@ const Scenario gzipBulk{"Gzip bulk reads require alignment and complete input", 
                             webfront::http::gzip::GzipReader reader("abc");
                             given("an unaligned reader", [&] {
                                 reader.bits(1);
-                                requireThrows<webfront::http::gzip::InvalidGzip>([&] {
-                                    reader.readBytes(1);
-                                });
+                                requireThrows<webfront::http::gzip::InvalidGzip>([&] { reader.readBytes(1); });
                                 reader.align();
                                 then("aligned reads consume only available bytes", [&] {
                                     require(reader.readBytes(2) == "bc");
                                     require(reader.done());
                                     require(reader.readBytes(0).empty());
-                                    requireThrows<webfront::http::gzip::InvalidGzip>([&] {
-                                        reader.readBytes(1);
-                                    });
+                                    requireThrows<webfront::http::gzip::InvalidGzip>([&] { reader.readBytes(1); });
                                 });
                             });
                             given("a truncated read", [&] {
-                                requireThrows<webfront::http::gzip::InvalidGzip>([&] {
-                                    reader.readBytes(4);
-                                });
-                                then("failure leaves the reader position unchanged", [&] {
-                                    require(reader.readBytes(3) == "abc");
-                                });
+                                requireThrows<webfront::http::gzip::InvalidGzip>([&] { reader.readBytes(4); });
+                                then("failure leaves the reader position unchanged", [&] { require(reader.readBytes(3) == "abc"); });
                             });
                         }};
 
@@ -209,9 +195,7 @@ const Scenario gzipCRC32{"Gzip CRC32 matches standard and binary reference vecto
                                  std::string bytes;
                                  for (unsigned byte = 0; byte < 256; ++byte)
                                      bytes.push_back(static_cast<char>(byte));
-                                 then("the result matches the independent zlib reference", [&] {
-                                     require(gzipCrc(bytes) == 0x29058c73u);
-                                 });
+                                 then("the result matches the independent zlib reference", [&] { require(gzipCrc(bytes) == 0x29058c73u); });
                              });
                          }};
 
@@ -410,9 +394,7 @@ const Scenario gzipBuffered{"Gzip buffered reads preserve logical byte offsets a
                                                 require(reader.readBytes(bytes.size() - consumed) == std::string_view(bytes).substr(consumed));
                                                 require(reader.done());
                                                 require(reader.bits(0) == 0);
-                                                requireThrows<InvalidGzip>([&] {
-                                                    reader.bits(1);
-                                                });
+                                                requireThrows<InvalidGzip>([&] { reader.bits(1); });
                                             }
                                         }
                                     });
@@ -425,12 +407,8 @@ const Scenario gzipBuffered{"Gzip buffered reads preserve logical byte offsets a
                                     require(reader.bits(7) == 127);
                                     require(reader.offset() == 1);
                                     require(reader.done());
-                                    requireThrows<InvalidGzip>([&] {
-                                        reader.bits(1);
-                                    });
-                                    requireThrows<InvalidGzip>([&] {
-                                        reader.bits(33);
-                                    });
+                                    requireThrows<InvalidGzip>([&] { reader.bits(1); });
+                                    requireThrows<InvalidGzip>([&] { reader.bits(33); });
                                 });
                                 given("optional header checksums and empty members between Huffman members", [&] {
                                     const auto bytes = std::string(gzipfixtures::optional) + std::string(gzipfixtures::empty)
@@ -472,9 +450,7 @@ const Scenario gzipLookahead{"Gzip lookahead retains prefetched bytes through al
                                          require(reader.offset() == 5);
                                          require(reader.bits(8) == 'f');
                                          require(reader.done());
-                                         requireThrows<InvalidGzip>([&] {
-                                             reader.consume(1);
-                                         });
+                                         requireThrows<InvalidGzip>([&] { reader.consume(1); });
                                      });
                                  });
                              }};
@@ -491,9 +467,7 @@ const Scenario gzipHuffman{"Gzip Huffman lookup preserves short tails, long code
                                });
                                given("a complete tree with codes longer than the direct table", [&] {
                                    std::array<unsigned, 512> tooMany{};
-                                   requireThrows<InvalidGzip>([&] {
-                                       (void)DeflateTree(tooMany);
-                                   });
+                                   requireThrows<InvalidGzip>([&] { (void)DeflateTree(tooMany); });
                                    // One code at each length 1..8 and two at length 9 make a complete alphabet.
                                    const std::array<unsigned, 10> lengths{1, 2, 3, 4, 5, 6, 7, 8, 9, 9};
                                    DeflateTree                    tree(lengths);
@@ -507,8 +481,6 @@ const Scenario gzipHuffman{"Gzip Huffman lookup preserves short tails, long code
                                    const std::array<unsigned, 1> lengths{0};
                                    DeflateTree                   tree(lengths);
                                    GzipReader                    reader(std::string_view("\0\0", 2));
-                                   requireThrows<InvalidGzip>([&] {
-                                       tree.decode(reader);
-                                   });
+                                   requireThrows<InvalidGzip>([&] { tree.decode(reader); });
                                });
                            }};

@@ -148,9 +148,7 @@ const Scenario namedStructures{
                 for (const int outside : {0, 11, -3}) {
                     settings.speed   = outside;
                     const auto bytes = wireOf(settings);
-                    requireThrows<runtime_error>([&] {
-                        (readAs<Settings>(bytes));
-                    });
+                    requireThrows<runtime_error>([&] { (readAs<Settings>(bytes)); });
                 }
             });
             then("a fraction beyond the bounds of an integer field is refused, not truncated into them", [&] {
@@ -165,9 +163,7 @@ const Scenario namedStructures{
                             {},
                             nullopt
                     });
-                    requireThrows<runtime_error>([&] {
-                        (readAs<Settings>(bytes));
-                    });
+                    requireThrows<runtime_error>([&] { (readAs<Settings>(bytes)); });
                 }
             });
             then("a float field is checked as sent, and accepts its own bounds", [&] {
@@ -176,35 +172,20 @@ const Scenario namedStructures{
                 requireEqual(readAs<Ratio>(wireOf(tuple<double>{10})).value, 10.0f);
                 for (const double outside : {10.0000001, 0.0999999}) {
                     const auto bytes = wireOf(tuple<double>{outside});
-                    requireThrows<runtime_error>([&] {
-                        (readAs<Ratio>(bytes));
-                    });
+                    requireThrows<runtime_error>([&] { (readAs<Ratio>(bytes)); });
                 }
             });
-            then("a structure without a default constructor is declared", [&] {
-                requireEqual(inspect::typescriptDeclaration<Fixed>(), string{"export type Fixed = [value: number];\n"});
-            });
-            then("two structures of the same name are refused", [&] {
-                requireThrows<logic_error>([&] {
-                    static_cast<void>(inspect::typescriptDeclaration<Point, OtherPoint>());
-                });
-            });
-            then("two structures sharing another are declared with it once", [&] {
-                requireEqual(inspect::typescriptDeclaration<Point, Point>(), string{"export type Point = [x: number, y: number];\n"});
-            });
+            then("a structure without a default constructor is declared",
+                 [&] { requireEqual(inspect::typescriptDeclaration<Fixed>(), string{"export type Fixed = [value: number];\n"}); });
+            then("two structures of the same name are refused",
+                 [&] { requireThrows<logic_error>([&] { static_cast<void>(inspect::typescriptDeclaration<Point, OtherPoint>()); }); });
+            then("two structures sharing another are declared with it once",
+                 [&] { requireEqual(inspect::typescriptDeclaration<Point, Point>(), string{"export type Point = [x: number, y: number];\n"}); });
             then("a tuple of another number of fields, or a field of another type, is refused", [&] {
-                requireThrows<runtime_error>([&] {
-                    (readAs<Point>(wireOf(tuple<double>{1})));
-                });
-                requireThrows<runtime_error>([&] {
-                    (readAs<Point>(wireOf(tuple<double, double, double>{1, 2, 3})));
-                });
-                requireThrows<runtime_error>([&] {
-                    (readAs<Point>(wireOf(tuple<double, string>{1, "y"})));
-                });
-                requireThrows<runtime_error>([&] {
-                    (readAs<Point>(wireOf(3.0)));
-                });
+                requireThrows<runtime_error>([&] { (readAs<Point>(wireOf(tuple<double>{1}))); });
+                requireThrows<runtime_error>([&] { (readAs<Point>(wireOf(tuple<double, double, double>{1, 2, 3}))); });
+                requireThrows<runtime_error>([&] { (readAs<Point>(wireOf(tuple<double, string>{1, "y"}))); });
+                requireThrows<runtime_error>([&] { (readAs<Point>(wireOf(3.0))); });
             });
         });
         given("the declarations for the page", [&] {

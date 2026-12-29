@@ -45,9 +45,8 @@ std::map<std::string, std::string> on(const Recorder& recorder, const Operations
 }
 
 std::size_t count(const Recorder& recorder, const Operations& ops, std::string_view tag) {
-    return static_cast<std::size_t>(std::ranges::count_if(ops, [&](const msg::DomOperation& op) {
-        return op.code == msg::DomOp::element && recorder.name(op.b) == tag;
-    }));
+    return static_cast<std::size_t>(
+        std::ranges::count_if(ops, [&](const msg::DomOperation& op) { return op.code == msg::DomOp::element && recorder.name(op.b) == tag; }));
 }
 
 forms::Field<Settings>& fieldNamed(forms::Description<Settings>& description, std::string_view name) {
@@ -72,9 +71,7 @@ const Scenario handWrittenDescriptors{"Hand-written descriptors parse and format
                                                   require(fieldNamed(description, "pattern").choices == std::vector<std::string>{"glider", "pulsar", "random"});
                                                   require(fieldNamed(description, "pattern").label == "pattern");
                                                   require(fieldNamed(description, "title").kind == forms::Kind::text);
-                                                  requireNothrow([&] {
-                                                      forms::validate(description);
-                                                  });
+                                                  requireNothrow([&] { forms::validate(description); });
                                               });
                                               then("read formats each member as the browser shows it, independently of the standard", [&] {
                                                   settings.density = 1.0;
@@ -182,79 +179,53 @@ const Scenario descriptorsValidated{"Descriptors are validated before generation
                                         when("a name is not an identifier or is repeated", [&] {
                                             auto badType = description;
                                             badType.name = "Settings type";
-                                            requireThrows<std::invalid_argument>([&] {
-                                                forms::validate(badType);
-                                            });
+                                            requireThrows<std::invalid_argument>([&] { forms::validate(badType); });
                                             auto badField           = description;
                                             badField.fields[0].name = "1speed";
-                                            requireThrows<std::invalid_argument>([&] {
-                                                forms::validate(badField);
-                                            });
+                                            requireThrows<std::invalid_argument>([&] { forms::validate(badField); });
                                             auto repeated           = description;
                                             repeated.fields[1].name = "speed";
-                                            requireThrows<std::invalid_argument>([&] {
-                                                forms::typescriptDeclaration(repeated);
-                                            });
+                                            requireThrows<std::invalid_argument>([&] { forms::typescriptDeclaration(repeated); });
                                         });
                                         when("the type name is one TypeScript refuses for an interface", [&] {
                                             for (auto name : {"number", "string", "any", "boolean", "var", "let", "interface", "eval", "arguments"}) {
                                                 auto reserved = description;
                                                 reserved.name = name;
-                                                requireThrows<std::invalid_argument>([&] {
-                                                    forms::validate(reserved);
-                                                });
+                                                requireThrows<std::invalid_argument>([&] { forms::validate(reserved); });
                                             }
                                         });
                                         when("an integer has fractional bounds, which would shift the browser's steps", [&] {
                                             auto fractional            = description;
                                             fractional.fields[0].range = forms::Bounds{0.5, 10};
-                                            requireThrows<std::invalid_argument>([&] {
-                                                forms::validate(fractional);
-                                            });
+                                            requireThrows<std::invalid_argument>([&] { forms::validate(fractional); });
                                             auto number            = description;
                                             number.fields[1].range = forms::Bounds{0.5, 0.75};
-                                            requireNothrow([&] {
-                                                forms::validate(number);
-                                            });
+                                            requireNothrow([&] { forms::validate(number); });
                                         });
                                         when("bounds are inverted, not finite or on a member that is not a number", [&] {
                                             auto inverted            = description;
                                             inverted.fields[0].range = forms::Bounds{10, 1};
-                                            requireThrows<std::invalid_argument>([&] {
-                                                forms::validate(inverted);
-                                            });
+                                            requireThrows<std::invalid_argument>([&] { forms::validate(inverted); });
                                             auto infinite            = description;
                                             infinite.fields[0].range = forms::Bounds{0, std::numeric_limits<double>::infinity()};
-                                            requireThrows<std::invalid_argument>([&] {
-                                                forms::validate(infinite);
-                                            });
+                                            requireThrows<std::invalid_argument>([&] { forms::validate(infinite); });
                                             auto text            = description;
                                             text.fields[4].range = forms::Bounds{0, 1};
-                                            requireThrows<std::invalid_argument>([&] {
-                                                forms::validate(text);
-                                            });
+                                            requireThrows<std::invalid_argument>([&] { forms::validate(text); });
                                         });
                                         when("choices are missing, repeated or given to another kind, or an accessor is missing", [&] {
                                             auto none              = description;
                                             none.fields[3].choices = {};
-                                            requireThrows<std::invalid_argument>([&] {
-                                                forms::validate(none);
-                                            });
+                                            requireThrows<std::invalid_argument>([&] { forms::validate(none); });
                                             auto repeated              = description;
                                             repeated.fields[3].choices = {"glider", "glider"};
-                                            requireThrows<std::invalid_argument>([&] {
-                                                forms::validate(repeated);
-                                            });
+                                            requireThrows<std::invalid_argument>([&] { forms::validate(repeated); });
                                             auto stray              = description;
                                             stray.fields[4].choices = {"a"};
-                                            requireThrows<std::invalid_argument>([&] {
-                                                forms::validate(stray);
-                                            });
+                                            requireThrows<std::invalid_argument>([&] { forms::validate(stray); });
                                             auto unreadable           = description;
                                             unreadable.fields[2].read = {};
-                                            requireThrows<std::invalid_argument>([&] {
-                                                forms::validate(unreadable);
-                                            });
+                                            requireThrows<std::invalid_argument>([&] { forms::validate(unreadable); });
                                         });
                                     }};
 
@@ -263,9 +234,8 @@ const Scenario descriptionGenerates{
     {"forms"},
     [] {
         given("the hand-written settings", [&] {
-            then("numbers, booleans, strings and the union of the choices are declared, with labels and bounds", [&] {
-                require(forms::typescriptDeclaration(forms_fixture::settingsDescription()) == forms_fixture::settingsDeclaration);
-            });
+            then("numbers, booleans, strings and the union of the choices are declared, with labels and bounds",
+                 [&] { require(forms::typescriptDeclaration(forms_fixture::settingsDescription()) == forms_fixture::settingsDeclaration); });
         });
         given("labels and choices that would break out of a comment or a string", [&] {
             struct Odd {
@@ -367,9 +337,7 @@ const Scenario formBuilt{
         });
         when("the browser sends valid values", [&] {
             std::vector<std::string> changed;
-            form.onChange([&](std::string_view name) {
-                changed.emplace_back(name);
-            });
+            form.onChange([&](std::string_view name) { changed.emplace_back(name); });
             recorder.event(form.control("speed"), "input", "8");
             recorder.event(form.control("wrap"), "change", "false");
             recorder.event(form.control("pattern"), "change", "random");
@@ -387,17 +355,14 @@ const Scenario formBuilt{
             std::vector<std::string> changed;
             auto                     tag = std::make_shared<std::string>("first");
             form.onChange([&, tag](std::string_view name) {
-                form.onChange([&](std::string_view next) {
-                    changed.emplace_back("second:" + std::string(next));
-                });
+                form.onChange([&](std::string_view next) { changed.emplace_back("second:" + std::string(next)); });
                 // The replaced callback still runs, with its captures alive.
                 changed.emplace_back(*tag + ":" + std::string(name));
             });
             recorder.event(form.control("speed"), "input", "8");
             recorder.event(form.control("speed"), "input", "7");
-            then("the first call completes and the next change reaches the new callback", [&] {
-                require(changed == std::vector<std::string>{"first:speed", "second:speed"});
-            });
+            then("the first call completes and the next change reaches the new callback",
+                 [&] { require(changed == std::vector<std::string>{"first:speed", "second:speed"}); });
         });
         when("the browser sends a refused value, then a valid one", [&] {
             recorder.event(form.control("speed"), "input", "42");
@@ -460,9 +425,7 @@ const Scenario formBuilt{
             auto other        = forms::form(recorder.doc, root, unlisted, forms_fixture::settingsDescription());
             auto built        = recorder.take();
             then("no option is selected, as after a refresh, instead of the first one", [&] {
-                require(std::ranges::none_of(built, [&](const auto& op) {
-                    return op.code == msg::DomOp::attribute && recorder.name(op.b) == "selected";
-                }));
+                require(std::ranges::none_of(built, [&](const auto& op) { return op.code == msg::DomOp::attribute && recorder.name(op.b) == "selected"; }));
                 require(on(recorder, built, other.control("pattern"), msg::DomOp::property)
                         == std::map<std::string, std::string>{
                             {"selectedIndex", "-1"}});
@@ -470,15 +433,11 @@ const Scenario formBuilt{
         });
         when("an accessor throws while a form is built", [&] {
             auto failing           = forms_fixture::settingsDescription();
-            failing.fields[2].read = [](const Settings&) -> std::string {
-                throw std::runtime_error("unreadable");
-            };
-            const auto nodes     = recorder.state->nodes.size();
-            const auto listeners = recorder.state->listeners.size();
-            auto       other     = std::make_shared<Settings>();
-            requireThrows<std::runtime_error>([&] {
-                forms::form(recorder.doc, root, other, failing);
-            });
+            failing.fields[2].read = [](const Settings&) -> std::string { throw std::runtime_error("unreadable"); };
+            const auto nodes       = recorder.state->nodes.size();
+            const auto listeners   = recorder.state->listeners.size();
+            auto       other       = std::make_shared<Settings>();
+            requireThrows<std::runtime_error>([&] { forms::form(recorder.doc, root, other, failing); });
             then("the elements already created are removed with their listeners and their share of the object", [&] {
                 require(recorder.state->nodes.size() == nodes);
                 require(recorder.state->listeners.size() == listeners);
@@ -495,23 +454,15 @@ const Scenario formBuilt{
                 }
             });
             worker.join();
-            then("it throws like the other methods instead of racing with event dispatch", [&] {
-                require(refused);
-            });
+            then("it throws like the other methods instead of racing with event dispatch", [&] { require(refused); });
         });
         when("a field name is unknown or the description is invalid", [&] {
-            requireThrows<std::out_of_range>([&] {
-                form.control("missing");
-            });
+            requireThrows<std::out_of_range>([&] { form.control("missing"); });
             auto invalid = forms_fixture::settingsDescription();
             invalid.name = "";
             recorder.take();
-            requireThrows<std::invalid_argument>([&] {
-                forms::form(recorder.doc, root, settings, invalid);
-            });
-            requireThrows<std::invalid_argument>([&] {
-                forms::form(recorder.doc, root, std::shared_ptr<Settings>{}, forms_fixture::settingsDescription());
-            });
+            requireThrows<std::invalid_argument>([&] { forms::form(recorder.doc, root, settings, invalid); });
+            requireThrows<std::invalid_argument>([&] { forms::form(recorder.doc, root, std::shared_ptr<Settings>{}, forms_fixture::settingsDescription()); });
             require(recorder.take().empty());
         });
       }
@@ -550,16 +501,10 @@ const Scenario inspectorShows{
         });
         when("an accessor throws while another inspector is built", [&] {
             auto failing           = forms_fixture::settingsDescription();
-            failing.fields[3].read = [](const Settings&) -> std::string {
-                throw std::runtime_error("unreadable");
-            };
-            const auto nodes = recorder.state->nodes.size();
-            requireThrows<std::runtime_error>([&] {
-                forms::inspector(recorder.doc, recorder.doc.island(), settings, failing);
-            });
-            then("its elements are removed", [&] {
-                require(recorder.state->nodes.size() == nodes);
-            });
+            failing.fields[3].read = [](const Settings&) -> std::string { throw std::runtime_error("unreadable"); };
+            const auto nodes       = recorder.state->nodes.size();
+            requireThrows<std::runtime_error>([&] { forms::inspector(recorder.doc, recorder.doc.island(), settings, failing); });
+            then("its elements are removed", [&] { require(recorder.state->nodes.size() == nodes); });
         });
       }
 };

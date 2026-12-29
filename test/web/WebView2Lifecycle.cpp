@@ -192,9 +192,7 @@ int firstFramePresentation(bool noFrame) {
     using namespace webfront::frontend::detail::webview2;
     webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
-        std::stop_callback cleanup(stop, [&] {
-            server.stop();
-        });
+        std::stop_callback cleanup(stop, [&] { server.stop(); });
         server.run();
     });
     Apartment                                                                  apartment;
@@ -209,9 +207,7 @@ int firstFramePresentation(bool noFrame) {
     bool    messageReceived = false;
     bool    observed        = false;
     Actions actions;
-    actions.onFailure = [&] {
-        session->fail();
-    };
+    actions.onFailure  = [&] { session->fail(); };
     session->viewReady = [&] {
         Microsoft::WRL::ComPtr<ICoreWebView2Controller2> controller;
         check(session->controller.As(&controller), "querying background controller");
@@ -345,9 +341,7 @@ int refusedFocus() {
     using namespace webfront::frontend::detail::webview2;
     webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
-        std::stop_callback cleanup(stop, [&] {
-            server.stop();
-        });
+        std::stop_callback cleanup(stop, [&] { server.stop(); });
         server.run();
     });
     Apartment                                                                  apartment;
@@ -398,9 +392,7 @@ int refusedOpacity() {
     require(hook.handle != nullptr, "The case could not watch the creation of the window");
     webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
-        std::stop_callback cleanup(stop, [&] {
-            server.stop();
-        });
+        std::stop_callback cleanup(stop, [&] { server.stop(); });
         server.run();
     });
     Apartment                                                                  apartment;
@@ -410,9 +402,7 @@ int refusedOpacity() {
     session->createWindow(true);
     require(stripped == 1, "The window kept its layered style: nothing was refused");
     bool seen          = false;
-    session->viewReady = [&] {
-        seen = IsWindowVisible(session->window) != 0;
-    };
+    session->viewReady = [&] { seen = IsWindowVisible(session->window) != 0; };
     session->start(userDataFolder());
     session->run();
     require(seen, "The window was not shown");
@@ -466,9 +456,7 @@ int refusedView() {
     using namespace webfront::frontend::detail::webview2;
     webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
-        std::stop_callback cleanup(stop, [&] {
-            server.stop();
-        });
+        std::stop_callback cleanup(stop, [&] { server.stop(); });
         server.run();
     });
     Apartment                                                                  apartment;
@@ -478,9 +466,7 @@ int refusedView() {
     session->url                  = pageUrl(server, "no-bridge.html");
     session->contentPolicy        = webfront::detail::BoundContentPolicy{origin(server), {}};
     bool made                     = false;
-    session->viewReady            = [&] {
-        made = true;
-    };
+    session->viewReady            = [&] { made = true; };
     session->createWindow(true);
     session->start(userDataFolder(), RefusingEnvironment::create);
     session->run();
@@ -580,9 +566,7 @@ int lateNavigationFailure() {
     // Start on allowed HTTP content; about:blank is deliberately outside the content policy.
     webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
-        std::stop_callback cleanup(stop, [&] {
-            server.stop();
-        });
+        std::stop_callback cleanup(stop, [&] { server.stop(); });
         server.run();
     });
     Apartment                                                                  apartment;
@@ -593,11 +577,9 @@ int lateNavigationFailure() {
     session->createWindow(webfront::testdriver::visibleWindows);
     require(static_cast<bool>(IsWindowVisible(session->window)) == webfront::testdriver::visibleWindows, "Window visibility option was ignored");
     Actions actions;
-    actions.onFailure = [&] {
-        session->fail();
-    };
-    bool observed    = false;
-    actions.dispatch = [&](UINT) {
+    actions.onFailure = [&] { session->fail(); };
+    bool observed     = false;
+    actions.dispatch  = [&](UINT) {
         if (!session->view || session->loadingInitialPage())
             return;
         KillTimer(actions.window, 1);
@@ -645,9 +627,7 @@ int fileServices(std::string_view mode) {
 
     webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
-        std::stop_callback cleanupServer(stop, [&] {
-            server.stop();
-        });
+        std::stop_callback cleanupServer(stop, [&] { server.stop(); });
         server.run();
     });
     Apartment                                                                  apartment;
@@ -656,9 +636,7 @@ int fileServices(std::string_view mode) {
     session->contentPolicy = webfront::detail::BoundContentPolicy{origin(server), {}};
     session->createWindow(webfront::testdriver::visibleWindows);
     Actions actions;
-    actions.onFailure = [&] {
-        session->fail();
-    };
+    actions.onFailure                                            = [&] { session->fail(); };
     bool                                                   ready = false, interceptRequested = false, clicked = false, asked = false, finished = false;
     Microsoft::WRL::ComPtr<ICoreWebView2DownloadOperation> download;
     Microsoft::WRL::ComPtr<ICoreWebView2DevToolsProtocolEventReceiver> chooser;
@@ -780,9 +758,7 @@ int scriptDialogs() {
     using namespace webfront::frontend::detail::webview2;
     webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
-        std::stop_callback cleanupServer(stop, [&] {
-            server.stop();
-        });
+        std::stop_callback cleanupServer(stop, [&] { server.stop(); });
         server.run();
     });
     Apartment                                                                  apartment;
@@ -799,9 +775,7 @@ int scriptDialogs() {
     };
     session->createWindow(webfront::testdriver::visibleWindows);
     Actions actions;
-    actions.onFailure = [&] {
-        session->fail();
-    };
+    actions.onFailure = [&] { session->fail(); };
     std::wstring title;
     auto         deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30};
     actions.dispatch      = [&](UINT) {
@@ -879,10 +853,8 @@ int runtimeReadyBeforePageLoad() {
     Actions    actions;
     bool       observed      = false;
     bool       closeObserved = false;
-    actions.onFailure        = [&] {
-        session->fail();
-    };
-    actions.dispatch = [&](UINT) {
+    actions.onFailure        = [&] { session->fail(); };
+    actions.dispatch         = [&](UINT) {
         if (!SlowPageFS::waiting)
             return;
         KillTimer(actions.window, 1);
@@ -1025,9 +997,7 @@ int showTwice(std::string_view page, bool earlyClose = false, bool checksApartme
     for (int iteration = 0; iteration < 2; ++iteration) {
         App               app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
         std::atomic<bool> connected = false;
-        app.onUIStarted([&](App::UI) {
-            connected = true;
-        });
+        app.onUIStarted([&](App::UI) { connected = true; });
         EarlyNativeClose closer(earlyClose);
         app.show(page);
         if (earlyClose)
@@ -1048,21 +1018,15 @@ int run(std::string_view mode) {
     if (!webView2ClosesServer())
         return 1;
     const std::map<std::string_view, std::function<int()>> cases{
-        {              "first-frame",
-         [] {
-         return firstFramePresentation(false);
-         }                            },
-        {          "present-timeout",
-         [] {
-         return firstFramePresentation(true);
-         }                            },
+        {              "first-frame", [] { return firstFramePresentation(false); }                                     },
+        {          "present-timeout",                                       [] { return firstFramePresentation(true); }},
         {         "file-dialog-open",
          [] {
              return fileDialog({
                  .kind      = webfront::frontend::FileDialog::Kind::openMany,
-                 .filters   = {                            {"Firmware", {"hex", "elf"}},                  {"Trace", {"vcd"}}},
-                  .directory = std::filesystem::temp_directory_path()});
-                  }                                      },
+                 .filters   = {                                                                                   {"Firmware", {"hex", "elf"}},                                                                         {"Trace", {"vcd"}}},
+                                                                         .directory = std::filesystem::temp_directory_path()});
+                                                                         }                                                                                                                       },
         {         "file-dialog-save",
          [] {
          return fileDialog({.kind          = webfront::frontend::FileDialog::Kind::save,
@@ -1070,58 +1034,34 @@ int run(std::string_view mode) {
          .directory     = std::filesystem::temp_directory_path(),
          .suggestedName = "trace.vcd"});
          }},
-        {       "file-dialog-folder",
-         [] {
-         return fileDialog({.kind = webfront::frontend::FileDialog::Kind::folder});
-         }                          },
-        {              "file-choose",
-         [] {
-         return fileServices("choose");
-         }},
-        {              "file-cancel",
-         [] {
-         return fileServices("cancel");
-         }                          },
-        {           "script-dialogs",              scriptDialogs},
-        {            "file-download",
-         [] {
-         return fileServices("download");
-         }},
-        {            "runtime-ready", runtimeReadyBeforePageLoad                          },
-        {   "closed-startup-timeout",
-         [] {
-         return startupCompletion(false);
-         }},
-        {   "failed-startup-timeout",
-         [] {
-         return startupCompletion(true);
-         }                          },
-        {  "late-navigation-failure",      lateNavigationFailure},
-        {"secondary-startup-timeout",    secondaryStartupTimeout},
-        {                      "mta",                  rejectMta},
+        {       "file-dialog-folder", [] { return fileDialog({.kind = webfront::frontend::FileDialog::Kind::folder}); }                                                                                                           },
+        {              "file-choose",                                             [] { return fileServices("choose"); }},
+        {              "file-cancel",                                             [] { return fileServices("cancel"); }                          },
+        {           "script-dialogs",                                                                     scriptDialogs},
+        {            "file-download",                                           [] { return fileServices("download"); }                          },
+        {            "runtime-ready",                                                        runtimeReadyBeforePageLoad},
+        {   "closed-startup-timeout",                                           [] { return startupCompletion(false); }                          },
+        {   "failed-startup-timeout",                                            [] { return startupCompletion(true); }},
+        {  "late-navigation-failure",                                                             lateNavigationFailure                          },
+        {"secondary-startup-timeout",                                                           secondaryStartupTimeout},
+        {                      "mta",                                                                         rejectMta                          },
         {          "missing-runtime",
          [] {
          SetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", L"C:\\WebFront-runtime-does-not-exist");
          return expectOpenFailure("0", "Evergreen Runtime");
          }},
-        {            "refused-focus",               refusedFocus                          },
-        {          "refused-opacity",             refusedOpacity},
-        {             "refused-view",                refusedView},
-        {    "refused-view-for-good",         refusedViewForGood},
+        {            "refused-focus",                                                                      refusedFocus                                                                                                           },
+        {          "refused-opacity",                                                                    refusedOpacity},
+        {             "refused-view",                                                                       refusedView                          },
+        {    "refused-view-for-good",                                                                refusedViewForGood},
         {            "repeated-show",
          [] {
          showTwice("rejected-ready.html", false, false);
          showTwice("encoded path %23.html?x=1#example", false, false);
          return showTwice("no-bridge.html");
-         }},
-        {    "navigation-diagnostic",
-         [] {
-         return expectOpenFailure("0", "navigation failed");
          }                          },
-        {       "native-early-close",
-         [] {
-         return showTwice("no-bridge.html", true);
-         }},
+        {    "navigation-diagnostic",                        [] { return expectOpenFailure("0", "navigation failed"); }                                                                                 },
+        {       "native-early-close",                                  [] { return showTwice("no-bridge.html", true); }},
     };
     const auto test = cases.find(mode);
     return test == cases.end() ? 1 : test->second();

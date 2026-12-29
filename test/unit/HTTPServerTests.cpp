@@ -36,9 +36,7 @@ const Scenario hTTPRequest{"HTTP Request", [] {
                                    request.uri = "http://aaa.bbb.ccc/bozo%20le%20clown";
 
                                    when("decoding url", [&] {
-                                       then("% are expanded and decoded", [&] {
-                                           require(uri::decode(request.uri) == "http://aaa.bbb.ccc/bozo le clown");
-                                       });
+                                       then("% are expanded and decoded", [&] { require(uri::decode(request.uri) == "http://aaa.bbb.ccc/bozo le clown"); });
                                    });
                                });
 
@@ -146,9 +144,7 @@ const Scenario requestParser{"RequestParser", [] {
                                                   "Accept-Encoding: deflate\r\nConnection: Keep-Alive\r\n\r\n"};
                                      when("parsing it", [&] {
                                          Request request;
-                                         requireNothrow([&] {
-                                             request.parseSomeData(input.cbegin(), input.cend());
-                                         });
+                                         requireNothrow([&] { request.parseSomeData(input.cbegin(), input.cend()); });
                                          then("It should fill correctly the Request structure", [&] {
                                              require(request.completed());
                                              require(request.uri == "/hello.htm");
@@ -174,9 +170,7 @@ const Scenario requestParser{"RequestParser", [] {
                                                   "Keep-Alive\r\n\r\n"};
                                      when("parsing it", [&] {
                                          Request request;
-                                         requireThrows([&] {
-                                             request.parseSomeData(input.cbegin(), input.cend());
-                                         });
+                                         requireThrows([&] { request.parseSomeData(input.cbegin(), input.cend()); });
                                      });
                                  });
 
@@ -186,9 +180,7 @@ const Scenario requestParser{"RequestParser", [] {
                                                   "Upgrade\r\nUpgrade: websocket\r\n\r\n"};
                                      when("parsing it", [&] {
                                          Request request;
-                                         requireNothrow([&] {
-                                             request.parseSomeData(input.cbegin(), input.cend());
-                                         });
+                                         requireNothrow([&] { request.parseSomeData(input.cbegin(), input.cend()); });
                                          then("An upgrade request should be detected", [&] {
                                              require(request.completed());
                                              require(request.isUpgradeRequest("websocket"));
@@ -214,9 +206,7 @@ const Scenario requestParsing{"Request parsing", [] {
                                       string  input{"DELETE /ressource.txt HTTP/1.1\r\nUser-Agent: Mozilla / 4.0 (compatible; MSIE5.01; Windows NT)\r\nHost: "
                                                     "www.bernardlehacker.com\r\nConnection: Keep-Alive\r\n\r\n"};
                                       Request request;
-                                      requireNothrow([&] {
-                                          request.parseSomeData(input.cbegin(), input.cend());
-                                      });
+                                      requireNothrow([&] { request.parseSomeData(input.cbegin(), input.cend()); });
                                       require(request.completed());
                                       require(request.uri == "/ressource.txt");
                                       require(request.method == Request::Method::Delete);
@@ -237,9 +227,7 @@ const Scenario requestParsing{"Request parsing", [] {
                                           "x3JJHMbDL1EzLkh9GBhXDw==\r\nSec-WebSocket-Protocol: chat, superchat\r\nSec-WebSocket-Version: 13\r\nOrigin: "
                                           "http://example.com\r\n\r\n"};
                                       Request request;
-                                      requireNothrow([&] {
-                                          request.parseSomeData(input.cbegin(), input.cend());
-                                      });
+                                      requireNothrow([&] { request.parseSomeData(input.cbegin(), input.cend()); });
                                       require(request.completed());
                                       require(request.uri == "/chat");
                                       require(request.method == Request::Method::Get);
@@ -262,9 +250,7 @@ const Scenario requestParsing{"Request parsing", [] {
                                       string  input{"HEAD /file.txt HTTP/1.1\r\nUser-Agent: Mozilla / 4.0 (compatible; MSIE5.01; Windows NT)\r\nHost: "
                                                     "www.bernardlehacker.com\r\nConnection: Keep-Alive\r\nAccept-Encoding: br\r\n\r\n"};
                                       Request request;
-                                      requireNothrow([&] {
-                                          request.parseSomeData(input.cbegin(), input.cend());
-                                      });
+                                      requireNothrow([&] { request.parseSomeData(input.cbegin(), input.cend()); });
                                       require(request.completed());
                                       require(request.uri == "/file.txt");
                                       require(request.method == Request::Method::Head);
@@ -272,9 +258,7 @@ const Scenario requestParsing{"Request parsing", [] {
                                           RequestHandler<Net, MockFileSystem<ResourceAndFile>> handler{"."};
                                           auto                                                 response = handler.handleRequest(request);
 
-                                          then("It should find the file", [&] {
-                                              require(response.statusCode == Response::ok);
-                                          });
+                                          then("It should find the file", [&] { require(response.statusCode == Response::ok); });
                                       });
                                   });
 
@@ -283,9 +267,7 @@ const Scenario requestParsing{"Request parsing", [] {
                                                    "www.bernardlehacker.com\r\nConnection: Keep-Alive\r\n\r\n"};
 
                                       Request request;
-                                      requireThrows<BadRequestException>([&] {
-                                          request.parseSomeData(input.cbegin(), input.cend());
-                                      });
+                                      requireThrows<BadRequestException>([&] { request.parseSomeData(input.cbegin(), input.cend()); });
                                   });
                               }};
 
@@ -309,15 +291,11 @@ const Scenario headerWhitespace{
                 input            += control;
                 input            += "more\r\n\r\n";
                 Request request;
-                requireThrows<BadRequestException>([&] {
-                    request.parseSomeData(input.begin(), input.end());
-                });
+                requireThrows<BadRequestException>([&] { request.parseSomeData(input.begin(), input.end()); });
             }
             const std::string input = "GET / HTTP/1.1\r\nX-Test: value\rmore\r\n\r\n";
             Request           request;
-            requireThrows<BadRequestException>([&] {
-                request.parseSomeData(input.begin(), input.end());
-            });
+            requireThrows<BadRequestException>([&] { request.parseSomeData(input.begin(), input.end()); });
         });
         given("a forbidden control character before a field value", [] {
             for (const std::string prefix : {"X-Test:", "X-Test: "}) {
@@ -326,9 +304,7 @@ const Scenario headerWhitespace{
                     input            += control;
                     input            += "value\r\n\r\n";
                     Request request;
-                    requireThrows<BadRequestException>([&] {
-                        request.parseSomeData(input.begin(), input.end());
-                    });
+                    requireThrows<BadRequestException>([&] { request.parseSomeData(input.begin(), input.end()); });
                 }
             }
         });
@@ -340,17 +316,11 @@ const Scenario asynchronousRequest{"Asynchronous Request parsing", [] {
                                            string  chunk2{" Mozilla / 4.0 (compatible; MSIE5.01; Windows NT)\r\nHost: "};
                                            string  chunk3{"www.bernardlehacker.com\r\nConnection: Keep-Alive\r\nAccept-Encoding: br\r\n\r\n"};
                                            Request request;
-                                           requireNothrow([&] {
-                                               request.parseSomeData(chunk1.cbegin(), chunk1.cend());
-                                           });
+                                           requireNothrow([&] { request.parseSomeData(chunk1.cbegin(), chunk1.cend()); });
                                            require(!request.completed());
-                                           requireNothrow([&] {
-                                               request.parseSomeData(chunk2.cbegin(), chunk2.cend());
-                                           });
+                                           requireNothrow([&] { request.parseSomeData(chunk2.cbegin(), chunk2.cend()); });
                                            require(!request.completed());
-                                           requireNothrow([&] {
-                                               request.parseSomeData(chunk3.cbegin(), chunk3.cend());
-                                           });
+                                           requireNothrow([&] { request.parseSomeData(chunk3.cbegin(), chunk3.cend()); });
                                            require(request.completed());
                                            require(request.uri == "/file.txt");
                                            require(request.method == Request::Method::Head);
@@ -358,9 +328,7 @@ const Scenario asynchronousRequest{"Asynchronous Request parsing", [] {
                                                RequestHandler<Net, MockFileSystem<ResourceAndFile>> handler{"."};
                                                auto                                                 response = handler.handleRequest(request);
 
-                                               then("It should find the file", [&] {
-                                                   require(response.statusCode == Response::ok);
-                                               });
+                                               then("It should find the file", [&] { require(response.statusCode == Response::ok); });
                                            });
                                        });
                                    }};
@@ -370,9 +338,7 @@ const Scenario requestHandlerHTTP{"RequestHandler on a HTTP GET", [] {
                                           string  input{"GET /compressed.txt HTTP/1.1\r\nUser-Agent: Mozilla / 4.0 (compatible; MSIE5.01; Windows NT)\r\nHost: "
                                                         "www.bernardlehacker.com\r\nConnection: Keep-Alive\r\n\r\n"};
                                           Request request;
-                                          requireNothrow([&] {
-                                              request.parseSomeData(input.cbegin(), input.cend());
-                                          });
+                                          requireNothrow([&] { request.parseSomeData(input.cbegin(), input.cend()); });
                                           require(request.completed());
                                           require(request.uri == "/compressed.txt");
                                           require(request.method == Request::Method::Get);
@@ -391,9 +357,7 @@ const Scenario requestHandlerHTTP{"RequestHandler on a HTTP GET", [] {
                                           string  input{"GET /compressed.txt HTTP/1.1\r\nUser-Agent: Mozilla / 4.0 (compatible; MSIE5.01; Windows NT)\r\nHost: "
                                                         "www.bernardlehacker.com\r\nConnection: Keep-Alive\r\nAccept-encoding: gzip, br, deflate\r\n\r\n"};
                                           Request request;
-                                          requireNothrow([&] {
-                                              request.parseSomeData(input.cbegin(), input.cend());
-                                          });
+                                          requireNothrow([&] { request.parseSomeData(input.cbegin(), input.cend()); });
                                           require(request.completed());
                                           require(request.uri == "/compressed.txt");
                                           require(request.method == Request::Method::Get);
@@ -446,9 +410,7 @@ struct UpgradingNet : networking::NetworkingMock {
     }
 
     static webfront::testing::ManualSender Send(Socket&, const auto&) {
-        return webfront::testing::ManualSender([](webfront::testing::ManualSender::Completion completion) {
-            heldSend = std::move(completion);
-        });
+        return webfront::testing::ManualSender([](webfront::testing::ManualSender::Completion completion) { heldSend = std::move(completion); });
     }
 };
 
@@ -460,18 +422,14 @@ const Scenario stoppedServer{"A stopped server hands no connection over", [] {
                                      UpgradingNet::reset(false);
                                      {
                                          http::Server<UpgradingNet, fs::DefaultFS> server("127.0.0.1", "0");
-                                         server.onUpgrade([&upgrades](UpgradingNet::Socket&&) {
-                                             ++upgrades;
-                                         });
+                                         server.onUpgrade([&upgrades](UpgradingNet::Socket&&) { ++upgrades; });
                                          require(UpgradingNet::heldSend.complete);
 
                                          when("the server is stopped before the response is written", [&] {
                                              server.stop();
                                              UpgradingNet::heldSend.complete({}, 0);
 
-                                             then("the connection is closed instead of being upgraded", [&] {
-                                                 require(upgrades == 0);
-                                             });
+                                             then("the connection is closed instead of being upgraded", [&] { require(upgrades == 0); });
                                          });
                                      }
                                  });
@@ -482,9 +440,7 @@ const Scenario failedAccept{"A failed accept does not stop the server from accep
                                     UpgradingNet::reset(true);
                                     http::Server<UpgradingNet, fs::DefaultFS> server("127.0.0.1", "0");
 
-                                    then("the connection is served", [&] {
-                                        require(UpgradingNet::heldSend.complete);
-                                    });
+                                    then("the connection is served", [&] { require(UpgradingNet::heldSend.complete); });
                                 });
                             }};
 
@@ -531,11 +487,8 @@ const Scenario requestHandlerIgnores{"RequestHandler ignores the query string of
                                                  require(RecordingFS::opened == vector<string>{"index.html"});
                                              });
                                          });
-                                         given("A HEAD request with a query", [&] {
-                                             then("The file is found", [&] {
-                                                 require(get("/app.js?v=2", Request::Method::Head) == Response::ok);
-                                             });
-                                         });
+                                         given("A HEAD request with a query",
+                                               [&] { then("The file is found", [&] { require(get("/app.js?v=2", Request::Method::Head) == Response::ok); }); });
                                          given("A percent-encoded question mark", [&] {
                                              then("It is part of the file name, not a query", [&] {
                                                  require(get("/a%3Fb.txt") == Response::ok);
@@ -554,9 +507,7 @@ const Scenario hTTPVersion{"HTTP version digits cannot overflow their integer fi
                                for (const std::string version : {"99999999999999999999.1", "1.99999999999999999999"}) {
                                    const auto input = "GET / HTTP/" + version + "\r\n\r\n";
                                    Request    request;
-                                   requireThrows<BadRequestException>([&] {
-                                       request.parseSomeData(input.begin(), input.end());
-                                   });
+                                   requireThrows<BadRequestException>([&] { request.parseSomeData(input.begin(), input.end()); });
                                }
                            }};
 

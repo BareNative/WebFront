@@ -132,21 +132,17 @@ int presentInWindow(bool copy) {
             stop   = true;
         }
     }};
-    const auto                 turn = [&] {
-        view.pump();
-    };
-    std::string found;
-    const auto  drawn = [&] {
+    const auto                 turn = [&] { view.pump(); };
+    std::string                found;
+    const auto                 drawn = [&] {
         const auto content  = view.renderContent(1s);
         const auto geometry = view.surface().snapshot().geometry;
         if (!content || !geometry) {
             found = content ? "no geometry" : content.error();
             return false;
         }
-        const int  width = static_cast<int>(geometry->bounds.width), height = static_cast<int>(geometry->bounds.height);
-        const auto at = [&](int x, int y) {
-            return content->at(x, y);
-        };
+        const int        width = static_cast<int>(geometry->bounds.width), height = static_cast<int>(geometry->bounds.height);
+        const auto       at = [&](int x, int y) { return content->at(x, y); };
         const std::array read{at(width / 4, height / 4), at(width * 3 / 4, height / 4), at(width / 4, height * 3 / 4), at(width * 3 / 4, height * 3 / 4)};
         found     = std::to_string(width) + "x" + std::to_string(height);
         bool same = true;
@@ -181,10 +177,7 @@ int presentInWindow(bool copy) {
                       }),
                 "the surface did not come back");
         const auto shown = presenter.statistics().presented;
-        require(until(turn,
-                      [&] {
-                          return presenter.statistics().presented > shown + 3;
-                      }),
+        require(until(turn, [&] { return presenter.statistics().presented > shown + 3; }),
                 "the presenter did not follow the new surface: " + presenter.lastFailure() + broken);
         require(until(turn, drawn), "the frame of the engine is not in the new surface: " + found + "; " + presenter.lastFailure() + broken);
 
@@ -194,11 +187,7 @@ int presentInWindow(bool copy) {
         presenter.stop();
         loop.join();
         require(view.shutdown(5s), "the surface did not come back from the presenter");
-        require(until(turn,
-                      [&] {
-                          return back == given;
-                      }),
-                "an image did not come back to the engine");
+        require(until(turn, [&] { return back == given; }), "an image did not come back to the engine");
         require(broken.empty(), broken);
     } catch (...) {
         failure = std::current_exception();

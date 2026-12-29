@@ -92,9 +92,7 @@ int run(bool shared) {
         choice = std::move(value);
         loop.wake();
     });
-    std::thread server([&app] {
-        app.run();
-    });
+    std::thread server([&app] { app.run(); });
     struct Stop {
         App&         app;
         std::thread& server;
@@ -104,12 +102,7 @@ int run(bool shared) {
         }
     } stop{app, server};
 
-    loop.runtime.emplace(webfront::cef::OffscreenSettings{.wake =
-                                                              [&loop] {
-                                                                  loop.wake();
-                                                              },
-                                                          .profile     = folder.path / "profile",
-                                                          .accelerated = shared});
+    loop.runtime.emplace(webfront::cef::OffscreenSettings{.wake = [&loop] { loop.wake(); }, .profile = folder.path / "profile", .accelerated = shared});
     const auto                  composition = shared ? graphics::Composition::uiTexture : graphics::Composition::uiTextureUpload;
     const std::string           origin      = "http://127.0.0.1:" + std::string(app.port());
     graphics::UiTextureExchange exchange{textures(shared), {.composition = composition}};
@@ -132,9 +125,7 @@ int run(bool shared) {
         };
         require(container->hostSurface({.handle = &window, .geometry = geometry}).has_value(), "the surface was refused");
     };
-    const auto pixelsOf = [&](double value) {
-        return static_cast<std::uint32_t>(std::lround(value));
-    };
+    const auto pixelsOf = [&](double value) { return static_cast<std::uint32_t>(std::lround(value)); };
 
     /// The last image of the page once it has the wanted size and shows the reference.
     const auto painted = [&](double scale, double width = 240, double height = 300) {
@@ -151,21 +142,14 @@ int run(bool shared) {
     auto session = attach();
     if (shared) {
         surface(1.0);
-        require(loop.until([&] {
-            return container->sharedImagesProof() != graphics::UiProofState::pending;
-        }),
-                "the proof of the shared images did not end");
+        require(loop.until([&] { return container->sharedImagesProof() != graphics::UiProofState::pending; }), "the proof of the shared images did not end");
         require(container->sharedImagesProof() == graphics::UiProofState::confirmed, "the shared images were refused: " + container->sharedImagesRefusal());
     }
     // Premultiplied sRGB as the page paints it, with no second conversion, at several scales.
     for (const double scale : {1.0, 1.25, 2.0}) {
         surface(scale);
         require(painted(scale), "no image at scale " + std::to_string(scale) + ": " + container->failure());
-        static_cast<void>(loop.until(
-            [] {
-                return false;
-            },
-            300ms));
+        static_cast<void>(loop.until([] { return false; }, 300ms));
         const auto  frame   = exchange.acquire();
         const auto& texture = *static_cast<const Pixels*>(frame->page());
         const auto  expect  = [&](double x, double y, Colour wanted, const char* what) {
@@ -193,11 +177,7 @@ int run(bool shared) {
     for (const double scale : {1.0, 2.0}) {
         surface(scale);
         require(painted(scale), "no image before the list at scale " + std::to_string(scale));
-        static_cast<void>(loop.until(
-            [] {
-                return false;
-            },
-            300ms));
+        static_cast<void>(loop.until([] { return false; }, 300ms));
         const auto pointer = [&](graphics::PointerPhase phase, std::uint32_t buttons) {
             container->pointer({
                 .contact  = 1,
@@ -244,11 +224,7 @@ int run(bool shared) {
         const auto key = [&](int code) {
             container->key({.down = true, .code = code});
             container->key({.down = false, .code = code});
-            static_cast<void>(loop.until(
-                [] {
-                    return false;
-                },
-                150ms));
+            static_cast<void>(loop.until([] { return false; }, 150ms));
         };
         key(0x28);  // down
         key(0x0d);  // enter
@@ -276,11 +252,7 @@ int run(bool shared) {
     // Many sizes in a row: an image of an old size is never shown for a new one, and old textures are given back.
     for (int turn = 0; turn < 30; ++turn) {
         surface(1.0, 240 + (turn % 5) * 40, 200 + (turn % 3) * 30);
-        static_cast<void>(loop.until(
-            [] {
-                return false;
-            },
-            20ms));
+        static_cast<void>(loop.until([] { return false; }, 20ms));
         if (const auto frame = exchange.acquire(); frame && frame->validity() != graphics::UiValidity::stale) {
             const auto* texture = static_cast<const Pixels*>(frame->page());
             require(texture && texture->size == frame->size(), "an image does not have the size it is offered at");
@@ -294,10 +266,7 @@ int run(bool shared) {
     // The engine lost its device: a new factory, and the view is asked to paint again.
     const auto before = exchange.statistics().copies;
     exchange.replaceFactory(textures(shared));
-    require(loop.until([&] {
-        return exchange.statistics().copies > before;
-    }),
-            "nothing was painted for the new device");
+    require(loop.until([&] { return exchange.statistics().copies > before; }), "nothing was painted for the new device");
     require(painted(1.0), "no image after the device was replaced");
 
     // CEF's GPU process dies: CEF starts another one and paints go on, or the view says why they do not.
@@ -306,11 +275,7 @@ int run(bool shared) {
     // A case that did not run is reported as skipped (CTest's SKIP_RETURN_CODE), not passed: below, once the rest has run.
     const bool gpuKillSkipped = killed == 0;
     if (killed > 0) {
-        static_cast<void>(loop.until(
-            [] {
-                return false;
-            },
-            2s));
+        static_cast<void>(loop.until([] { return false; }, 2s));
         surface(1.0, 280, 220);
         require(painted(1.0, 280, 220) || !container->failure().empty(), "no image after the GPU process died, and no reason given");
         std::cout << "after the GPU process died: " << (container->failure().empty() ? "painting went on" : container->failure()) << '\n';
@@ -318,13 +283,7 @@ int run(bool shared) {
 
     // Closing at each step: before any surface, before the first image, with a list open, with a new size not yet painted.
     require(session.detach().has_value(), "the session did not detach");
-    const auto closed = [&] {
-        return loop.until(
-            [&] {
-                return loop.runtime->state()->browsers == 0;
-            },
-            10s);
-    };
+    const auto closed = [&] { return loop.until([&] { return loop.runtime->state()->browsers == 0; }, 10s); };
     require(closed(), "a view did not close");
     for (int step = 0; step < 3; ++step) {
         auto again = attach();

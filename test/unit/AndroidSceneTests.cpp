@@ -221,9 +221,7 @@ Session attached(testing::TestLoop& loop, const Activity& activity, Layout layou
 }  // namespace
 
 const Scenario androidSceneConforms{"The scene of an Android activity passes the scenarios every adapter owes the contract", {"graphics"}, [] {
-                                        const auto findings = adapterConformance([](AdapterKind kind) {
-                                            return std::make_unique<SceneDriver>(kind);
-                                        });
+                                        const auto findings = adapterConformance([](AdapterKind kind) { return std::make_unique<SceneDriver>(kind); });
                                         requireEqual(findings, std::vector<std::string>{});
                                     }};
 
@@ -262,9 +260,7 @@ const Scenario androidSceneWaits{"The surface of an activity goes back to the sy
                                              lease->release();
                                          });
                                          activity.scene->surfaceDestroyed();
-                                         then("the scene still waits for that frame", [&] {
-                                             requireEqual(activity.held(), 0);
-                                         });
+                                         then("the scene still waits for that frame", [&] { requireEqual(activity.held(), 0); });
                                          engine.join();
                                      });
                                  }};
@@ -404,9 +400,7 @@ const Scenario androidSceneRouting{"A scene under the page routes the contacts o
                                            Activity activity;
                                            activity.scene->routeInputs({.router = &router});
                                            const auto session = attached(loop, activity);
-                                           then("the page keeps every contact", [&] {
-                                               require(activity.port->routed.empty());
-                                           });
+                                           then("the page keeps every contact", [&] { require(activity.port->routed.empty()); });
                                        });
                                        given("a scene beside the page", [&] {
                                            Activity activity{Layout::beside};

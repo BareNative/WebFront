@@ -247,9 +247,7 @@ const Scenario ptyInterruptRead{"PTY blocking reads observe a stop request", [] 
                                     Transcript output;
                                     output.until(terminal, ":END");
                                     std::stop_source stop;
-                                    auto             result = std::async(std::launch::async, [&] {
-                                        return terminal.read(output.cursor, stop.get_token());
-                                    });
+                                    auto             result = std::async(std::launch::async, [&] { return terminal.read(output.cursor, stop.get_token()); });
                                     require(result.wait_for(50ms) == std::future_status::timeout);
                                     stop.request_stop();
                                     const auto ready = result.wait_for(1s);
@@ -309,11 +307,7 @@ const Scenario ptyReplay{"PTY resolves PATH in the child directory and bounds it
                                  .environment = {{"PATH", ".:/usr/bin:/bin"}, {"WF_TEST_ENVIRONMENT", "explicit"}},
                                  .size        = {}
                              });
-                             requireEventually(
-                                 [&] {
-                                     return terminal.exitCode().has_value();
-                                 },
-                                 15s);
+                             requireEventually([&] { return terminal.exitCode().has_value(); }, 15s);
                              auto context = info("child exit: " + std::to_string(terminal.exitCode().value()));
                              require(terminal.exitCode() == 0);
                              auto part = terminal.tryRead(0);
@@ -399,30 +393,23 @@ constexpr int startingShells = 96;
     #else
 constexpr int startingShells = 8;
     #endif
-const Scenario ptyStartingShell{"PTY hangs up shells that are still starting", [] {
-                                    std::vector<std::unique_ptr<Pty>> terminals;
-                                    for (int i = 0; i < startingShells; ++i) {
-                                        try {
-                                            terminals.push_back(std::make_unique<Pty>(shell()));
-                                        } catch (const std::exception& error) {
-                                            const auto ended = std::ranges::count_if(terminals, [](const auto& terminal) {
-                                                return terminal->exitCode().has_value();
-                                            });
-                                            throw std::runtime_error(std::string(error.what())
-                                                                     + "; terminals of this scenario: " + std::to_string(terminals.size()) + ", "
-                                                                     + std::to_string(ended) + " with an ended shell" + terminalsOfTheSystem());
-                                        }
-                                        std::this_thread::sleep_for(1ms);
-                                        terminals.back()->hangUp();
-                                    }
-                                    requireEventually(
-                                        [&] {
-                                            return std::ranges::all_of(terminals, [](const auto& terminal) {
-                                                return terminal->exitCode().has_value();
-                                            });
-                                        },
-                                        8s);
-                                }};
+const Scenario ptyStartingShell{
+    "PTY hangs up shells that are still starting",
+    [] {
+        std::vector<std::unique_ptr<Pty>> terminals;
+        for (int i = 0; i < startingShells; ++i) {
+            try {
+                terminals.push_back(std::make_unique<Pty>(shell()));
+            } catch (const std::exception& error) {
+                const auto ended = std::ranges::count_if(terminals, [](const auto& terminal) { return terminal->exitCode().has_value(); });
+                throw std::runtime_error(std::string(error.what()) + "; terminals of this scenario: " + std::to_string(terminals.size()) + ", "
+                                         + std::to_string(ended) + " with an ended shell" + terminalsOfTheSystem());
+            }
+            std::this_thread::sleep_for(1ms);
+            terminals.back()->hangUp();
+        }
+        requireEventually([&] { return std::ranges::all_of(terminals, [](const auto& terminal) { return terminal->exitCode().has_value(); }); }, 8s);
+    }};
 
 const Scenario ptyOrphan{"PTY cleans up a foreground group that ignores SIGHUP after the session leader exits", [] {
                              Pty        terminal({
@@ -436,11 +423,7 @@ const Scenario ptyOrphan{"PTY cleans up a foreground group that ignores SIGHUP a
                              const auto pid = stallPid(output.text);
                              output.until(terminal, "");
                              require(output.exit == 0);
-                             requireEventually(
-                                 [&] {
-                                     return !running(pid);
-                                 },
-                                 3s);
+                             requireEventually([&] { return !running(pid); }, 3s);
                          }};
 
 const Scenario ptyDescriptors{"PTY child does not inherit an application descriptor", [] {

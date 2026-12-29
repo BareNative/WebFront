@@ -60,9 +60,7 @@ std::string decodedModule() {
 const Scenario requestHandlerServes{"RequestHandler serves JavaScript modules", [] {
                                         std::string input{"GET /modules/main.mjs HTTP/1.1\r\nHost: localhost\r\nAccept-encoding: gzip, br, deflate\r\n\r\n"};
                                         Request     request;
-                                        requireNothrow([&] {
-                                            request.parseSomeData(input.cbegin(), input.cend());
-                                        });
+                                        requireNothrow([&] { request.parseSomeData(input.cbegin(), input.cend()); });
 
                                         RequestHandler<Net, MockFileSystem<ModuleFile>> handler{"."};
                                         auto                                            response = handler.handleRequest(request);

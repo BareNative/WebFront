@@ -70,15 +70,11 @@ extern "C" void webfront_start(void* viewController, void (*toggle)(void)) {
     namespace objc       = webfront::frontend::detail::objc;
     const auto resources = objc::utf8(objc::send(objc::send(objc::type("NSBundle"), "mainBundle"), "resourcePath"));
     application          = std::make_unique<App>(webfront::WebFrontConfig{.port = "0", .documentRoot = resources, .directView = true, .listen = false});
-    application->cppFunction("twice", [](int value) {
-        return 2 * value;
-    });
+    application->cppFunction("twice", [](int value) { return 2 * value; });
     application->cppFunction("report", [toggle](App::UI ui, std::string first) {
         std::thread(hideAndShow, std::move(ui), std::move(first), toggle).detach();  // ends with the process
     });
-    application->onUIStarted([](App::UI) {
-        ++pages;
-    });
+    application->onUIStarted([](App::UI) { ++pages; });
     webfront::frontend::UIKitWKWebViewFrontend::attachTo(viewController);
     application->show("index.html");
 }

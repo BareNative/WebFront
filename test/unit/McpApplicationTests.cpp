@@ -45,9 +45,7 @@ struct Running {
     std::thread        server;
     std::thread::id    serverThread;
     void               start() {
-        server       = std::thread([this] {
-            app.run();
-        });
+        server       = std::thread([this] { app.run(); });
         serverThread = server.get_id();
     }
     void stop() {
@@ -142,262 +140,230 @@ struct webfront::bridge::Struct<mcpapplicationtests::Reading> {
     static constexpr auto fields = std::tuple{field("value", &mcpapplicationtests::Reading::value), field("unit", &mcpapplicationtests::Reading::unit)};
 };
 
-const Scenario mcpCatalogue{"A tool of the application's MCP is declared whole, once, before the service opens", [] {
-                                using namespace mcpapplicationtests;
-                                webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
-                                const auto         anyone  = webfront::callers::anyone;
-                                const mcp::expose  exposed = {.model = true, .description = "Measures"};
-                                const auto         measure = [](Probe probe) {
-                                    return Reading{.value = probe.pin * 1.5, .unit = "V"};
-                                };
-                                require(app.cppFunction("measure", measure, anyone, exposed));
-                                require(app.cppFunction("pageOnly", [] { }));
-
-                                then("a name already taken by the page stays as it was", [&] {
-                                    check(!app.cppFunction("pageOnly", measure, anyone, exposed));
-                                    check(!app.cppFunction("measure", measure, anyone, exposed));
-                                });
-                                then("an incomplete or reserved declaration is refused, and registers nothing", [&] {
-                                    checkThrows<std::invalid_argument>([&] {
-                                        app.cppFunction("silent", measure, anyone, mcp::expose{.model = true});
-                                    });
-                                    checkThrows<std::invalid_argument>([&] {
-                                        app.cppFunction("hidden", measure, anyone, mcp::expose{.description = "No audience"});
-                                    });
-                                    for (const auto* name : {"webfront.session", "a name", ""})
-                                        checkThrows<std::invalid_argument>([&] {
-                                            app.mcpTool(name, [] { }, exposed);
-                                        });
-                                    app.mcpTool("only", [] { }, exposed);
-                                    checkThrows<std::invalid_argument>([&] {
-                                        app.mcpTool("only", [] { }, exposed);
-                                    });
-                                    checkThrows<std::invalid_argument>([&] {
-                                        app.cppFunction("only", measure, anyone, exposed);
-                                    });
-                                    check(!app.hasCppFunction("silent"));
-                                    check(!app.hasCppFunction("only"));
-                                });
-                                then("the development registry shows the declared audiences", [&] {
-                                    if constexpr (webfront::inspect::introspection) {
-                                        for (const auto& function : app.registeredFunctions()) {
-                                            if (function.name == "measure")
-                                                check(function.mcp == "model");
-                                            if (function.name == "pageOnly")
-                                                check(function.mcp.empty());
-                                        }
-                                    }
-                                });
-                                then("a service that does not open leaves the catalogue open", [&] {
-                                    webfront::WebFront other{webfront::WebFrontConfig{.port = "0"}};
-                                    other.mcpTool("tied", [] { }, mcp::expose{.model = true, .view = "ghost", .description = "Tied to no view"});
-                                    checkThrows<std::invalid_argument>([&] {
-                                        static_cast<void>(mcp::serve(other, {.name = "bench"}));
-                                    });
-                                    checkNothrow([&] {
-                                        other.mcpTool("later", [] { }, mcp::expose{.model = true, .description = "Declared after the failure"});
-                                    });
-                                });
-                                then("a function is shared by its name as well as by its address", [&] {
-                                    static const auto named = [] {
-                                        return 3;
-                                    };
-                                    int (*plain)() = +named;
-                                    check(app.cppFunction("byName", *plain, anyone, exposed));
-                                    check(app.cppFunction("byAddress", plain, anyone, exposed));
-                                });
-                                then("serving needs a name and closes the catalogue", [&] {
-                                    checkThrows<std::invalid_argument>([&] {
-                                        static_cast<void>(mcp::serve(app, {.name = ""}));
-                                    });
-                                    checkThrows<std::invalid_argument>([&] {
-                                        static_cast<void>(mcp::serve(app, {.name = "bench", .callTimeout = std::chrono::milliseconds{0}}));
-                                    });
-                                    const auto service = mcp::serve(app, {.name = "bench"});
-                                    checkThrows<std::logic_error>([&] {
-                                        app.mcpTool("late", [] { }, exposed);
-                                    });
-                                    checkThrows<std::logic_error>([&] {
-                                        app.cppFunction("later", measure, anyone, exposed);
-                                    });
-                                });
-                            }};
-
-const Scenario mcpApplicationProtocol{
-    "An MCP client lists and calls the exposed tools of the application",
+const Scenario mcpCatalogue{
+    "A tool of the application's MCP is declared whole, once, before the service opens",
     [] {
         using namespace mcpapplicationtests;
-        Running                      running;
-        auto&                        app = running.app;
-        std::vector<mcp::CallReport> reports;
-        std::atomic<bool>            onServer{false};
-        int                          writes = 0;
-        std::atomic<int>             unsentRuns{0};
-        std::atomic<int>             consulted{0};
-        app.cppFunction(
-            "measure",
-            [&](Probe probe) {
-                onServer = std::this_thread::get_id() == running.serverThread;
-                return Reading{.value = probe.pin * 1.5, .unit = "V"};
-            },
-            webfront::callers::localView
-                && webfront::callers::when("counted",
-                                           [&](const webfront::callers::Caller&) {
-                                               ++consulted;
-                                               return true;
-                                           }),
-            mcp::expose{.model = true, .app = true, .readOnly = true, .description = "Measure a pin"});
-        auto functions = webfront::bridgeFunctions(app);
-        require(functions.cppFunction(
-            "light",
-            [] {
-                return std::string("from the light header");
-            },
-            webfront::callers::anyone,
-            mcp::expose{.model = true, .description = "Registered through Bridge.hpp"}));
-        app.cppFunction("pageOnly", [] { });
-        app.mcpTool(
-            "reset",
-            [&] {
-                ++writes;
-            },
-            mcp::expose{.app = true, .description = "Reset the bench"});
-        app.mcpTool(
-            "unsendable",
-            [&] {
-                ++unsentRuns;  // the effect is done before the result is found unsendable
-                return std::numeric_limits<double>::quiet_NaN();
-            },
-            mcp::expose{.model = true, .description = "Acts, then answers what cannot be sent"});
-        app.mcpTool(
-            "who",
-            [](const mcp::Call& call) {
-                return call.tool + " " + std::to_string(call.session) + " " + call.client + (call.visibility.model ? " model" : "")
-                       + (call.visibility.app ? " app" : "");
-            },
-            mcp::expose{.model = true, .description = "Describe the call"});
-        app.mcpTool(
-            "fail",
-            [](Probe probe) -> bool {
-                if (probe.pin == 1)
-                    throw webfront::BridgeError("bench:busy", "the bench is busy");
-                if (probe.pin == 2)
-                    throw std::runtime_error("broken \xff");
-                return false;
-            },
-            mcp::expose{.model = true, .description = "Fail on demand"});
-        const auto service = mcp::serve(
-            app,
-            {.name = "bench", .version = "2.1", .instructions = "Measure before concluding.", .onCall = [&](const mcp::CallReport& report) {
-                 reports.push_back(report);
-             }});
-        running.start();
+        webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
+        const auto         anyone  = webfront::callers::anyone;
+        const mcp::expose  exposed = {.model = true, .description = "Measures"};
+        const auto         measure = [](Probe probe) { return Reading{.value = probe.pin * 1.5, .unit = "V"}; };
+        require(app.cppFunction("measure", measure, anyone, exposed));
+        require(app.cppFunction("pageOnly", [] { }));
 
-        then("the listener refuses what the developer listener refuses", [&] {
-            const auto url = service->url();
-            checkHttpRefusals(static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1))), service->clientEnvironment().at("WEBFRONT_MCP_TOKEN"));
+        then("a name already taken by the page stays as it was", [&] {
+            check(!app.cppFunction("pageOnly", measure, anyone, exposed));
+            check(!app.cppFunction("measure", measure, anyone, exposed));
         });
-        then("the token is in the private configuration and the environment, never in the URL", [&] {
-            const auto token = service->clientEnvironment().at("WEBFRONT_MCP_TOKEN");
-            check(token.size() >= 32);
-            check(!contains(service->url(), token));
-            std::ifstream     file{service->configuration()};
-            const std::string configuration{std::istreambuf_iterator<char>(file), {}};
-            check(contains(configuration, token));
-            check(contains(configuration, "\"bench\""));
-            check(service->clientEnvironment().at("WEBFRONT_MCP_CONFIG") == service->configuration().string());
+        then("an incomplete or reserved declaration is refused, and registers nothing", [&] {
+            checkThrows<std::invalid_argument>([&] { app.cppFunction("silent", measure, anyone, mcp::expose{.model = true}); });
+            checkThrows<std::invalid_argument>([&] { app.cppFunction("hidden", measure, anyone, mcp::expose{.description = "No audience"}); });
+            for (const auto* name : {"webfront.session", "a name", ""})
+                checkThrows<std::invalid_argument>([&] { app.mcpTool(name, [] { }, exposed); });
+            app.mcpTool("only", [] { }, exposed);
+            checkThrows<std::invalid_argument>([&] { app.mcpTool("only", [] { }, exposed); });
+            checkThrows<std::invalid_argument>([&] { app.cppFunction("only", measure, anyone, exposed); });
+            check(!app.hasCppFunction("silent"));
+            check(!app.hasCppFunction("only"));
         });
-        then("initialize announces the application and its tools", [&] {
-            const auto url   = service->url();
-            const auto port  = static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1)));
-            const auto reply = roundTrip(port, post(port, service->clientEnvironment().at("WEBFRONT_MCP_TOKEN"), initialize));
-            check(contains(reply.body, R"("serverInfo":{"name":"bench","version":"2.1"})"));
-            check(contains(reply.body, R"("capabilities":{"tools":{},"resources":{}})"));
-            check(contains(reply.body, "Measure before concluding."));
+        then("the development registry shows the declared audiences", [&] {
+            if constexpr (webfront::inspect::introspection) {
+                for (const auto& function : app.registeredFunctions()) {
+                    if (function.name == "measure")
+                        check(function.mcp == "model");
+                    if (function.name == "pageOnly")
+                        check(function.mcp.empty());
+                }
+            }
         });
-        then("a client without MCP Apps sees the tools of the model only", [&] {
-            const Client text{*service};
-            const auto   list = text.send(listTools);
-            check(contains(list, R"("name":"measure")"));
-            check(contains(list, R"("name":"who")"));
-            check(!contains(list, "pageOnly"));
-            check(!contains(list, "reset"));
-            check(!contains(list, "_meta"));
-            check(contains(list, R"("readOnlyHint":true)"));
-            check(contains(list, R"("maximum":30)"));
-            check(contains(text.call("reset"), "Unknown tool"));
-            check(contains(text.call("pageOnly"), "Unknown tool"));
-            check(writes == 0);
+        then("a service that does not open leaves the catalogue open", [&] {
+            webfront::WebFront other{webfront::WebFrontConfig{.port = "0"}};
+            other.mcpTool("tied", [] { }, mcp::expose{.model = true, .view = "ghost", .description = "Tied to no view"});
+            checkThrows<std::invalid_argument>([&] { static_cast<void>(mcp::serve(other, {.name = "bench"})); });
+            checkNothrow([&] { other.mcpTool("later", [] { }, mcp::expose{.model = true, .description = "Declared after the failure"}); });
         });
-        then("a client that spells its MIME type with an escape is a client with MCP Apps", [&] {
-            std::string hello(viewsHello);
-            hello.replace(hello.find("text/html"), 9, "text\\/html");
-            const Client viewer{*service, hello};
-            check(contains(viewer.send(listTools), R"("visibility":["app"])"));
+        then("a function is shared by its name as well as by its address", [&] {
+            static const auto named = [] { return 3; };
+            int (*plain)()          = +named;
+            check(app.cppFunction("byName", *plain, anyone, exposed));
+            check(app.cppFunction("byAddress", plain, anyone, exposed));
         });
-        then("a client with MCP Apps also sees the tools of the views, with their visibility", [&] {
-            const Client viewer{*service, viewsHello};
-            const auto   list = viewer.send(listTools);
-            check(contains(list, R"("visibility":["model","app"])"));
-            check(contains(list, R"("visibility":["app"])"));
-            const auto answer = viewer.call("reset");
-            check(contains(answer, R"("isError":false)"));
-            check(contains(answer, "Done."));
-            check(!contains(answer, "structuredContent"));
-            check(writes == 1);
-        });
-        then("a call runs on the application's context, whatever the page requires, and answers structured content", [&] {
-            const Client text{*service};
-            const auto   answer = text.call("measure", R"({"pin":4})");
-            check(contains(answer, R"("structuredContent":{"value":6,"unit":"V"})"));
-            check(contains(answer, R"("isError":false)"));
-            check(onServer.load());
-            check(consulted == 0);  // the page's requirement is not MCP's admission
-            check(contains(text.call("light"), R"("structuredContent":{"value":"from the light header"})"));
-            check(contains(text.call("who"), "who "));
-            check(contains(text.call("who"), " test model"));
-        });
-        then("a failure carries a code, and the observer sees no argument", [&] {
-            const Client text{*service};
-            reports.clear();
-            check(contains(text.call("measure", R"({"pin":31})"), R"("code":"webfront.malformed")"));
-            check(contains(text.call("measure", R"({"pin":1,"x":2})"), "webfront.malformed"));
-            check(contains(text.call("fail", R"({"pin":1})"), R"("code":"bench:busy")"));
-            const auto broken = text.call("fail", R"({"pin":2})");
-            check(contains(broken, "webfront.error"));
-            check(contains(broken, "broken ?"));
-            check(contains(text.call("fail", R"({"pin":3})"), R"("structuredContent":{"value":false})"));
-            running.stop();  // the reports are written on the server thread
-            require(reports.size() == 5);
-            check(!reports[0].succeeded);
-            check(reports[2].code == "bench:busy");
-            check(reports[2].tool == "fail");
-            check(reports[2].client == "test");
-            check(reports[4].succeeded);
-            check(reports[4].code.empty());
-            for (const auto& report : reports)
-                check(report.arguments.empty());
-        });
-        then("a result that cannot be sent is no refusal of the arguments", [&] {
-            const Client text{*service};
-            reports.clear();
-            const auto answer = text.call("unsendable");
-            check(contains(answer, "webfront.error"));
-            check(contains(answer, "The tool ran"));
-            check(!contains(answer, "webfront.malformed"));
-            check(unsentRuns == 1);
-        });
-        then("the name a client gives itself is cut and cleaned before the observer reads it", [&] {
-            std::string hello(initialize);
-            hello.replace(hello.find("\"test\""), 6, "\"a\\u001b[2J" + std::string(100, 'n') + "\"");
-            const Client forged{*service, hello};
-            reports.clear();
-            check(contains(forged.call("who"), "who "));
-            running.stop();
-            require(reports.size() == 1);
-            check(reports[0].client == "a?[2J" + std::string(59, 'n') + "...");
+        then("serving needs a name and closes the catalogue", [&] {
+            checkThrows<std::invalid_argument>([&] { static_cast<void>(mcp::serve(app, {.name = ""})); });
+            checkThrows<std::invalid_argument>([&] { static_cast<void>(mcp::serve(app, {.name = "bench", .callTimeout = std::chrono::milliseconds{0}})); });
+            const auto service = mcp::serve(app, {.name = "bench"});
+            checkThrows<std::logic_error>([&] { app.mcpTool("late", [] { }, exposed); });
+            checkThrows<std::logic_error>([&] { app.cppFunction("later", measure, anyone, exposed); });
         });
     }};
+
+const Scenario mcpApplicationProtocol{"An MCP client lists and calls the exposed tools of the application", [] {
+                                          using namespace mcpapplicationtests;
+                                          Running                      running;
+                                          auto&                        app = running.app;
+                                          std::vector<mcp::CallReport> reports;
+                                          std::atomic<bool>            onServer{false};
+                                          int                          writes = 0;
+                                          std::atomic<int>             unsentRuns{0};
+                                          std::atomic<int>             consulted{0};
+                                          app.cppFunction(
+                                              "measure",
+                                              [&](Probe probe) {
+                                                  onServer = std::this_thread::get_id() == running.serverThread;
+                                                  return Reading{.value = probe.pin * 1.5, .unit = "V"};
+                                              },
+                                              webfront::callers::localView
+                                                  && webfront::callers::when("counted",
+                                                                             [&](const webfront::callers::Caller&) {
+                                                                                 ++consulted;
+                                                                                 return true;
+                                                                             }),
+                                              mcp::expose{.model = true, .app = true, .readOnly = true, .description = "Measure a pin"});
+                                          auto functions = webfront::bridgeFunctions(app);
+                                          require(functions.cppFunction(
+                                              "light",
+                                              [] { return std::string("from the light header"); },
+                                              webfront::callers::anyone,
+                                              mcp::expose{.model = true, .description = "Registered through Bridge.hpp"}));
+                                          app.cppFunction("pageOnly", [] { });
+                                          app.mcpTool("reset", [&] { ++writes; }, mcp::expose{.app = true, .description = "Reset the bench"});
+                                          app.mcpTool(
+                                              "unsendable",
+                                              [&] {
+                                                  ++unsentRuns;  // the effect is done before the result is found unsendable
+                                                  return std::numeric_limits<double>::quiet_NaN();
+                                              },
+                                              mcp::expose{.model = true, .description = "Acts, then answers what cannot be sent"});
+                                          app.mcpTool(
+                                              "who",
+                                              [](const mcp::Call& call) {
+                                                  return call.tool + " " + std::to_string(call.session) + " " + call.client
+                                                         + (call.visibility.model ? " model" : "") + (call.visibility.app ? " app" : "");
+                                              },
+                                              mcp::expose{.model = true, .description = "Describe the call"});
+                                          app.mcpTool(
+                                              "fail",
+                                              [](Probe probe) -> bool {
+                                                  if (probe.pin == 1)
+                                                      throw webfront::BridgeError("bench:busy", "the bench is busy");
+                                                  if (probe.pin == 2)
+                                                      throw std::runtime_error("broken \xff");
+                                                  return false;
+                                              },
+                                              mcp::expose{.model = true, .description = "Fail on demand"});
+                                          const auto service = mcp::serve(app,
+                                                                          {.name         = "bench",
+                                                                           .version      = "2.1",
+                                                                           .instructions = "Measure before concluding.",
+                                                                           .onCall       = [&](const mcp::CallReport& report) { reports.push_back(report); }});
+                                          running.start();
+
+                                          then("the listener refuses what the developer listener refuses", [&] {
+                                              const auto url = service->url();
+                                              checkHttpRefusals(static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1))),
+                                                                service->clientEnvironment().at("WEBFRONT_MCP_TOKEN"));
+                                          });
+                                          then("the token is in the private configuration and the environment, never in the URL", [&] {
+                                              const auto token = service->clientEnvironment().at("WEBFRONT_MCP_TOKEN");
+                                              check(token.size() >= 32);
+                                              check(!contains(service->url(), token));
+                                              std::ifstream     file{service->configuration()};
+                                              const std::string configuration{std::istreambuf_iterator<char>(file), {}};
+                                              check(contains(configuration, token));
+                                              check(contains(configuration, "\"bench\""));
+                                              check(service->clientEnvironment().at("WEBFRONT_MCP_CONFIG") == service->configuration().string());
+                                          });
+                                          then("initialize announces the application and its tools", [&] {
+                                              const auto url   = service->url();
+                                              const auto port  = static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1)));
+                                              const auto reply = roundTrip(port, post(port, service->clientEnvironment().at("WEBFRONT_MCP_TOKEN"), initialize));
+                                              check(contains(reply.body, R"("serverInfo":{"name":"bench","version":"2.1"})"));
+                                              check(contains(reply.body, R"("capabilities":{"tools":{},"resources":{}})"));
+                                              check(contains(reply.body, "Measure before concluding."));
+                                          });
+                                          then("a client without MCP Apps sees the tools of the model only", [&] {
+                                              const Client text{*service};
+                                              const auto   list = text.send(listTools);
+                                              check(contains(list, R"("name":"measure")"));
+                                              check(contains(list, R"("name":"who")"));
+                                              check(!contains(list, "pageOnly"));
+                                              check(!contains(list, "reset"));
+                                              check(!contains(list, "_meta"));
+                                              check(contains(list, R"("readOnlyHint":true)"));
+                                              check(contains(list, R"("maximum":30)"));
+                                              check(contains(text.call("reset"), "Unknown tool"));
+                                              check(contains(text.call("pageOnly"), "Unknown tool"));
+                                              check(writes == 0);
+                                          });
+                                          then("a client that spells its MIME type with an escape is a client with MCP Apps", [&] {
+                                              std::string hello(viewsHello);
+                                              hello.replace(hello.find("text/html"), 9, "text\\/html");
+                                              const Client viewer{*service, hello};
+                                              check(contains(viewer.send(listTools), R"("visibility":["app"])"));
+                                          });
+                                          then("a client with MCP Apps also sees the tools of the views, with their visibility", [&] {
+                                              const Client viewer{*service, viewsHello};
+                                              const auto   list = viewer.send(listTools);
+                                              check(contains(list, R"("visibility":["model","app"])"));
+                                              check(contains(list, R"("visibility":["app"])"));
+                                              const auto answer = viewer.call("reset");
+                                              check(contains(answer, R"("isError":false)"));
+                                              check(contains(answer, "Done."));
+                                              check(!contains(answer, "structuredContent"));
+                                              check(writes == 1);
+                                          });
+                                          then("a call runs on the application's context, whatever the page requires, and answers structured content", [&] {
+                                              const Client text{*service};
+                                              const auto   answer = text.call("measure", R"({"pin":4})");
+                                              check(contains(answer, R"("structuredContent":{"value":6,"unit":"V"})"));
+                                              check(contains(answer, R"("isError":false)"));
+                                              check(onServer.load());
+                                              check(consulted == 0);  // the page's requirement is not MCP's admission
+                                              check(contains(text.call("light"), R"("structuredContent":{"value":"from the light header"})"));
+                                              check(contains(text.call("who"), "who "));
+                                              check(contains(text.call("who"), " test model"));
+                                          });
+                                          then("a failure carries a code, and the observer sees no argument", [&] {
+                                              const Client text{*service};
+                                              reports.clear();
+                                              check(contains(text.call("measure", R"({"pin":31})"), R"("code":"webfront.malformed")"));
+                                              check(contains(text.call("measure", R"({"pin":1,"x":2})"), "webfront.malformed"));
+                                              check(contains(text.call("fail", R"({"pin":1})"), R"("code":"bench:busy")"));
+                                              const auto broken = text.call("fail", R"({"pin":2})");
+                                              check(contains(broken, "webfront.error"));
+                                              check(contains(broken, "broken ?"));
+                                              check(contains(text.call("fail", R"({"pin":3})"), R"("structuredContent":{"value":false})"));
+                                              running.stop();  // the reports are written on the server thread
+                                              require(reports.size() == 5);
+                                              check(!reports[0].succeeded);
+                                              check(reports[2].code == "bench:busy");
+                                              check(reports[2].tool == "fail");
+                                              check(reports[2].client == "test");
+                                              check(reports[4].succeeded);
+                                              check(reports[4].code.empty());
+                                              for (const auto& report : reports)
+                                                  check(report.arguments.empty());
+                                          });
+                                          then("a result that cannot be sent is no refusal of the arguments", [&] {
+                                              const Client text{*service};
+                                              reports.clear();
+                                              const auto answer = text.call("unsendable");
+                                              check(contains(answer, "webfront.error"));
+                                              check(contains(answer, "The tool ran"));
+                                              check(!contains(answer, "webfront.malformed"));
+                                              check(unsentRuns == 1);
+                                          });
+                                          then("the name a client gives itself is cut and cleaned before the observer reads it", [&] {
+                                              std::string hello(initialize);
+                                              hello.replace(hello.find("\"test\""), 6, "\"a\\u001b[2J" + std::string(100, 'n') + "\"");
+                                              const Client forged{*service, hello};
+                                              reports.clear();
+                                              check(contains(forged.call("who"), "who "));
+                                              running.stop();
+                                              require(reports.size() == 1);
+                                              check(reports[0].client == "a?[2J" + std::string(59, 'n') + "...");
+                                          });
+                                      }};
 
 const Scenario mcpApplicationLifecycle{"The application's MCP ends with its service or its application", [] {
                                            using namespace mcpapplicationtests;
@@ -428,19 +394,12 @@ const Scenario mcpApplicationLifecycle{"The application's MCP ends with its serv
                                            });
                                            then("shutting the application down closes a service that is still held, and ends the call it waits for", [&] {
                                                auto running = std::make_unique<Running>();
-                                               running->app.mcpTool(
-                                                   "answer",
-                                                   [] {
-                                                       return 42;
-                                                   },
-                                                   exposed);
+                                               running->app.mcpTool("answer", [] { return 42; }, exposed);
                                                const auto   service = mcp::serve(running->app, {.name = "bench"});
                                                const auto   file    = service->configuration();
                                                const Client client{*service};
                                                // The server never runs: the call waits until the application leaves.
-                                               auto pending = std::async(std::launch::async, [&] {
-                                                   return client.call("answer");
-                                               });
+                                               auto pending = std::async(std::launch::async, [&] { return client.call("answer"); });
                                                check(pending.wait_for(std::chrono::milliseconds(300)) == std::future_status::timeout);
                                                running.reset();
                                                require(pending.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
@@ -451,12 +410,7 @@ const Scenario mcpApplicationLifecycle{"The application's MCP ends with its serv
                                            then("a call the application does not run in time is answered as timed out", [&] {
                                                Running running;
                                                int     runs = 0;
-                                               running.app.mcpTool(
-                                                   "answer",
-                                                   [&] {
-                                                       return ++runs;
-                                                   },
-                                                   exposed);
+                                               running.app.mcpTool("answer", [&] { return ++runs; }, exposed);
                                                const auto   service = mcp::serve(running.app, {.name = "bench", .callTimeout = std::chrono::milliseconds(200)});
                                                const Client client{*service};
                                                check(contains(client.call("answer"), "webfront.timeout"));
@@ -467,12 +421,7 @@ const Scenario mcpApplicationLifecycle{"The application's MCP ends with its serv
                                            });
                                            then("an application that does not run holds a bounded number of calls", [&] {
                                                Running running;
-                                               running.app.mcpTool(
-                                                   "answer",
-                                                   [] {
-                                                       return 1;
-                                                   },
-                                                   exposed);
+                                               running.app.mcpTool("answer", [] { return 1; }, exposed);
                                                const auto   service = mcp::serve(running.app, {.name = "bench", .callTimeout = std::chrono::milliseconds(20)});
                                                const Client client{*service};
                                                for (unsigned id = 0; id < 64; ++id)
@@ -486,12 +435,7 @@ const Scenario mcpApplicationLifecycle{"The application's MCP ends with its serv
                                            then("a tool may close its own service", [&] {
                                                Running                       running;
                                                std::unique_ptr<mcp::Service> service;
-                                               running.app.mcpTool(
-                                                   "quit",
-                                                   [&] {
-                                                       service->close();
-                                                   },
-                                                   exposed);
+                                               running.app.mcpTool("quit", [&] { service->close(); }, exposed);
                                                service = mcp::serve(running.app, {.name = "bench"});
                                                const Client client{*service};
                                                running.start();
@@ -510,20 +454,8 @@ const Scenario mcpPageAdmission{"The page keeps the whole requirement of a funct
                                         ++consulted;
                                         return caller.embeddedView;
                                     });
-                                    page.app.cppFunction(
-                                        "guarded",
-                                        [&] {
-                                            return ++runs;
-                                        },
-                                        webfront::callers::anyone && proven,
-                                        exposed);
-                                    page.app.cppFunction(
-                                        "open",
-                                        [] {
-                                            return std::string("open to the page");
-                                        },
-                                        webfront::callers::anyone,
-                                        exposed);
+                                    page.app.cppFunction("guarded", [&] { return ++runs; }, webfront::callers::anyone && proven, exposed);
+                                    page.app.cppFunction("open", [] { return std::string("open to the page"); }, webfront::callers::anyone, exposed);
                                     page.connect();
                                     then("an ordinary page is refused the guarded function and runs the open one", [&] {
                                         Page::call("guarded", 2);
@@ -557,14 +489,11 @@ const Scenario mcpViewTable{"The table of the tools a view may call is safe in i
                                     check(!contains(mcp::detail::makeResource(plain, "bench", 4096, "{\"x\":1}").read, "webfront-tools"));
                                     const mcp::View bridged{.name = "measure", .html = "<script data-webfront-view>x</script>"};
                                     check(contains(mcp::detail::makeResource(bridged, "bench", 4096, "{\"x\":1}").read, "webfront-tools"));
-                                    checkThrows<std::invalid_argument>([&] {
-                                        static_cast<void>(mcp::detail::makeResource(bridged, "bench", 400, std::string(1000, ' ')));
-                                    });
+                                    checkThrows<std::invalid_argument>(
+                                        [&] { static_cast<void>(mcp::detail::makeResource(bridged, "bench", 400, std::string(1000, ' '))); });
                                     const mcp::View twice{.name = "measure",
                                                           .html = "<script>'<script data-webfront-view'</script><script data-webfront-view>x</script>"};
-                                    checkThrows<std::invalid_argument>([&] {
-                                        static_cast<void>(mcp::detail::makeResource(twice, "bench", 4096, "{}"));
-                                    });
+                                    checkThrows<std::invalid_argument>([&] { static_cast<void>(mcp::detail::makeResource(twice, "bench", 4096, "{}")); });
                                 });
                             }};
 
@@ -573,17 +502,10 @@ const Scenario mcpViewResources{
     [] {
         using namespace mcpapplicationtests;
         webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
-        app.mcpTool(
-            "measure",
-            [] {
-                return 1;
-            },
-            mcp::expose{.model = true, .app = true, .view = "measure", .description = "Measure"});
+        app.mcpTool("measure", [] { return 1; }, mcp::expose{.model = true, .app = true, .view = "measure", .description = "Measure"});
         const mcp::View view{.name = "measure", .html = "<!DOCTYPE html><p>measure \"é\"</p>"};
         const auto      refused = [&](std::vector<mcp::View> views, std::size_t limit = 4096) {
-            checkThrows<std::invalid_argument>([&] {
-                static_cast<void>(mcp::serve(app, {.name = "my bench", .views = views, .resourceLimit = limit}));
-            });
+            checkThrows<std::invalid_argument>([&] { static_cast<void>(mcp::serve(app, {.name = "my bench", .views = views, .resourceLimit = limit})); });
         };
         then("a tool names a view the application has, once, within the limit, without the loopback", [&] {
             refused({});

@@ -83,23 +83,15 @@ const Scenario dOMCodecs{"DOM codecs reject malformed input and enforce the comp
                                                                                    packet({11, 1, 2, 4})};
                                  then("Each is rejected", [&] {
                                      for (const auto& bytes : invalid)
-                                         requireThrows<std::invalid_argument>([&] {
-                                             DomBatch::decode(bytes);
-                                         });
+                                         requireThrows<std::invalid_argument>([&] { DomBatch::decode(bytes); });
                                      auto header = packet({});
                                      for (std::size_t size = 0; size < 6; ++size)
-                                         requireThrows([&] {
-                                             DomBatch::decode(std::span(header).first(size));
-                                         });
+                                         requireThrows([&] { DomBatch::decode(std::span(header).first(size)); });
                                      header[0] = std::byte{4};
-                                     requireThrows([&] {
-                                         DomBatch::decode(header);
-                                     });
+                                     requireThrows([&] { DomBatch::decode(header); });
                                      header[0] = std::byte{5};
                                      header[1] = std::byte{0};
-                                     requireThrows([&] {
-                                         DomBatch::decode(header);
-                                     });
+                                     requireThrows([&] { DomBatch::decode(header); });
                                  });
                              });
                              given("A text operation filling exactly 1 MiB including headers", [&] {
@@ -108,29 +100,19 @@ const Scenario dOMCodecs{"DOM codecs reject malformed input and enforce the comp
                                  then("The boundary succeeds, the next operation fails atomically, and the decoder rejects oversized input", [&] {
                                      require(batch.data().size() == DomBatch::maxBytes);
                                      require(DomBatch::decode(batch.data()).second.front().value.size() == DomBatch::maxBytes - 11);
-                                     requireThrows<std::length_error>([&] {
-                                         batch.add({DomOp::remove, 1});
-                                     });
+                                     requireThrows<std::length_error>([&] { batch.add({DomOp::remove, 1}); });
                                      require(batch.data().size() == DomBatch::maxBytes);
                                      auto bytes = std::vector(batch.data().begin(), batch.data().end());
                                      bytes.push_back(std::byte{0});
-                                     requireThrows<std::length_error>([&] {
-                                         DomBatch::decode(bytes);
-                                     });
+                                     requireThrows<std::length_error>([&] { DomBatch::decode(bytes); });
                                  });
                              });
                              given("An invalid outgoing operation", [&] {
                                  DomBatch batch(1);
                                  then("No prefix is appended", [&] {
-                                     requireThrows([&] {
-                                         batch.add({DomOp::text, 1, 0, 0, std::string("\xc0\x80", 2)});
-                                     });
-                                     requireThrows([&] {
-                                         batch.add({DomOp::listen, 1, 2, 4});
-                                     });
-                                     requireThrows([&] {
-                                         batch.add({static_cast<DomOp>(255), 1});
-                                     });
+                                     requireThrows([&] { batch.add({DomOp::text, 1, 0, 0, std::string("\xc0\x80", 2)}); });
+                                     requireThrows([&] { batch.add({DomOp::listen, 1, 2, 4}); });
+                                     requireThrows([&] { batch.add({static_cast<DomOp>(255), 1}); });
                                      require(batch.data().size() == DomBatch::headerBytes);
                                  });
                              });
@@ -140,14 +122,10 @@ const Scenario dOMBatch{"DOM batch identifiers and operands are explicit and can
                             static_assert(!(std::is_default_constructible_v<DomBatch>));
                             given("the reserved uncorrelated identifier zero", [&] {
                                 then("neither encoder nor decoder accepts it as a real batch", [&] {
-                                    requireThrows<std::invalid_argument>([&] {
-                                        DomBatch(0);
-                                    });
+                                    requireThrows<std::invalid_argument>([&] { DomBatch(0); });
                                     auto raw = packet({});
                                     std::fill(raw.begin() + 2, raw.begin() + 6, std::byte{0});
-                                    requireThrows<std::invalid_argument>([&] {
-                                        DomBatch::decode(raw);
-                                    });
+                                    requireThrows<std::invalid_argument>([&] { DomBatch::decode(raw); });
                                 });
                             });
                             given("nonzero operands absent from the operation's wire layout", [&] {
@@ -160,9 +138,7 @@ const Scenario dOMBatch{"DOM batch identifiers and operands are explicit and can
                                 };
                                 then("each encoding fails without appending a prefix", [&] {
                                     for (const auto& op : invalid)
-                                        requireThrows<std::invalid_argument>([&] {
-                                            batch.add(op);
-                                        });
+                                        requireThrows<std::invalid_argument>([&] { batch.add(op); });
                                     require(batch.data().size() == DomBatch::headerBytes);
                                 });
                             });
@@ -175,16 +151,12 @@ const Scenario dOMOperation{"DOM operation counts bound owning decoder allocatio
                                         batch.add({DomOp::remove, 1});
                                     then("the exact boundary decodes, and both codecs reject one additional operation", [&] {
                                         require(DomBatch::decode(batch.data()).second.size() == DomBatch::maxOperations);
-                                        requireThrows<std::length_error>([&] {
-                                            batch.add({DomOp::remove, 1});
-                                        });
+                                        requireThrows<std::length_error>([&] { batch.add({DomOp::remove, 1}); });
                                         auto raw = std::vector(batch.data().begin(), batch.data().end());
                                         raw.push_back(std::byte(DomOp::remove));
                                         raw.push_back(std::byte{1});
                                         require(raw.size() < DomBatch::maxBytes);
-                                        requireThrows<std::length_error>([&] {
-                                            DomBatch::decode(raw);
-                                        });
+                                        requireThrows<std::length_error>([&] { DomBatch::decode(raw); });
                                     });
                                 });
                             }};

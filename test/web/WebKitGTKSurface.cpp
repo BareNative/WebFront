@@ -163,9 +163,7 @@ private:
 };
 
 int conformance(bool overlay) {
-    const auto failures = gfx::adapterConformance([overlay](gfx::AdapterKind kind) {
-        return std::make_unique<GtkDriver>(kind, overlay);
-    });
+    const auto failures = gfx::adapterConformance([overlay](gfx::AdapterKind kind) { return std::make_unique<GtkDriver>(kind, overlay); });
     for (const auto& failure : failures)
         std::cerr << failure << '\n';
     return failures.empty() ? 0 : 1;
@@ -186,16 +184,10 @@ bool pumpUntil(gtk::Window& window, const std::function<bool()>& done) {
 int cpuCopy() {
     auto window = gtk::Window::create();
     window->show();
-    auto sink = [&]() -> gfx::ImageSink* {
-        return &window->sink();
-    };
-    const auto env = window->environment();
+    auto       sink = [&]() -> gfx::ImageSink* { return &window->sink(); };
+    const auto env  = window->environment();
     std::cout << "GTK " << env.gtkMajor << '.' << env.gtkMinor << '.' << env.gtkMicro << " on " << gtk::toString(env.backend) << '\n';
-    require(pumpUntil(*window,
-                      [&] {
-                          return window->pictureSize().first > 0;
-                      }),
-            "the picture never got a size");
+    require(pumpUntil(*window, [&] { return window->pictureSize().first > 0; }), "the picture never got a size");
     const auto [width, height] = window->pictureSize();
     std::vector<std::uint8_t> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4, 0x80);
     // Nothing is announced to a session here: the sink of the first generation (0) refuses nothing, but no surface has been
@@ -204,20 +196,13 @@ int cpuCopy() {
     const auto result = fresh->presentCpu(
         {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), static_cast<std::size_t>(width) * 4, pixels.data()});
     require(result.has_value(), "the copy was refused");
-    require(pumpUntil(*window,
-                      [&] {
-                          return window->images()->shownFrames() == 1;
-                      }),
-            "the frame never reached the picture");
+    require(pumpUntil(*window, [&] { return window->images()->shownFrames() == 1; }), "the frame never reached the picture");
     // The latest wins: ten frames in a row show at most ten and leave the last one.
     for (int index = 0; index < 10; ++index)
         require(fresh->presentCpu({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), static_cast<std::size_t>(width) * 4, pixels.data()})
                     .has_value(),
                 "a copy was refused");
-    require(pumpUntil(*window,
-                      [&] {
-                          return window->images()->shownFrames() + window->images()->replacedFrames() >= 11;
-                      }),
+    require(pumpUntil(*window, [&] { return window->images()->shownFrames() + window->images()->replacedFrames() >= 11; }),
             "the frames were not all accounted for");
     // A short stride is refused, not read.
     require(!fresh->presentCpu({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 4, pixels.data()}).has_value(),
@@ -247,11 +232,7 @@ int closeAndReattach() {
     auto window = gtk::Window::create();
     window->holdSurface(true);
     window->show();
-    require(pumpUntil(*window,
-                      [&] {
-                          return window->pictureSize().first > 0;
-                      }),
-            "the picture never got a size");
+    require(pumpUntil(*window, [&] { return window->pictureSize().first > 0; }), "the picture never got a size");
     GtkDriver             driver{gfx::AdapterKind::full, window};
     gfx::detail::Findings findings;
     findings.begin("reattachment");
@@ -335,9 +316,7 @@ int importRefused() {
         require(configuration.presentation != gfx::Presentation::imageImport, "imageImport offered before any validation");
     require(window->offer().provides({gfx::Composition::adjacentViewport, gfx::Presentation::cpuImageCopy, gfx::InputRouting::toolkit}),
             "cpuImageCopy is not offered");
-    const auto refusal = window->validateImport([](const auto&) -> std::expected<gtk::Window::Probe, std::string> {
-        return std::unexpected("no engine");
-    });
+    const auto refusal = window->validateImport([](const auto&) -> std::expected<gtk::Window::Probe, std::string> { return std::unexpected("no engine"); });
     require(!refusal.has_value(), "a missing engine validated the import");
     require(!window->environment().importDiagnostic.empty(), "no diagnostic");
     std::cout << "imageImport not offered: " << window->environment().importDiagnostic << '\n';
@@ -522,11 +501,7 @@ std::unique_ptr<Buffer> makeBuffer(std::uint32_t width, std::uint32_t height, st
 int importDmabuf() {
     auto window = gtk::Window::create();
     window->show();
-    require(pumpUntil(*window,
-                      [&] {
-                          return window->pictureSize().first > 0;
-                      }),
-            "the picture never got a size");
+    require(pumpUntil(*window, [&] { return window->pictureSize().first > 0; }), "the picture never got a size");
     // A frame must have been drawn for GTK to have its renderer.
     window->pump();
     const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -547,9 +522,7 @@ int importDmabuf() {
                 continue;
             std::cout << "probe: " << keep->origin() << ", modifier " << image.modifier << '\n';
             probed = true;
-            return gtk::Window::Probe{image, colour, [freed] {
-                                          *freed = true;
-                                      }};
+            return gtk::Window::Probe{image, colour, [freed] { *freed = true; }};
         }
         return std::unexpected("the display does not import this buffer's format and modifier");
     });
@@ -565,11 +538,7 @@ int importDmabuf() {
     require(window->offer().provides({gfx::Composition::adjacentViewport, gfx::Presentation::imageImport, gfx::InputRouting::toolkit}),
             "imageImport not offered after a validation");
     // GTK and its renderer let go of the texture a little after the picture dropped it: the release comes with the loop.
-    require(pumpUntil(*window,
-                      [&] {
-                          return *freed;
-                      }),
-            "the probe image was not released after its read back");
+    require(pumpUntil(*window, [&] { return *freed; }), "the probe image was not released after its read back");
     // And a frame shown through the sink is released once replaced.
     // Every positive submission uses the pair that was validated (a display may take XRGB8888 and not ARGB8888).
     const auto validatedPairs = window->images()->validatedFormats();
@@ -580,29 +549,11 @@ int importDmabuf() {
     const auto second          = makeBuffer(64, 64, 0xFF00FF00);
     auto       firstFreed      = std::make_shared<bool>(false);
     auto       secondFreed     = std::make_shared<bool>(false);
-    require(sink->presentDmabuf(first->image(validatedFourcc),
-                                [firstFreed] {
-                                    *firstFreed = true;
-                                })
-                .has_value(),
-            "the first image was refused");
-    require(pumpUntil(*window,
-                      [&] {
-                          return window->images()->shownFrames() >= 1;
-                      }),
-            "the first image never reached the picture");
+    require(sink->presentDmabuf(first->image(validatedFourcc), [firstFreed] { *firstFreed = true; }).has_value(), "the first image was refused");
+    require(pumpUntil(*window, [&] { return window->images()->shownFrames() >= 1; }), "the first image never reached the picture");
     require(!*firstFreed, "the image was released while it is shown");
-    require(sink->presentDmabuf(second->image(validatedFourcc),
-                                [secondFreed] {
-                                    *secondFreed = true;
-                                })
-                .has_value(),
-            "the second image was refused");
-    require(pumpUntil(*window,
-                      [&] {
-                          return *firstFreed;
-                      }),
-            "the first image was never released once replaced");
+    require(sink->presentDmabuf(second->image(validatedFourcc), [secondFreed] { *secondFreed = true; }).has_value(), "the second image was refused");
+    require(pumpUntil(*window, [&] { return *firstFreed; }), "the first image was never released once replaced");
     require(!*secondFreed, "the second image was released while it is shown");
     // A pair that was not validated is refused before the host takes the frame.
     {
@@ -624,31 +575,15 @@ int importDmabuf() {
                 "a frame was refused");
         auto fourth = makeBuffer(64, 64, 0xFF404040);
         require(sink->presentDmabuf(fourth->image(validatedFourcc), [] { }).has_value(), "the frame after a throwing release was refused");
-        require(pumpUntil(*window,
-                          [&] {
-                              return window->images()->shownFrames() > shownBefore;
-                          }),
+        require(pumpUntil(*window, [&] { return window->images()->shownFrames() > shownBefore; }),
                 "the frame behind a throwing release never reached the picture");
         // Revoking the surface drops what is displayed: the engine's last image is released though no session ever returned a lease.
         auto fourthFreed = std::make_shared<bool>(false);
         auto fifth       = makeBuffer(64, 64, 0xFF202020);
-        require(sink->presentDmabuf(fifth->image(validatedFourcc),
-                                    [fourthFreed] {
-                                        *fourthFreed = true;
-                                    })
-                    .has_value(),
-                "a frame was refused");
-        require(pumpUntil(*window,
-                          [&] {
-                              return window->images()->shownFrames() > shownBefore + 1;
-                          }),
-                "the fifth frame never reached the picture");
+        require(sink->presentDmabuf(fifth->image(validatedFourcc), [fourthFreed] { *fourthFreed = true; }).has_value(), "a frame was refused");
+        require(pumpUntil(*window, [&] { return window->images()->shownFrames() > shownBefore + 1; }), "the fifth frame never reached the picture");
         window->dropTarget("the surface was lost");
-        require(pumpUntil(*window,
-                          [&] {
-                              return *fourthFreed;
-                          }),
-                "the image on screen was not released when its surface was revoked");
+        require(pumpUntil(*window, [&] { return *fourthFreed; }), "the image on screen was not released when its surface was revoked");
         require(!sink->presentCpu({1, 1, 4, reinterpret_cast<const std::uint8_t*>("\0\0\0\0")}).has_value(), "the sink of a revoked surface accepted a frame");
     }
     std::cout << "imageImport validated: " << window->environment().importDiagnostic << '\n';
@@ -672,11 +607,7 @@ int overlay() {
     const auto before = window->offer();
     require(!before.supportsGraphics() && !before.unavailable.empty(), "the overlay was offered before any proof");
     window->show();
-    require(pumpUntil(*window,
-                      [&] {
-                          return window->pictureSize().first >= 128;
-                      }),
-            "the window never got a size");
+    require(pumpUntil(*window, [&] { return window->pictureSize().first >= 128; }), "the window never got a size");
     const auto env = window->environment();
     std::cout << "GTK " << env.gtkMajor << '.' << env.gtkMinor << " " << gtk::toString(env.backend) << ", renderer "
               << (env.renderer.empty() ? "?" : env.renderer) << '\n';
@@ -814,11 +745,7 @@ int windowControls() {
     auto events        = std::make_shared<Recorded>();
     auto watching      = window->watch(events);
     window->show();
-    require(pumpUntil(*window,
-                      [&] {
-                          return events->sink && events->geometry && events->geometry->presentable();
-                      }),
-            "no surface was announced");
+    require(pumpUntil(*window, [&] { return events->sink && events->geometry && events->geometry->presentable(); }), "no surface was announced");
     auto& a    = webfront::frontend::detail::webkitgtk::api();
     int   dark = 0;
     a.objectGet(a.settingsDefault(), "gtk-application-prefer-dark-theme", &dark, nullptr);
@@ -835,10 +762,9 @@ int windowControls() {
     const bool managed = window->environment().backend == gtk::Backend::wayland;
     window->setFullscreen(true);
     if (managed) {
-        require(pumpUntil(*window,
-                          [&] {
-                              return window->isFullscreen() && events->geometry->bounds.width > before.width && events->geometry->bounds.height > before.height;
-                          }),
+        require(pumpUntil(
+                    *window,
+                    [&] { return window->isFullscreen() && events->geometry->bounds.width > before.width && events->geometry->bounds.height > before.height; }),
                 "full screen did not reach the published geometry");
         const auto [width, height] = window->pictureSize();
         const std::vector<std::uint8_t> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4, 0x80);
@@ -847,27 +773,15 @@ int windowControls() {
                     ->presentCpu({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), static_cast<std::size_t>(width) * 4, pixels.data()})
                     .has_value(),
                 "a frame was refused in full screen");
-        require(pumpUntil(*window,
-                          [&] {
-                              return window->images()->shownFrames() > shown;
-                          }),
-                "no frame was shown in full screen");
+        require(pumpUntil(*window, [&] { return window->images()->shownFrames() > shown; }), "no frame was shown in full screen");
         window->setFullscreen(false);
-        require(pumpUntil(*window,
-                          [&] {
-                              return !window->isFullscreen() && events->geometry->bounds == before;
-                          }),
-                "the window did not get its size back");
+        require(pumpUntil(*window, [&] { return !window->isFullscreen() && events->geometry->bounds == before; }), "the window did not get its size back");
     } else {
         std::cout << "not run: no window manager on this display, the size in full screen is not measured\n";
         window->setFullscreen(false);
     }
     window->close();
-    require(pumpUntil(*window,
-                      [&] {
-                          return window->closed();
-                      }),
-            "the window did not close");
+    require(pumpUntil(*window, [&] { return window->closed(); }), "the window did not close");
     require(window->nativeHandle() == nullptr && !window->isFullscreen(), "a closed window kept its handle");
     window->setFullscreen(true);
     window->setTitle("gone");
@@ -896,11 +810,7 @@ void followed(gtk::Window& window, Recorded& events, const std::string& what, do
                 {static_cast<std::uint32_t>(pixels.width), static_cast<std::uint32_t>(pixels.height), static_cast<std::size_t>(pixels.width) * 4, image.data()})
             .has_value(),
         what + ": a frame was refused");
-    require(pumpUntil(window,
-                      [&] {
-                          return window.images()->shownFrames() > shown;
-                      }),
-            what + ": no frame was shown");
+    require(pumpUntil(window, [&] { return window.images()->shownFrames() > shown; }), what + ": no frame was shown");
     std::cout << what << ": " << hertz << " Hz, scale " << scale << ", " << pixels.width << "x" << pixels.height << " pixels\n";
 }
 
@@ -915,11 +825,7 @@ int changeScreen() {
     auto events    = std::make_shared<Recorded>();
     auto watching  = window->watch(events);
     window->show();
-    require(pumpUntil(*window,
-                      [&] {
-                          return events->sink && stage::monitorOf(*window).handle;
-                      }),
-            "no surface was announced");
+    require(pumpUntil(*window, [&] { return events->sink && stage::monitorOf(*window).handle; }), "no surface was announced");
     const auto home = stage::monitorOf(*window);
     const auto away = stage::anotherMonitor(*window);
     if (!away.handle)
@@ -951,11 +857,7 @@ int changeScreen() {
         sized(home);
     }
     window->close();
-    require(pumpUntil(*window,
-                      [&] {
-                          return window->closed();
-                      }),
-            "the window did not close");
+    require(pumpUntil(*window, [&] { return window->closed(); }), "the window did not close");
     if (events->release)
         events->release();
     return 0;
@@ -972,30 +874,17 @@ int changeMonitor() {
     auto window     = gtk::Window::create(options);
     auto events     = std::make_shared<Recorded>();
     auto watching   = window->watch(events);
-    auto compositor = shellinject::Pointer{[&](std::chrono::milliseconds duration) {
-                                               pumpFor(*window, duration);
-                                           },
-                                           {}};
+    auto compositor = shellinject::Pointer{[&](std::chrono::milliseconds duration) { pumpFor(*window, duration); }, {}};
     window->show();
-    const auto follows = [&](const std::string& what, double hertz, double scale) {
-        followed(*window, *events, what, hertz, scale);
-    };
-    const auto move = [&](int monitor) {
-        require(pumpUntil(*window,
-                          [&] {
-                              return compositor.moveToMonitor(monitor);
-                          }),
-                "the window never had the focus of the shell");
+    const auto follows = [&](const std::string& what, double hertz, double scale) { followed(*window, *events, what, hertz, scale); };
+    const auto move    = [&](int monitor) {
+        require(pumpUntil(*window, [&] { return compositor.moveToMonitor(monitor); }), "the window never had the focus of the shell");
     };
     const auto configure = [&](const std::vector<std::pair<int, double>>& monitors) {
         const auto why = compositor.useMonitors(monitors);
         require(why.empty(), "the compositor refused its monitors: " + why);
     };
-    require(pumpUntil(*window,
-                      [&] {
-                          return events->sink != nullptr;
-                      }),
-            "no surface was announced");
+    require(pumpUntil(*window, [&] { return events->sink != nullptr; }), "no surface was announced");
     move(0);
     follows("the first monitor", 60, 1);
     move(1);
@@ -1010,11 +899,7 @@ int changeMonitor() {
     });
     follows("the second monitor removed", 60, 1);
     window->close();
-    require(pumpUntil(*window,
-                      [&] {
-                          return window->closed();
-                      }),
-            "the window did not close");
+    require(pumpUntil(*window, [&] { return window->closed(); }), "the window did not close");
     if (events->release)
         events->release();
     return 0;
@@ -1032,17 +917,9 @@ int noResolution() {
     a.objectGet(settings, "gtk-xft-dpi", &dpi, nullptr);
     require(dpi == 96 * 1024, "no default resolution was given: gtk-xft-dpi is " + std::to_string(dpi));
     window->show();
-    require(pumpUntil(*window,
-                      [&] {
-                          return window->pictureSize().first >= 128;
-                      }),
-            "the window never got a size");
+    require(pumpUntil(*window, [&] { return window->pictureSize().first >= 128; }), "the window never got a size");
     const auto view = window->mountHtml("<!doctype html><title>viewport</title>");
-    require(pumpUntil(*window,
-                      [&] {
-                          return window->evaluate("document.title").value_or("") == "viewport";
-                      }),
-            "the page never loaded");
+    require(pumpUntil(*window, [&] { return window->evaluate("document.title").value_or("") == "viewport"; }), "the page never loaded");
     const auto size = window->evaluate("String(innerWidth>0 && innerHeight>0 && Number.isFinite(devicePixelRatio))");
     require(size == std::optional<std::string>{"true"},
             "the page has no viewport: " + window->evaluate("JSON.stringify([innerWidth,innerHeight])").value_or("?"));
@@ -1057,11 +934,7 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
     options.layout = over ? gtk::Layout::overlay : gtk::Layout::panel;
     auto window    = gtk::Window::create(options);
     window->show();
-    require(pumpUntil(*window,
-                      [&] {
-                          return window->pictureSize().first >= 128;
-                      }),
-            "the window never got a size");
+    require(pumpUntil(*window, [&] { return window->pictureSize().first >= 128; }), "the window never got a size");
     if (over) {
         const auto proof = window->qualifyOverlay();
         if (!proof) {
@@ -1071,65 +944,40 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
         }
     }
     const auto view = window->mountHtml(inputregression::page(over));
-    require(pumpUntil(*window,
-                      [&] {
-                          return window->evaluate("document.title").value_or("") == "input regression";
-                      }),
-            "the page never loaded");
+    require(pumpUntil(*window, [&] { return window->evaluate("document.title").value_or("") == "input regression"; }), "the page never loaded");
     if (byHand) {
         inputregression::Desktop hand;
-        hand.evaluate = [&](const std::string& expression) {
-            return window->evaluate(expression);
-        };
-        hand.pump = [&](std::chrono::milliseconds time) {
-            pumpFor(*window, time);
-        };
+        hand.evaluate          = [&](const std::string& expression) { return window->evaluate(expression); };
+        hand.pump              = [&](std::chrono::milliseconds time) { pumpFor(*window, time); };
         auto             queue = std::make_shared<gfx::SceneInputQueue>();
         gfx::InputRouter router{queue};
         if (regions) {
             inputregression::publishHole(router, hand);
             window->routeInputs({.router = &router, .synchronize = {}});
         }
-        const int code = inputregression::byHand(
-            hand,
-            [&] {
-                return queue->drain();
-            },
-            [&] {
-                return window->closed();
-            });
+        const int code = inputregression::byHand(hand, [&] { return queue->drain(); }, [&] { return window->closed(); });
         window->routeInputs({});
         return code;
     }
 
-    Injector pointer{[&window](std::chrono::milliseconds time) {
-                         pumpFor(*window, time);
-                     },
-                     [&window](const std::string& script) {
-                         return window->evaluate(script);
-                     }};
+    Injector pointer{[&window](std::chrono::milliseconds time) { pumpFor(*window, time); },
+                     [&window](const std::string& script) { return window->evaluate(script); }};
     // A point inside the page: over the scene, or in the panel at its right.
     const auto insideX = over ? 300 : window->pictureSize().first + 100;
     if (auto why = pointer.calibrate(insideX, 250); !why.empty())
         throw Failure{why};
 
     inputregression::Desktop desktop;
-    desktop.evaluate = pointer.evaluate;
-    desktop.pump     = pointer.pump;
-    desktop.click    = [&](double x, double y) {
-        pointer.press(1, x, y);
-    };
-    desktop.drag = [&](double x, double y, double toX, double toY) {
-        pointer.drag(x, y, toX, toY);
-    };
+    desktop.evaluate  = pointer.evaluate;
+    desktop.pump      = pointer.pump;
+    desktop.click     = [&](double x, double y) { pointer.press(1, x, y); };
+    desktop.drag      = [&](double x, double y, double toX, double toY) { pointer.drag(x, y, toX, toY); };
     desktop.wheelDown = [&](double x, double y) {
         for (int notch = 0; notch < 3; ++notch)
             pointer.press(5, x, y);
     };
-    desktop.type = [&](char letter) {
-        pointer.tap(static_cast<unsigned char>(letter));
-    };
-    desktop.tab = [&] {
+    desktop.type = [&](char letter) { pointer.tap(static_cast<unsigned char>(letter)); };
+    desktop.tab  = [&] {
         pointer.tap(0xff09);  // XK_Tab
     };
     desktop.arrowRight = [&] {
@@ -1139,24 +987,16 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
         pointer.chord(0xffe3, 'k');                               // XK_Control_L
     };
     if constexpr (requires { pointer.touch(1, 'd', 0., 0.); }) {  // a private GNOME Shell makes these too
-        desktop.touch = [&](int finger, char what, double x, double y) {
-            pointer.touch(finger, what, x, y);
-        };
-        desktop.compose = [&](const std::string& text) {
-            pointer.compose(text);
-        };
-        desktop.commit = [&](const std::string& text) {
-            pointer.commit(text);
-        };
+        desktop.touch          = [&](int finger, char what, double x, double y) { pointer.touch(finger, what, x, y); };
+        desktop.compose        = [&](const std::string& text) { pointer.compose(text); };
+        desktop.commit         = [&](const std::string& text) { pointer.commit(text); };
         desktop.dragAndDrop    = desktop.drag;
         desktop.interruptTouch = [&] {
             pointer.takeFocus();
             pointer.touch(1, 'u', 0, 0);
             pointer.giveFocusBack();
         };
-        desktop.accessible = [&] {
-            return pointer.accessible();
-        };
+        desktop.accessible = [&] { return pointer.accessible(); };
     }
     int failures = 0;
     if (!regions) {
@@ -1183,24 +1023,15 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
         };
         require(router.publish(published) == gfx::RegionsVerdict::accepted, "the regions of the page were refused");
         window->routeInputs({.router = &router, .synchronize = {}});
-        desktop.press = [&](double px, double py) {
-            pointer.hold(px, py);
-        };
-        desktop.hover = [&](double px, double py) {
-            pointer.moveTo(px, py);
-        };
+        desktop.press = [&](double px, double py) { pointer.hold(px, py); };
+        desktop.hover = [&](double px, double py) { pointer.moveTo(px, py); };
         // Another window of the display takes the keyboard while the button is down.
         desktop.interrupt = [&] {
             pointer.takeFocus();
             pointer.release();
             pointer.giveFocusBack();
         };
-        failures = inputregression::runRegions(
-            desktop,
-            [&] {
-                return queue->drain();
-            },
-            "regions over the scene");
+        failures = inputregression::runRegions(desktop, [&] { return queue->drain(); }, "regions over the scene");
         // The keys held with a contact and with the wheel come with them (#1169). Events of the X server only: a private
         // GNOME Shell's injector holds no key.
         if constexpr (requires { pointer.keyHeld(0UL, true); }) {

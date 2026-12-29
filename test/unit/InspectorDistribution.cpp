@@ -45,22 +45,17 @@ const Scenario inspectorsAbsent{"A distribution build registers no inspector fun
                                                                      "webfront.inspector.reset",           "webfront.inspector.write"})
                                                 require(!app.hasCppFunction(name));
                                         });
-                                        then("native code gets no reads of the inspectors either (ADR-027, section 10)", [&] {
-                                            require(app.inspectorReads() == nullptr);
-                                        });
+                                        then("native code gets no reads of the inspectors either (ADR-027, section 10)",
+                                             [&] { require(app.inspectorReads() == nullptr); });
                                         then("nothing is recorded of the functions or of the calls to JavaScript", [&] {
-                                            app.cppFunction("ping", [](int value) {
-                                                return value;
-                                            });
+                                            app.cppFunction("ping", [](int value) { return value; });
                                             require(app.hasCppFunction("ping"));
                                             require(app.registeredFunctions().empty());
                                             require(app.jsCallCounter("draw") == nullptr);
                                         });
                                         then("a watch registers nothing: its handle is empty", [&] {
                                             int  value = 0;
-                                            auto watch = app.watch("value", [&value]() -> const int& {
-                                                return value;
-                                            });
+                                            auto watch = app.watch("value", [&value]() -> const int& { return value; });
                                             require(!watch);
                                         });
                                     });

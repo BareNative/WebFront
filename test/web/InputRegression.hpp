@@ -102,9 +102,7 @@ inline int run(const Desktop& desktop, std::string_view mode) {
     const auto report   = [&](std::string_view verdict, std::string_view name, const std::string& why = {}) {
         std::cout << "input regression [" << mode << "] " << verdict << ": " << name << (why.empty() ? "" : " (" + why + ")") << '\n';
     };
-    const auto read = [&](const std::string& expression) {
-        return desktop.evaluate("String(" + expression + ")").value_or("no answer");
-    };
+    const auto read = [&](const std::string& expression) { return desktop.evaluate("String(" + expression + ")").value_or("no answer"); };
     // The engine handles an event after the call that posted it: the expected answer is waited for, a bounded time.
     const auto becomes = [&](const std::string& expression, const std::string& expected) {
         for (int turn = 0; turn < 20; ++turn) {
@@ -279,33 +277,23 @@ inline int runRegions(const Desktop& desktop, const std::function<std::vector<we
     const auto report   = [&](std::string_view verdict, std::string_view name, const std::string& why = {}) {
         std::cout << "input regression [" << mode << "] " << verdict << ": " << name << (why.empty() ? "" : " (" + why + ")") << '\n';
     };
-    const auto read = [&](const std::string& expression) {
-        return desktop.evaluate("String(" + expression + ")").value_or("no answer");
-    };
+    const auto read  = [&](const std::string& expression) { return desktop.evaluate("String(" + expression + ")").value_or("no answer"); };
     const auto check = [&](std::string_view name, bool passed, const std::string& why) {
         if (!passed)
             ++failures;
         report(passed ? "PASS" : "FAIL", name, passed ? std::string{} : why);
     };
-    const auto settle = [&] {
-        desktop.pump(600ms);
-    };
+    const auto                   settle = [&] { desktop.pump(600ms); };
     std::vector<gfx::SceneInput> got;
-    const auto                   collect = [&] {
-        got = drain();
-    };
-    const auto count = [&](gfx::PointerPhase phase) {
+    const auto                   collect = [&] { got = drain(); };
+    const auto                   count   = [&](gfx::PointerPhase phase) {
         return std::ranges::count_if(got, [&](const gfx::SceneInput& input) {
             const auto* pointer = std::get_if<gfx::ScenePointer>(&input);
             return pointer && pointer->event.phase == phase;
         });
     };
-    const auto pageSees = [&] {
-        return read("[seen.go,seen.down,seen.wheel].join()");
-    };
-    const auto inScene = [&] {
-        return std::to_string(got.size()) + " inputs in the scene";
-    };
+    const auto pageSees = [&] { return read("[seen.go,seen.down,seen.wheel].join()"); };
+    const auto inScene  = [&] { return std::to_string(got.size()) + " inputs in the scene"; };
 
     const auto needs = [&](bool available, std::string_view name) {
         if (!available)
@@ -334,9 +322,7 @@ inline int runRegions(const Desktop& desktop, const std::function<std::vector<we
 
     if (desktop.hover) {
         // What the page shows of the pointer goes when the scene takes it (#1049): the handlers and :hover.
-        const auto hovered = [&] {
-            return read("[seen.over,document.getElementById('go').matches(':hover')].join()");
-        };
+        const auto hovered = [&] { return read("[seen.over,document.getElementById('go').matches(':hover')].join()"); };
         const auto becomes = [&](const std::string& expected) {
             for (int turn = 0; turn < 20 && hovered() != expected; ++turn)
                 desktop.pump(100ms);
@@ -434,9 +420,7 @@ inline int runRegions(const Desktop& desktop, const std::function<std::vector<we
                 return pointer && pointer->event.phase == phase && pointer->event.type == gfx::PointerType::touch;
             });
         };
-        const auto pageSaw = [&] {
-            return read("[seen.fingers,seen.go,seen.down].join()");
-        };
+        const auto pageSaw = [&] { return read("[seen.fingers,seen.go,seen.down].join()"); };
         settle();
         collect();
         static_cast<void>(desktop.evaluate("Object.assign(seen,{go:0,down:0,fingers:0}); 'ok'"));

@@ -163,9 +163,7 @@ const Scenario sharedSession{"A shared session is listed with its grants and nev
                                      require(::chmod(directory.c_str(), 0755) == 0);
                                      std::ofstream{directory / "previous.txt"} << "dropped earlier";
                                      then("it is refused, with its permissions and files left as they were", [&] {
-                                         requireThrows<std::runtime_error>([&] {
-                                             discovery::Registration(directory, entry("alpha"));
-                                         });
+                                         requireThrows<std::runtime_error>([&] { discovery::Registration(directory, entry("alpha")); });
                                          struct stat info{};
                                          require(::stat(directory.c_str(), &info) == 0);
                                          require((info.st_mode & 0777) == 0755);
@@ -226,9 +224,7 @@ const Scenario discoveryDirectory{"A discovery directory only lists live, well-f
                                       given("an identifier that is not a plain name", [&] {
                                           then("it is refused before any path is built", [&] {
                                               for (const auto* id : {"", "../escape", "a/b", "a.b", "with space"})
-                                                  requireThrows<std::invalid_argument>([&] {
-                                                      discovery::Registration(directory, entry(id));
-                                                  });
+                                                  requireThrows<std::invalid_argument>([&] { discovery::Registration(directory, entry(id)); });
                                               require(!std::filesystem::exists(root.path() / "escape.json"));
                                           });
                                       });
@@ -241,16 +237,11 @@ const Scenario consumerEnables{
         std::filesystem::create_directory(root.path() / "project");
         ConsumerApp app{.project = root.path() / "project"};
         const auto  sessions = root.path() / "sessions";
-        given("an application that never enables automation", [&] {
-            then("no automation callback is registered", [&] {
-                require(app.registered.empty());
-            });
-        });
+        given("an application that never enables automation", [&] { then("no automation callback is registered", [&] { require(app.registered.empty()); }); });
         given("a refused configuration", [&] {
             then("an unknown grant and a private directory inside the project are both refused", [&] {
-                requireThrows<std::invalid_argument>([&] {
-                    enableAutomation(app, {.grants = {"shell"}, .directory = root.path() / "endpoint", .discovery = sessions, .announce = false});
-                });
+                requireThrows<std::invalid_argument>(
+                    [&] { enableAutomation(app, {.grants = {"shell"}, .directory = root.path() / "endpoint", .discovery = sessions, .announce = false}); });
                 requireThrows<std::invalid_argument>([&] {
                     enableAutomation(app, {.grants = {"check"}, .directory = root.path() / "project" / "endpoint", .discovery = sessions, .announce = false});
                 });
@@ -264,9 +255,8 @@ const Scenario consumerEnables{
                 const auto shared = root.path() / "shared";
                 std::filesystem::create_directory(shared);
                 require(::chmod(shared.c_str(), 0755) == 0);
-                requireThrows([&] {
-                    enableAutomation(app, {.grants = {"check"}, .directory = root.path() / "endpoint2", .discovery = shared, .announce = false});
-                });
+                requireThrows(
+                    [&] { enableAutomation(app, {.grants = {"check"}, .directory = root.path() / "endpoint2", .discovery = shared, .announce = false}); });
                 require(app.registered.empty());
 #endif
             });
@@ -296,9 +286,7 @@ const Scenario consumerEnables{
                 require(authorization.starts_with("Bearer "));
                 const auto token = authorization.substr(7);
                 require(token.size() == 64);
-                require(std::ranges::all_of(token, [](char c) {
-                    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-                }));
+                require(std::ranges::all_of(token, [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }));
                 require(read(sessions / (listed[0].session + ".json")).find(token) == std::string::npos);
             });
             then("the launch page carries the single-use claim and the banner states the grants without a secret", [&] {
@@ -316,9 +304,7 @@ const Scenario consumerEnables{
                     objectJson({{"session", webfront::json::quote(id)}, {"operation", webfront::json::quote("build")}, {"arguments", "{}"}}
                     )
                 };
-                requireThrows<OperationError>([&] {
-                    automation->controller()->start(request);
-                });
+                requireThrows<OperationError>([&] { automation->controller()->start(request); });
                 require(automation->controller()->describe().find("\"denied\"") != std::string::npos);
             });
             then("closing revokes the session and withdraws the record and the private directory, once or repeatedly", [&] {
@@ -365,21 +351,15 @@ struct SupervisorClock {
 void advanceSupervisor(std::chrono::milliseconds amount) {
     const auto delta = std::chrono::duration_cast<SupervisorClock::Clock::duration>(amount).count();
     const auto tick  = SupervisorClock::ticks.fetch_add(delta) + delta;
-    requireEventually([&] {
-        return SupervisorClock::sampled == tick;
-    });
+    requireEventually([&] { return SupervisorClock::sampled == tick; });
 }
 
 void awaitCloseGrace(const auto& automation) {
-    requireEventually([&] {
-        return automation->controller()->isClosed();
-    });
+    requireEventually([&] { return automation->controller()->isClosed(); });
     const auto before = SupervisorClock::samples.load();
     // At most three reads precede the grace loop (operation expiry, startup expiry, grace deadline).
     // Observe a read inside that loop before advancing time: the deadline has captured the old tick.
-    requireEventually([&] {
-        return SupervisorClock::samples >= before + 4;
-    });
+    requireEventually([&] { return SupervisorClock::samples >= before + 4; });
 }
 
 // Closes the automation while a client whose request is not complete delays the end of the listener, and lets an hour of the
@@ -421,11 +401,8 @@ const Scenario windowIgnores{"A window that ignores the deadline's close request
                                                            .timeout        = std::chrono::seconds{1},
                                                            .startupTimeout = startup,
                                                            .closeGrace     = grace,
-                                                           .onUnresponsive =
-                                                               [&] {
-                                                                   ++unresponsive;
-                                                               },
-                                                           .announce = false});
+                                                           .onUnresponsive = [&] { ++unresponsive; },
+                                                           .announce       = false});
                                  };
                                  given("an operation that never completes and a window that never closes", [&] {
                                      auto automation = enable(std::chrono::milliseconds{100});
@@ -439,9 +416,7 @@ const Scenario windowIgnores{"A window that ignores the deadline's close request
                                          advanceSupervisor(std::chrono::milliseconds{99});
                                          require(unresponsive.load() == 0);
                                          advanceSupervisor(std::chrono::milliseconds{1});
-                                         requireEventually([&] {
-                                             return unresponsive.load() == 1;
-                                         });
+                                         requireEventually([&] { return unresponsive.load() == 1; });
                                          require(automation->controller()->isClosed());
                                          require(discovery::list(sessions).empty());
                                          require(!std::filesystem::exists(automation->directory() / "mcp.json"));
@@ -464,9 +439,7 @@ const Scenario windowIgnores{"A window that ignores the deadline's close request
                                  given("an application that closes while the grace passes, its listener waiting for a client", [&] {
                                      auto automation = enable(std::chrono::milliseconds{100});
                                      closeDuringAnHour(automation);
-                                     then("its window, which is gone, is not declared unresponsive", [&] {
-                                         require(unresponsive.load() == 0);
-                                     });
+                                     then("its window, which is gone, is not declared unresponsive", [&] { require(unresponsive.load() == 0); });
                                  });
                                  given("an attached client's explicit shutdown that a stuck renderer ignores", [&] {
                                      auto automation = enable(std::chrono::milliseconds{100});
@@ -477,9 +450,7 @@ const Scenario windowIgnores{"A window that ignores the deadline's close request
                                      then("the window is still declared unresponsive after the grace", [&] {
                                          awaitCloseGrace(automation);
                                          advanceSupervisor(std::chrono::milliseconds{100});
-                                         requireEventually([&] {
-                                             return unresponsive.load() == 1;
-                                         });
+                                         requireEventually([&] { return unresponsive.load() == 1; });
                                          require(discovery::list(sessions).empty());
                                      });
                                  });
@@ -493,9 +464,7 @@ const Scenario windowIgnores{"A window that ignores the deadline's close request
                                          advanceSupervisor(std::chrono::milliseconds{99});
                                          require(unresponsive.load() == 0);
                                          advanceSupervisor(std::chrono::milliseconds{1});
-                                         requireEventually([&] {
-                                             return unresponsive.load() == 1;
-                                         });
+                                         requireEventually([&] { return unresponsive.load() == 1; });
                                          require(automation->controller()->isClosed());
                                          require(discovery::list(sessions).empty());
                                          require(!std::filesystem::exists(automation->directory() / "mcp.json"));
@@ -514,9 +483,7 @@ const Scenario windowIgnores{"A window that ignores the deadline's close request
                                      auto automation = enable(std::chrono::seconds{30});
                                      automation->controller()->close("Developer window disconnected");
                                      then("the record and the endpoint are withdrawn at once, and closing the automation confirms the window is gone", [&] {
-                                         requireEventually([&] {
-                                             return discovery::list(sessions).empty();
-                                         });
+                                         requireEventually([&] { return discovery::list(sessions).empty(); });
                                          // Windows refuses to look at a file whose removal is pending: that is the withdrawal under way, not a failure.
                                          requireEventually([&] {
                                              std::error_code pending;
@@ -532,13 +499,9 @@ const Scenario windowIgnores{"A window that ignores the deadline's close request
                                      automation->controller()->close("Developer window disconnected");
                                      then("the withdrawal is immediate and the window is still declared unresponsive after the grace", [&] {
                                          awaitCloseGrace(automation);
-                                         requireEventually([&] {
-                                             return discovery::list(sessions).empty();
-                                         });
+                                         requireEventually([&] { return discovery::list(sessions).empty(); });
                                          advanceSupervisor(std::chrono::milliseconds{100});
-                                         requireEventually([&] {
-                                             return unresponsive.load() == 1;
-                                         });
+                                         requireEventually([&] { return unresponsive.load() == 1; });
                                      });
                                  });
                              }};
@@ -553,14 +516,9 @@ const Scenario defaultAutomation{"The default automation clock supervises a rend
                                                                                       .discovery      = root.path() / "sessions",
                                                                                       .startupTimeout = std::chrono::seconds{1},
                                                                                       .closeGrace     = std::chrono::milliseconds{10},
-                                                                                      .onUnresponsive =
-                                                                                          [&] {
-                                                                                 unresponsive = true;
-                                                                                          },
-                                                                                      .announce = false});
-                                     requireEventually([&] {
-                                         return unresponsive.load();
-                                     });
+                                                                                      .onUnresponsive = [&] { unresponsive = true; },
+                                                                                      .announce       = false});
+                                     requireEventually([&] { return unresponsive.load(); });
                                      require(automation->controller()->isClosed());
                                      require(discovery::list(root.path() / "sessions").empty());
                                  }};
@@ -621,11 +579,8 @@ const Scenario unboundedDelaysKeepTheSession{
                                      .discovery      = root.path() / "sessions",
                                      .startupTimeout = startup,
                                      .closeGrace     = grace,
-                                     .onUnresponsive =
-                                         [&] {
-                                             ++unresponsive;
-                                         },
-                                     .announce = false};
+                                     .onUnresponsive = [&] { ++unresponsive; },
+                                     .announce       = false};
         };
         given("a startup timeout of seconds::max()", [&] {
             Automation<ConsumerApp, SupervisorClock> automation{app, options(std::chrono::seconds::max(), std::chrono::milliseconds{100})};
@@ -646,12 +601,10 @@ const Scenario unboundedDelaysKeepTheSession{
         });
         given("a non-positive startup timeout or a negative grace", [&] {
             then("the activation is refused before anything is registered", [&] {
-                requireThrows<std::invalid_argument>([&] {
-                    Automation<ConsumerApp, SupervisorClock>{app, options(std::chrono::seconds{0}, std::chrono::milliseconds{100})};
-                });
-                requireThrows<std::invalid_argument>([&] {
-                    Automation<ConsumerApp, SupervisorClock>{app, options(std::chrono::seconds{120}, std::chrono::milliseconds{-1})};
-                });
+                requireThrows<std::invalid_argument>(
+                    [&] { Automation<ConsumerApp, SupervisorClock>{app, options(std::chrono::seconds{0}, std::chrono::milliseconds{100})}; });
+                requireThrows<std::invalid_argument>(
+                    [&] { Automation<ConsumerApp, SupervisorClock>{app, options(std::chrono::seconds{120}, std::chrono::milliseconds{-1})}; });
             });
         });
     }};

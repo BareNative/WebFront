@@ -68,21 +68,11 @@ std::string run(bool listen, const char* page = "direct-view.html", bool direct 
     Report report;
     App    app(webfront::WebFrontConfig{.port = "0", .documentRoot = std::filesystem::current_path(), .directView = direct, .listen = listen});
     // What the page of the bridge mode calls through the channel of its view.
-    app.cppFunction("twice", [](int value) {
-        return 2 * value;
-    });
-    app.cppFunction("echoBytes", [](std::vector<std::uint8_t> bytes) {
-        return bytes;
-    });
-    app.cppFunction("echoText", [](std::string text) {
-        return text;
-    });
-    app.cppFunction("isEmbedded", [](App::UI ui) {
-        return ui.isEmbeddedView();
-    });
-    app.cppFunction("poke", [](App::UI ui) {
-        ui.jsFunction("cppSaid")(std::string{"from C++"});
-    });
+    app.cppFunction("twice", [](int value) { return 2 * value; });
+    app.cppFunction("echoBytes", [](std::vector<std::uint8_t> bytes) { return bytes; });
+    app.cppFunction("echoText", [](std::string text) { return text; });
+    app.cppFunction("isEmbedded", [](App::UI ui) { return ui.isEmbeddedView(); });
+    app.cppFunction("poke", [](App::UI ui) { ui.jsFunction("cppSaid")(std::string{"from C++"}); });
     app.cppFunction("report", [&](std::string text) {
         {
             std::scoped_lock lock{report.guard};

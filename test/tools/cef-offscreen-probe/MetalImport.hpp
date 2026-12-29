@@ -34,20 +34,8 @@ struct Pool {
 inline void makeApplication() {
     static bool handling = false;
     const Class cls      = objc_allocateClassPair(reinterpret_cast<Class>(objc::type("NSApplication")), "WebFrontProbeApplication", 0);
-    objc::addMethod(
-        cls,
-        "isHandlingSendEvent",
-        +[](id, SEL) -> BOOL {
-            return handling;
-        },
-        "B@:");
-    objc::addMethod(
-        cls,
-        "setHandlingSendEvent:",
-        +[](id, SEL, BOOL now) {
-            handling = now;
-        },
-        "v@:B");
+    objc::addMethod(cls, "isHandlingSendEvent", +[](id, SEL) -> BOOL { return handling; }, "B@:");
+    objc::addMethod(cls, "setHandlingSendEvent:", +[](id, SEL, BOOL now) { handling = now; }, "v@:B");
     for (const char* name : {"CrAppProtocol", "CrAppControlProtocol", "CefAppProtocol"})
         if (auto* protocol = objc_getProtocol(name))
             class_addProtocol(cls, protocol);

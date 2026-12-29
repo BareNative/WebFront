@@ -13,12 +13,8 @@ namespace jasmine_fixture {
 
 void BrowserIntegrationTest::registerHostLoop(TestWF& app) {
     boing::install(app, hostLoop, {});  // pixels whatever the machine: HostLoopVideoTest.cpp covers the video path
-    app.cppFunction("hostLoopTest.mount", [](TestWF::UI ui) {
-        ui.addScript(boing::page);
-    });
-    app.cppFunction("hostLoopTest.ended", [this] {
-        return state.hostLoopEnded.load();
-    });
+    app.cppFunction("hostLoopTest.mount", [](TestWF::UI ui) { ui.addScript(boing::page); });
+    app.cppFunction("hostLoopTest.ended", [this] { return state.hostLoopEnded.load(); });
     hostLoopThread = jthread([this] {
         hostLoop.run();
         state.hostLoopEnded = true;
@@ -91,9 +87,7 @@ void BrowserIntegrationTest::registerMediaRoute(TestWF& app) {
 
 void BrowserIntegrationTest::registerReadRoute(TestWF& app) {
     readRoute = addReadFixtureRoute(app);
-    webFront->cppFunction("readUrl", [this](TestWF::UI ui, string name) {
-        return ui.grantRead(readRoute, name);
-    });
+    webFront->cppFunction("readUrl", [this](TestWF::UI ui, string name) { return ui.grantRead(readRoute, name); });
 }
 
 }  // namespace jasmine_fixture

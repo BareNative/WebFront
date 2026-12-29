@@ -119,9 +119,7 @@ void respond(id                                               task,
              const std::vector<unsigned char>&                body,
              std::vector<std::pair<std::string, std::string>> headers = {}) {
     id   fields = send(type("NSMutableDictionary"), "new");
-    auto put    = [&](const std::string& name, const std::string& value) {
-        send<void>(fields, "setObject:forKey:", text(value), text(name));
-    };
+    auto put    = [&](const std::string& name, const std::string& value) { send<void>(fields, "setObject:forKey:", text(value), text(name)); };
     put("Content-Type", mime);
     put("Content-Length", std::to_string(body.size()));
     put("Access-Control-Allow-Origin", "*");
@@ -326,12 +324,8 @@ BOOL launched(id, SEL, id, id) {
         address = "webfront://app/spike.html";
     } else {
         loopback = std::make_unique<LoopbackApp>(webfront::WebFrontConfig{.documentRoot = bundleResources()});
-        loopback->cppFunction<std::vector<std::uint8_t>, std::vector<std::uint8_t>>("echoBytes", [](const std::vector<std::uint8_t>& bytes) {
-            return bytes;
-        });
-        loopback->cppFunction<std::string, std::string>("echoString", [](const std::string& value) {
-            return value;
-        });
+        loopback->cppFunction<std::vector<std::uint8_t>, std::vector<std::uint8_t>>("echoBytes", [](const std::vector<std::uint8_t>& bytes) { return bytes; });
+        loopback->cppFunction<std::string, std::string>("echoString", [](const std::string& value) { return value; });
         loopback->start("spike.html");
         address = "http://127.0.0.1:" + std::string(loopback->port()) + "/spike.html";
     }

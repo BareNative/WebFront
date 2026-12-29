@@ -28,9 +28,7 @@ struct Phone {
     std::shared_ptr<SceneInputQueue> queue = std::make_shared<SceneInputQueue>(64);
     InputRouter                      router{queue};
     std::vector<ContactId>           takenBack{};
-    RoutedInput                      input{.router = &router, .synchronize = [this] {
-                          return std::exchange(takenBack, {});
-                                           }};
+    RoutedInput                      input{.router = &router, .synchronize = [this] { return std::exchange(takenBack, {}); }};
     MotionSplit                      split{};
     std::vector<MotionPointer>       down{};  ///< What touches the screen, as every MotionEvent carries it.
 
@@ -151,9 +149,7 @@ const Scenario androidGestures{
         });
         given("a finger beside the page, on the status bar it keeps clear of", [&] {
             check(phone.touch(0, {180, 20}) == PagePart{});
-            then("it is the scene's", [&] {
-                requireEqual(phone.received().size(), std::size_t{1});
-            });
+            then("it is the scene's", [&] { requireEqual(phone.received().size(), std::size_t{1}); });
         });
     }};
 
@@ -196,9 +192,8 @@ const Scenario androidPointers{
                 require(seen.size() == 1);
                 check(seen[0].event.phase == PointerPhase::hover && seen[0].event.type == PointerType::mouse && seen[0].event.contact == 0);
             });
-            then("it enters the page again when it comes back", [&] {
-                check(phone.alone(MotionAction::hoverMove, Phone::panel) == part(MotionAction::hoverEnter, 1));
-            });
+            then("it enters the page again when it comes back",
+                 [&] { check(phone.alone(MotionAction::hoverMove, Phone::panel) == part(MotionAction::hoverEnter, 1)); });
         });
         given("a wheel", [&] {
             const auto turn = [&](Point at) {
@@ -242,17 +237,14 @@ const Scenario androidPointers{
         });
         given("a click in the panel", [&] {
             check(phone.alone(MotionAction::down, Phone::panel, PointerType::mouse, 1) == part(MotionAction::down, 1));
-            then("the page also gets the event of its button", [&] {
-                check(phone.alone(MotionAction::buttonPress, Phone::panel, PointerType::mouse, 1) == part(MotionAction::buttonPress, 1));
-            });
+            then("the page also gets the event of its button",
+                 [&] { check(phone.alone(MotionAction::buttonPress, Phone::panel, PointerType::mouse, 1) == part(MotionAction::buttonPress, 1)); });
         });
     }};
 
 const Scenario androidPacked{"The page's part of a MotionEvent crosses JNI in one number", {"graphics"}, [] {
                                  then("each field has its bits", [] {
-                                     const auto bits = [](const PagePart& each) {
-                                         return static_cast<std::uint64_t>(each.packed());
-                                     };
+                                     const auto bits = [](const PagePart& each) { return static_cast<std::uint64_t>(each.packed()); };
                                      check(bits(PagePart{}) == std::uint64_t{15} << 32U);
                                      const auto all = bits(
                                          {.cancel = true, .leave = true, .action = MotionAction::pointerUp, .pointers = 0x8000'0001U, .changed = 31});

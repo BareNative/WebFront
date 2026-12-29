@@ -47,9 +47,7 @@ struct ExternalSender {
         Receiver               receiver;
         std::function<void()>& complete;
         void                   start() noexcept {
-            complete = [this] {
-                ex::set_value(std::move(receiver));
-            };
+            complete = [this] { ex::set_value(std::move(receiver)); };
         }
     };
     template <typename Receiver>
@@ -94,14 +92,10 @@ const Scenario scopeDrain{"Scope drain waits for a concurrent spawn to finish st
                               std::latch                          started(1), release(1);
                               given("a task associated with the scope but paused inside start", [&] {
                                   std::atomic<bool> accepted{false};
-                                  std::jthread      caller([&] {
-                                      accepted = scope.spawn(PausedStartSender{started, release});
-                                  });
+                                  std::jthread      caller([&] { accepted = scope.spawn(PausedStartSender{started, release}); });
                                   started.wait();
-                                  std::latch stopping(1);
-                                  auto       onStop = [&] {
-                                      stopping.count_down();
-                                  };
+                                  std::latch                                                        stopping(1);
+                                  auto                                                              onStop = [&] { stopping.count_down(); };
                                   ex::stop_callback_for_t<ex::inplace_stop_token, decltype(onStop)> callback(scope.stopToken(), onStop);
                                   std::promise<void>                                                result;
                                   auto                                                              finished = result.get_future();
@@ -121,23 +115,13 @@ const Scenario scopeDrain{"Scope drain waits for a concurrent spawn to finish st
                                   then("the empty context is not mistaken for a stalled task", [&] {
                                       check(accepted.load());
                                       check(status == std::future_status::timeout);
-                                      checkNothrow([&] {
-                                          finished.get();
-                                      });
-                                      checkNothrow([&] {
-                                          scope.drain(context);
-                                      });
+                                      checkNothrow([&] { finished.get(); });
+                                      checkNothrow([&] { scope.drain(context); });
                                   });
                               });
                               given("a sender that throws while connecting", [&] {
-                                  checkThrows<std::runtime_error>([&] {
-                                      scope.spawn(PausedStartSender{started, release, true});
-                                  });
-                                  then("draining does not wait for the failed spawn", [&] {
-                                      checkNothrow([&] {
-                                          scope.drain(context);
-                                      });
-                                  });
+                                  checkThrows<std::runtime_error>([&] { scope.spawn(PausedStartSender{started, release, true}); });
+                                  then("draining does not wait for the failed spawn", [&] { checkNothrow([&] { scope.drain(context); }); });
                               });
                           }};
 
@@ -166,9 +150,7 @@ const Scenario applicationsOwn{"Applications own spawned coroutines and expose i
                                            then("both frames are destroyed before it returns", [&] {
                                                check(firstFrame.expired());
                                                check(secondFrame.expired());
-                                               checkNothrow([&] {
-                                                   app.shutdown();
-                                               });
+                                               checkNothrow([&] { app.shutdown(); });
                                                bool ran      = false;
                                                auto rejected = app.spawn(finishedTask(ran));
                                                check(rejected.stopRequested());
@@ -196,9 +178,7 @@ const Scenario applicationsOwn{"Applications own spawned coroutines and expose i
                                        }
                                        then("destruction drained its task and the handle remains safe", [&] {
                                            check(frame.expired());
-                                           checkNothrow([&] {
-                                               handle.requestStop();
-                                           });
+                                           checkNothrow([&] { handle.requestStop(); });
                                        });
                                    });
                                }};
@@ -210,15 +190,11 @@ const Scenario stalledScope{"A stalled scope reports absent context work without
                                     webfront::networking::IoContextMock context;
                                     webfront::networking::Spawn(scope, ex::inline_scheduler{}, externalTask(complete));
                                     when("drain finds no context completion capable of advancing the task", [&] {
-                                        checkThrows<std::logic_error>([&] {
-                                            scope.drain(context);
-                                        });
+                                        checkThrows<std::logic_error>([&] { scope.drain(context); });
                                         then("the join remains alive and can finish after external completion", [&] {
                                             require(complete);
                                             complete();
-                                            checkNothrow([&] {
-                                                scope.drain(context);
-                                            });
+                                            checkNothrow([&] { scope.drain(context); });
                                         });
                                     });
                                 });
@@ -246,9 +222,7 @@ const Scenario spawningDuring{"Spawning during shutdown is rejected with a stopp
                                       App                                 app(webfront::WebFrontConfig{.port = "0"});
                                       app.spawn(spawnDuringCleanup(app, ran, handle));
                                       when("the application stops its existing tasks", [&] {
-                                          checkNothrow([&] {
-                                              app.shutdown();
-                                          });
+                                          checkNothrow([&] { app.shutdown(); });
                                           then("the nested spawn does not throw or start its body", [&] {
                                               require(handle);
                                               check(handle->stopRequested());
@@ -288,13 +262,9 @@ const Scenario spawnScope{"Spawn and scope close agree on whether work was accep
                                   });
                                   go = true;
                                   go.notify_one();
-                                  checkNothrow([&] {
-                                      app.shutdown();
-                                  });
+                                  checkNothrow([&] { app.shutdown(); });
                                   caller.join();
-                                  then("every rejected task returns a stopped handle", [&] {
-                                      check(!invalid.load());
-                                  });
+                                  then("every rejected task returns a stopped handle", [&] { check(!invalid.load()); });
                               });
                           }};
 
@@ -303,9 +273,7 @@ const Scenario destructionWaits{"Destruction waits safely after an explicit shut
                                         std::function<void()> complete;
                                         auto                  app = std::make_unique<App>(webfront::WebFrontConfig{.port = "0"});
                                         app->spawn(externalTask(complete));
-                                        checkThrows<std::logic_error>([&] {
-                                            app->shutdown();
-                                        });
+                                        checkThrows<std::logic_error>([&] { app->shutdown(); });
                                         require(complete);
                                         std::jthread finishing([complete] {
                                             std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -314,9 +282,7 @@ const Scenario destructionWaits{"Destruction waits safely after an explicit shut
                                         when("the application is destroyed before that completion arrives", [&] {
                                             app.reset();
                                             finishing.join();
-                                            then("its destructor joins instead of allowing a drain exception to escape", [&] {
-                                                check(!app);
-                                            });
+                                            then("its destructor joins instead of allowing a drain exception to escape", [&] { check(!app); });
                                         });
                                     });
                                 }};

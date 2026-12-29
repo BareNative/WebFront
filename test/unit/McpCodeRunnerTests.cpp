@@ -30,16 +30,9 @@ struct Headless {
     std::thread                   server;
 
     Headless() {
-        app.mcpTool(
-            "measure",
-            [] {
-                return 2;
-            },
-            mcp::expose{.model = true, .readOnly = true, .description = "Measure a pin"});
+        app.mcpTool("measure", [] { return 2; }, mcp::expose{.model = true, .readOnly = true, .description = "Measure a pin"});
         service = mcp::serve(app, {.name = "headless"});
-        server  = std::thread([this] {
-            app.run();
-        });
+        server  = std::thread([this] { app.run(); });
     }
     ~Headless() {
         service.reset();
@@ -60,9 +53,7 @@ struct Headless {
     code::Outcome run(Runner& runner) {
         auto promise = std::make_shared<std::promise<code::Outcome>>();
         auto future  = promise->get_future();
-        runner.run(request(), [promise](code::Outcome outcome) {
-            promise->set_value(std::move(outcome));
-        });
+        runner.run(request(), [promise](code::Outcome outcome) { promise->set_value(std::move(outcome)); });
         require(future.wait_for(5s) == std::future_status::ready);
         return future.get();
     }
@@ -108,9 +99,7 @@ const Scenario codeOpenHiddenFails{"A hidden view that cannot be opened, or neve
                                        });
                                        then("the wait has ended by the time its owner is told", [&] {
                                            std::promise<std::size_t> waiting;
-                                           runner.run(headless.request(), [&](code::Outcome) {
-                                               waiting.set_value(runner.waitingForView());
-                                           });
+                                           runner.run(headless.request(), [&](code::Outcome) { waiting.set_value(runner.waitingForView()); });
                                            auto future = waiting.get_future();
                                            require(future.wait_for(5s) == std::future_status::ready);
                                            checkEqual(future.get(), std::size_t{0});
@@ -121,9 +110,8 @@ const Scenario codeOneRunnerPerApplication{"One runner serves the scripts of an 
                                                Headless                               headless;
                                                code::ScriptRunner<webfront::WebFront> first{headless.app, headless.service->shared()};
                                                then("a second one is refused rather than serving the relay twice", [&] {
-                                                   requireThrows<std::logic_error>([&] {
-                                                       code::ScriptRunner<webfront::WebFront> second{headless.app, headless.service->shared()};
-                                                   });
+                                                   requireThrows<std::logic_error>(
+                                                       [&] { code::ScriptRunner<webfront::WebFront> second{headless.app, headless.service->shared()}; });
                                                });
                                            }};
 
@@ -139,9 +127,7 @@ const Scenario codeRunnerWaits{"A script that waits for a view is told once, wha
                                        request.limits.duration = 120ms;
                                        auto promise            = std::make_shared<std::promise<code::Outcome>>();
                                        auto future             = promise->get_future();
-                                       runner.run(std::move(request), [promise](code::Outcome outcome) {
-                                           promise->set_value(std::move(outcome));
-                                       });
+                                       runner.run(std::move(request), [promise](code::Outcome outcome) { promise->set_value(std::move(outcome)); });
                                        require(future.wait_for(5s) == std::future_status::ready);
                                        const auto outcome = future.get();
                                        checkEqual(outcome.code, std::string(webfront::bridge_code::timeout));
@@ -155,9 +141,7 @@ const Scenario codeRunnerWaits{"A script that waits for a view is told once, wha
                                        auto runner        = std::make_unique<Runner>(headless.app, headless.service->shared(), options);
                                        auto promise       = std::make_shared<std::promise<code::Outcome>>();
                                        auto future        = promise->get_future();
-                                       runner->run(headless.request(), [promise](code::Outcome outcome) {
-                                           promise->set_value(std::move(outcome));
-                                       });
+                                       runner->run(headless.request(), [promise](code::Outcome outcome) { promise->set_value(std::move(outcome)); });
                                        runner.reset();
                                        require(future.wait_for(5s) == std::future_status::ready);
                                        checkEqual(future.get().code, std::string(code::codes::noView));
@@ -171,12 +155,7 @@ const Scenario codeRunnerWaits{"A script that waits for a view is told once, wha
                                        auto   handle  = std::make_shared<code::Handle>();
                                        auto   promise = std::make_shared<std::promise<code::Outcome>>();
                                        auto   future  = promise->get_future();
-                                       runner.run(
-                                           headless.request(),
-                                           [promise](code::Outcome outcome) {
-                                               promise->set_value(std::move(outcome));
-                                           },
-                                           handle);
+                                       runner.run(headless.request(), [promise](code::Outcome outcome) { promise->set_value(std::move(outcome)); }, handle);
                                        handle->cancel("bench.stopped", "The caller gave up");
                                        require(future.wait_for(5s) == std::future_status::ready);
                                        const auto outcome = future.get();
@@ -192,9 +171,7 @@ const Scenario codeRunnerWaits{"A script that waits for a view is told once, wha
                                            options.openDelay  = 60s;
                                            options.openHidden = [] { };
                                            Runner runner{headless.app, headless.service->shared(), options};
-                                           runner.run(headless.request(), [promise](code::Outcome outcome) {
-                                               promise->set_value(std::move(outcome));
-                                           });
+                                           runner.run(headless.request(), [promise](code::Outcome outcome) { promise->set_value(std::move(outcome)); });
                                            std::this_thread::sleep_for(100ms);
                                        }  // the application stops here, with the request still waiting
                                        require(future.wait_for(5s) == std::future_status::ready);

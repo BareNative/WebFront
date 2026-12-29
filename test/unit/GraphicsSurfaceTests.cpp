@@ -36,9 +36,7 @@ AttachOptions surfaceOptions(std::vector<SurfaceSnapshot>* seen = nullptr) {
         .listener     = {}
     };
     if (seen)
-        options.listener = [seen](const SurfaceSnapshot& state) {
-            seen->push_back(state);
-        };
+        options.listener = [seen](const SurfaceSnapshot& state) { seen->push_back(state); };
     return options;
 }
 
@@ -257,9 +255,7 @@ const Scenario hostDeadline{"A host that must release synchronously waits a boun
                                         require(scene.container->resources().released == 1);  // released before the callback returns
                                     });
                                     then("a wait that the submission ends releases before returning", [&] {
-                                        std::thread finisher([&] {
-                                            work.complete();
-                                        });
+                                        std::thread finisher([&] { work.complete(); });
                                         const auto  status = scene.session->awaitIdle(10s);
                                         finisher.join();
                                         require(*status == IdleStatus::idle);
@@ -344,18 +340,15 @@ const Scenario recreationRevalidates{"A recreated surface is accepted only if th
                                              const auto ticket = receiver->surfaceRequested();
                                              require(ticket.has_value());
                                              require(receiver->surfaceFailed("no memory for the swapchain", *ticket).has_value());
-                                             then("the reason is published", [&] {
-                                                 require(scene.surface().snapshot().diagnostic == "no memory for the swapchain");
-                                             });
+                                             then("the reason is published",
+                                                  [&] { require(scene.surface().snapshot().diagnostic == "no memory for the swapchain"); });
                                          });
                                      }};
 
 const Scenario announcedWhileWatched{"A container may announce its existing surface as soon as it is watched", {"graphics"}, [] {
                                          Scene      scene;
                                          const auto container   = TestContainer::make();
-                                         container->duringWatch = [&container] {
-                                             require(container->present().has_value());
-                                         };
+                                         container->duringWatch = [&container] { require(container->present().has_value()); };
                                          then("the first attachment lends it", [&] {
                                              auto attached = Session::attach(scene.loop.executor(), container, surfaceOptions());
                                              require(attached.has_value());
@@ -441,10 +434,8 @@ const Scenario offerChangesTheSession{"A surface is discarded when asking the of
                                           require(receiver != nullptr);
 
                                           given("a container closed while asked its offer", [&] {
-                                              scene.container->duringOffer = [&] {
-                                                  require(scene.container->close());
-                                              };
-                                              const auto result = receiver->surfaceAvailable(scene.container->makeSurface());
+                                              scene.container->duringOffer = [&] { require(scene.container->close()); };
+                                              const auto result            = receiver->surfaceAvailable(scene.container->makeSurface());
                                               then("the surface is released and nothing is lent", [&] {
                                                   require(result.error() == SessionError::detached);
                                                   require(scene.container->resources().surfaces == 0);
@@ -511,18 +502,14 @@ const Scenario releaseDuringWait{"A wait is not idle when a release made a surfa
                                      work.complete();  // the release is now posted; the wait runs it
 
                                      given("a wait that runs that release", [&] {
-                                         then("it says the session presents again", [&] {
-                                             require(*scene.session->awaitIdle(1s) == IdleStatus::presenting);
-                                         });
+                                         then("it says the session presents again", [&] { require(*scene.session->awaitIdle(1s) == IdleStatus::presenting); });
                                      });
                                  }};
 
 const Scenario notificationAfterFailedWake{"A failed wake does not silence the listener", {"graphics"}, [] {
                                                Scene scene;
                                                scene.loop.failWakes(3);
-                                               std::thread([&] {
-                                                   static_cast<void>(scene.session->surface().borrow());
-                                               }).join();
+                                               std::thread([&] { static_cast<void>(scene.session->surface().borrow()); }).join();
                                                require(scene.container->present().has_value());
 
                                                given("a notification whose every posting failed", [&] {
@@ -625,9 +612,7 @@ const Scenario destroyedByReleaseAtRemount{"A release run by a pending detach ma
                                                };
                                                require(receiver->surfaceAvailable(std::move(surface)).has_value());
                                                scene.loop.failWakes(3);
-                                               std::thread([&] {
-                                                   scene.session->requestDetach();
-                                               }).join();
+                                               std::thread([&] { scene.session->requestDetach(); }).join();
 
                                                given("a remount that carries the request out", [&] {
                                                    const auto result = scene.session->remount(scene.container);

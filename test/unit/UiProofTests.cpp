@@ -73,9 +73,7 @@ const Scenario provenImage{
         given("an engine whose bytes are in the other order", [&] {
             Machine machine;
             machine.factory->control->readback = expectedPixels(UiPixelFormat::rgba8);
-            then("the format that comes with them is what counts", [&] {
-                check(proveSharedImage(machine.exchange, lent()).has_value());
-            });
+            then("the format that comes with them is what counts", [&] { check(proveSharedImage(machine.exchange, lent()).has_value()); });
         });
         given("colours that the compositor rounded by the tolerance", [&] {
             Machine machine;
@@ -83,9 +81,7 @@ const Scenario provenImage{
             for (auto& byte : pixels.bytes)
                 byte = static_cast<std::uint8_t>(std::min(255, byte + uiProofTolerance));
             machine.factory->control->readback = pixels;
-            then("they are accepted", [&] {
-                check(proveSharedImage(machine.exchange, lent()).has_value());
-            });
+            then("they are accepted", [&] { check(proveSharedImage(machine.exchange, lent()).has_value()); });
         });
       }
 };
@@ -165,9 +161,8 @@ const Scenario refusedImage{
                 machine.factory->control->failCopies = false;
                 machine.factory->control->readback   = expectedPixels();
                 static_cast<void>(proveSharedImage(machine.exchange, lent()));
-                then("the refusal stands: a machine does not change its verdict by itself", [&] {
-                    check(machine.exchange.proofState() == UiProofState::refused);
-                });
+                then("the refusal stands: a machine does not change its verdict by itself",
+                     [&] { check(machine.exchange.proofState() == UiProofState::refused); });
             });
         });
       }
@@ -183,9 +178,8 @@ const Scenario newDevice{
             require(proveSharedImage(machine.exchange, lent()).has_value());
             when("the engine gives a new factory", [&] {
                 machine.exchange.replaceFactory(std::make_shared<TestUiFactory>());
-                then("the proof is needed again, and nothing of the new device is offered before it", [&] {
-                    check(machine.exchange.proofState() == UiProofState::pending);
-                });
+                then("the proof is needed again, and nothing of the new device is offered before it",
+                     [&] { check(machine.exchange.proofState() == UiProofState::pending); });
             });
         });
         given("an exchange of pixels in memory", [&] {
@@ -211,14 +205,10 @@ const Scenario provisionalFrames{
                 {4, 3}};
             machine.exchange.setProof(UiProofState::pending);
             require(view.paint(1).has_value());
-            then("nothing is offered to the engine", [&] {
-                check(machine.exchange.acquire().error() == UiAcquireError::nothingYet);
-            });
+            then("nothing is offered to the engine", [&] { check(machine.exchange.acquire().error() == UiAcquireError::nothingYet); });
             when("the proof is confirmed", [&] {
                 machine.exchange.setProof(UiProofState::confirmed);
-                then("the image already copied is offered", [&] {
-                    check(machine.exchange.acquire().has_value());
-                });
+                then("the image already copied is offered", [&] { check(machine.exchange.acquire().has_value()); });
             });
         });
         given("a refused proof", [&] {
@@ -229,9 +219,7 @@ const Scenario provisionalFrames{
                 {4, 3}};
             require(view.paint(1).has_value());
             machine.exchange.setProof(UiProofState::refused, "no");
-            then("nothing is offered", [&] {
-                check(machine.exchange.acquire().error() == UiAcquireError::nothingYet);
-            });
+            then("nothing is offered", [&] { check(machine.exchange.acquire().error() == UiAcquireError::nothingYet); });
         });
         given("a proof in use and a device replaced", [&] {
             Machine               machine;
@@ -255,9 +243,7 @@ const Scenario provisionalFrames{
                 1,
                 {4, 3}};
             require(view.paint(1).has_value());
-            then("frames are offered as before", [&] {
-                check(machine.exchange.acquire().has_value());
-            });
+            then("frames are offered as before", [&] { check(machine.exchange.acquire().has_value()); });
         });
       }
 };
@@ -286,9 +272,7 @@ const Scenario laterAttempts{
             });
             when("it is the last paint allowed", [&] {
                 static_cast<void>(proveSharedImage(machine.exchange, lent(), true));
-                then("the colours refuse the machine", [&] {
-                    check(machine.exchange.proofState() == UiProofState::refused);
-                });
+                then("the colours refuse the machine", [&] { check(machine.exchange.proofState() == UiProofState::refused); });
             });
         });                 }
 };
@@ -304,9 +288,7 @@ const Scenario replacedDevice{
                 1,
                 {4, 3}};
             int asked = 0;
-            machine.exchange.onProofNeeded(view.view(), [&] {
-                ++asked;
-            });
+            machine.exchange.onProofNeeded(view.view(), [&] { ++asked; });
             machine.exchange.setProof(UiProofState::pending);
             const auto epoch = machine.exchange.proofEpoch();
             when("the engine replaces its device while the test image is in flight", [&] {
@@ -352,14 +334,10 @@ const Scenario replacedDevice{
                 1,
                 {4, 3}};
             int asked = 0;
-            machine.exchange.onProofNeeded(view.view(), [&] {
-                ++asked;
-            });
+            machine.exchange.onProofNeeded(view.view(), [&] { ++asked; });
             view.end();
             machine.exchange.replaceFactory(std::make_shared<TestUiFactory>());
-            then("nobody is asked", [&] {
-                checkEqual(asked, 0);
-            });
+            then("nobody is asked", [&] { checkEqual(asked, 0); });
         });
       }
 };
@@ -380,9 +358,7 @@ const Scenario proofPage{
         given("pixels read back at another size", [&] {
             auto pixels = expectedPixels();
             pixels.size = {32, 32};
-            then("they are refused", [&] {
-                check(!checkUiProofPixels(pixels).has_value());
-            });
+            then("they are refused", [&] { check(!checkUiProofPixels(pixels).has_value()); });
         });
       }
 };

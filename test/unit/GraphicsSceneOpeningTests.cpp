@@ -224,39 +224,28 @@ const Scenario failures{
         given("a machine without the web engine", [&] {
             FakePlatform platform;
             platform.refuseWindow = "WebKitGTK 6 is missing";
-            then("the reason is the one of the adapter", [&] {
-                failsWith(platform, {.panelFallback = true, .cpuCopyFallback = true}, Step::window, "WebKitGTK 6 is missing");
-            });
+            then("the reason is the one of the adapter",
+                 [&] { failsWith(platform, {.panelFallback = true, .cpuCopyFallback = true}, Step::window, "WebKitGTK 6 is missing"); });
         });
         given("a window that never draws", [&] {
             FakePlatform platform;
             platform.turnsBeforeDrawn = 1'000'000'000;
-            then("the wait is bounded", [&] {
-                failsWith(platform, {.within = 20ms}, Step::window, "not drawn in time");
-            });
+            then("the wait is bounded", [&] { failsWith(platform, {.within = 20ms}, Step::window, "not drawn in time"); });
         });
         given("a loop that never runs the attachment", [&] {
             FakePlatform platform;
             platform.serveLoop = false;
-            then("the wait is bounded", [&] {
-                failsWith(platform, {.within = 20ms}, Step::attachment, "not attached in time");
-            });
+            then("the wait is bounded", [&] { failsWith(platform, {.within = 20ms}, Step::attachment, "not attached in time"); });
         });
         given("a window that cannot mount the page", [&] {
             FakePlatform platform;
-            platform.prepare = [](testing::TestContainer& window) {
-                window.failMount = true;
-            };
-            then("the reason is the one of the session", [&] {
-                failsWith(platform, {}, Step::attachment, "refuses to mount a view");
-            });
+            platform.prepare = [](testing::TestContainer& window) { window.failMount = true; };
+            then("the reason is the one of the session", [&] { failsWith(platform, {}, Step::attachment, "refuses to mount a view"); });
         });
         given("a user who closes the window during the proof", [&] {
             FakePlatform platform;
             platform.refuseOverlay = "nothing was read";
-            platform.duringOverlay = [&] {
-                platform.userClosed = true;
-            };
+            platform.duringOverlay = [&] { platform.userClosed = true; };
             then("no other window is opened in its place", [&] {
                 failsWith(platform, {.layout = Layout::overlay, .panelFallback = true}, Step::overlay, "closed while it opened");
                 check(platform.asked == Steps{"overlay", "presentation", "proof", "discard"});

@@ -425,15 +425,9 @@ int validate(int visibleMs) {
             check(ready(first, Outcome::ran), "the first operation completed with set_value");
 
             int  order = 0, a = 0, b = 0, c = 0;
-            auto fa = onUI(executor, [&] {
-                a = ++order;
-            });
-            auto fb = onUI(executor, [&] {
-                b = ++order;
-            });
-            auto fc = onUI(executor, [&] {
-                c = ++order;
-            });
+            auto fa = onUI(executor, [&] { a = ++order; });
+            auto fb = onUI(executor, [&] { b = ++order; });
+            auto fc = onUI(executor, [&] { c = ++order; });
             check(ready(fa, Outcome::ran) && ready(fb, Outcome::ran) && ready(fc, Outcome::ran) && a == 1 && b == 2 && c == 3,
                   "three operations ran in scheduling order");
 #if defined(_WIN32)
@@ -469,17 +463,13 @@ int validate(int visibleMs) {
                 bool closing = false;
 #if defined(_WIN32)
                 if (window) {
-                    auto close = onUI(executor, [&] {
-                        PostMessageW(window, WM_CLOSE, 0, 0);
-                    });
+                    auto close = onUI(executor, [&] { PostMessageW(window, WM_CLOSE, 0, 0); });
                     closing    = ready(close, Outcome::ran);
                 }
 #elif defined(__linux__)
                 const auto closeWindow = symbol<void (*)(void*)>("libgtk-4.so.1", "gtk_window_close");
                 if (kind == NativeWindowKind::gtk && pointer && closeWindow) {
-                    auto close = onUI(executor, [&] {
-                        closeWindow(pointer);
-                    });
+                    auto close = onUI(executor, [&] { closeWindow(pointer); });
                     closing    = ready(close, Outcome::ran);
                 }
 #endif

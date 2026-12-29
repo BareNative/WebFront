@@ -146,29 +146,19 @@ const Scenario typedBrowserSenders{
                     message.encodeParameter(error, frame);
                     frame.freeze();
                 });
-                then("set_error carries its exception", [&] {
-                    check(observed.error == "JS failed");
-                });
+                then("set_error carries its exception", [&] { check(observed.error == "JS failed"); });
             });
             when("the result is malformed", [&] {
-                reply(1, [](auto& message, auto&) {
-                    message.setParametersCount(1);
-                });
-                then("set_error carries the decoding error", [&] {
-                    check(!observed.error.empty());
-                });
+                reply(1, [](auto& message, auto&) { message.setParametersCount(1); });
+                then("set_error carries the decoding error", [&] { check(!observed.error.empty()); });
             });
             when("the connection closes", [&] {
                 InjectableSocket::fail(std::make_error_code(std::errc::connection_reset));
-                then("set_error reports disconnection", [&] {
-                    check(observed.error.starts_with("Browser connection closed"));
-                });
+                then("set_error reports disconnection", [&] { check(observed.error.starts_with("Browser connection closed")); });
             });
             when("the link is destroyed", [&] {
                 link.reset();
-                then("the receiver is completed before destruction returns", [&] {
-                    check(observed.error == "Browser connection closed");
-                });
+                then("the receiver is completed before destruction returns", [&] { check(observed.error == "Browser connection closed"); });
             });
             check(observed.completions == 1);
         });
@@ -226,9 +216,7 @@ const Scenario typedBrowserCalls{"Typed browser calls propagate receiver cancell
                                          using Operation = ex::connect_result_t<decltype(sender), Receiver>;
                                          auto operation  = std::unique_ptr<Operation>(
                                              new Operation(ex::connect(std::move(sender), Receiver{observed, stop.get_token()})));
-                                         observed.onComplete = [&] {
-                                             operation.reset();
-                                         };
+                                         observed.onComplete = [&] { operation.reset(); };
                                          ex::start(*operation);
                                          stop.request_stop();
                                          then("cancellation safely releases the operation inline", [&] {
@@ -253,9 +241,7 @@ const Scenario browserResult{"Browser result and cancellation can race", [] {
                                                  SenderObserved                observed;
                                                  auto operation = ex::connect(ui.jsFunctionSender<std::string>("race")(), Receiver{observed, stop.get_token()});
                                                  ex::start(operation);
-                                                 std::thread stopping([&] {
-                                                     stop.request_stop();
-                                                 });
+                                                 std::thread stopping([&] { stop.request_stop(); });
                                                  stringReply(1, "returned");
                                                  stopping.join();
                                                  check(observed.completions == 1);
@@ -372,9 +358,7 @@ const Scenario browserSenders{"Browser senders reject inconsistent return envelo
                                       ex::start(operation);
                                       when("a return contains no result", [&] {
                                           reply(1, [](auto&, auto&) { });
-                                          then("its arity error reaches the receiver", [&] {
-                                              check(observed.error == "Malformed function return message");
-                                          });
+                                          then("its arity error reaches the receiver", [&] { check(observed.error == "Malformed function return message"); });
                                       });
                                       when("a return contains trailing value data", [&] {
                                           reply(1, [](auto& message, auto& frame) {
@@ -383,9 +367,7 @@ const Scenario browserSenders{"Browser senders reject inconsistent return envelo
                                               message.setParametersCount(1);
                                               frame.freeze();
                                           });
-                                          then("the extra bytes are rejected", [&] {
-                                              check(observed.error == "Function return contains trailing data");
-                                          });
+                                          then("the extra bytes are rejected", [&] { check(observed.error == "Function return contains trailing data"); });
                                       });
                                       when("an encoded exception contains trailing data", [&] {
                                           reply(1, [](auto& message, auto& frame) {
@@ -395,9 +377,7 @@ const Scenario browserSenders{"Browser senders reject inconsistent return envelo
                                               message.setParametersCount(1);
                                               frame.freeze();
                                           });
-                                          then("the malformed exception is rejected", [&] {
-                                              check(observed.error == "Malformed exception return payload");
-                                          });
+                                          then("the malformed exception is rejected", [&] { check(observed.error == "Malformed exception return payload"); });
                                       });
                                       check(observed.completions == 1);
                                   });
@@ -431,21 +411,14 @@ const Scenario correlationExhaustion{"Correlation exhaustion fails until an outs
                                                  calls.cancel(id);
                                              }
                                              when("another call is registered", [&] {
-                                                 then("registration fails instead of reusing an unanswered ID", [&] {
-                                                     checkThrows(
-                                                         [&] {
-                                                             calls.add({});
-                                                         },
-                                                         equals("Too many outstanding WebFront calls"));
-                                                 });
+                                                 then("registration fails instead of reusing an unanswered ID",
+                                                      [&] { checkThrows([&] { calls.add({}); }, equals("Too many outstanding WebFront calls")); });
                                              });
                                              when("the browser returns one of the cancelled calls", [&] {
                                                  msg::FunctionReturn<CorrelationPolicy> result;
                                                  result.setCallId(7);
                                                  require(calls.complete(result));
-                                                 then("its ID is available again", [&] {
-                                                     check(calls.add({}) == 7);
-                                                 });
+                                                 then("its ID is available again", [&] { check(calls.add({}) == 7); });
                                              });
                                          });
                                      }};
@@ -484,20 +457,14 @@ const Scenario obsoleteRegistration{"An obsolete registration cannot cancel a re
                                                 require(calls.complete(result));
                                             }
                                             bool       completed   = false;
-                                            const auto replacement = calls.add({.complete =
-                                                                                    [&](const auto&) {
-                                                                                        completed = true;
-                                                                                    },
-                                                                                .reject = {},
-                                                                                .owner  = &replacementOwner});
+                                            const auto replacement = calls.add(
+                                                {.complete = [&](const auto&) { completed = true; }, .reject = {}, .owner = &replacementOwner});
                                             require(replacement == old);
                                             when("the obsolete operation tries to discard its registration", [&] {
                                                 calls.cancel(old, &originalOwner);
                                                 result.setCallId(replacement);
                                                 require(calls.complete(result));
-                                                then("the replacement still receives its own reply", [&] {
-                                                    check(completed);
-                                                });
+                                                then("the replacement still receives its own reply", [&] { check(completed); });
                                             });
                                         });
                                     }};

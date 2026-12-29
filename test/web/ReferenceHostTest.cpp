@@ -114,9 +114,7 @@ int main(int argc, char** argv) {
             measure_example::declare(app, bench);
             app.cppFunction(
                 "report",
-                [](const std::string& line) {
-                    std::cout << line << std::endl;
-                },
+                [](const std::string& line) { std::cout << line << std::endl; },
                 webfront::callers::anyone);  // prints what the test page observed
             app.cppFunction(
                 "finished",
@@ -158,9 +156,7 @@ int main(int argc, char** argv) {
             }));
             routes.push_back(app.addRoute(
                 "/relay/",
-                [&](const http::RouteRequest& request) {
-                    return relay(request, port, token);
-                },
+                [&](const http::RouteRequest& request) { return relay(request, port, token); },
                 http::RouteOptions{.postBodyLimit = 64 * 1024}));
             app.show("host/index.html");
         }

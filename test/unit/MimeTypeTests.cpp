@@ -57,8 +57,7 @@ const Scenario everyMIME{"Every MIME type has its own name", [] {
                                      {"wasm",       "application/wasm"},
                                  };
                                  for (const auto& [extension, contentType] : types)
-                                     then(extension + " is served as " + contentType, [&] {
-                                         require(std::string(MimeType::fromExtension(extension).toString()) == contentType);
-                                     });
+                                     then(extension + " is served as " + contentType,
+                                          [&] { require(std::string(MimeType::fromExtension(extension).toString()) == contentType); });
                              });
                          }};

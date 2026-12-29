@@ -50,11 +50,7 @@ void expectFailure(auto&& operation, std::string_view diagnostic) {
 void noDisplay() {
     unsetenv("DISPLAY");
     unsetenv("WAYLAND_DISPLAY");
-    expectFailure(
-        [] {
-            Frontend::initialize();
-        },
-        "display");
+    expectFailure([] { Frontend::initialize(); }, "display");
 }
 
 void sandboxEnvironment() {
@@ -78,39 +74,19 @@ void sandboxEnvironment() {
 void sandboxRecheck() {
     Frontend::initialize();
     setenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "0", 1);
-    expectFailure(
-        [] {
-            webfront::frontend::BasicWebKitGTKFrontend<gtk::SandboxMode::distribution>::initialize();
-        },
-        "cannot mix development and distribution");
+    expectFailure([] { webfront::frontend::BasicWebKitGTKFrontend<gtk::SandboxMode::distribution>::initialize(); }, "cannot mix development and distribution");
     setenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1", 1);
     setenv("WEBFRONT_REQUIRE_WEBKIT_SANDBOX", "1", 1);
-    expectFailure(
-        [] {
-            Frontend::initialize();
-        },
-        "requires the sandbox");
-    expectFailure(
-        [] {
-            Frontend::open("0", "index.html");
-        },
-        "requires the sandbox");
+    expectFailure([] { Frontend::initialize(); }, "requires the sandbox");
+    expectFailure([] { Frontend::open("0", "index.html"); }, "requires the sandbox");
 }
 
 void workerThread() {
     std::exception_ptr failure;
     std::jthread       worker([&] {
         try {
-            expectFailure(
-                [] {
-                    Frontend::initialize();
-                },
-                "main thread");
-            expectFailure(
-                [] {
-                    Frontend::open("0", "index.html");
-                },
-                "main thread");
+            expectFailure([] { Frontend::initialize(); }, "main thread");
+            expectFailure([] { Frontend::open("0", "index.html"); }, "main thread");
         } catch (...) {
             failure = std::current_exception();
         }
@@ -129,11 +105,7 @@ void repeatedShow() {
 
 void httpError() {
     App app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
-    expectFailure(
-        [&] {
-            app.show("missing-webkitgtk-page.html");
-        },
-        "HTTP error");
+    expectFailure([&] { app.show("missing-webkitgtk-page.html"); }, "HTTP error");
 }
 
 struct CloseDuringLoop {
@@ -246,15 +218,9 @@ using ScenarioApp = webfront::BasicWFWithFrontend<webfront::NetProvider, TestFS,
 
 void pollFailure() {
     ScenarioFrontend::configure = [](gtk::Session&) { };
-    ScenarioFrontend::finished  = [](gtk::Session&) -> bool {
-        throw std::runtime_error("poll failure");
-    };
+    ScenarioFrontend::finished  = [](gtk::Session&) -> bool { throw std::runtime_error("poll failure"); };
     ScenarioApp app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
-    expectFailure(
-        [&] {
-            app.show("no-bridge.html");
-        },
-        "poll failure");
+    expectFailure([&] { app.show("no-bridge.html"); }, "poll failure");
 }
 
 std::string readFile(const std::filesystem::path& path) {
@@ -283,9 +249,7 @@ void download() {
             done        = true;
         };
     };
-    ScenarioFrontend::finished = [&](gtk::Session&) {
-        return done;
-    };
+    ScenarioFrontend::finished = [&](gtk::Session&) { return done; };
     ScenarioApp app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
     app.show("file-services.html?download");
     if (!done)
@@ -321,9 +285,7 @@ void downloadUserDirectory() {
             done        = true;
         };
     };
-    ScenarioFrontend::finished = [&](gtk::Session&) {
-        return done;
-    };
+    ScenarioFrontend::finished = [&](gtk::Session&) { return done; };
     ScenarioApp app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
     app.show("file-services.html?download");
     if (!done)
@@ -434,11 +396,7 @@ void chooseCancel() {
 void closeWithDialog() {
     bool opened                 = false;
     int  open                   = 0;  // Poll ticks since the dialog opened.
-    ScenarioFrontend::configure = [&](gtk::Session& session) {
-        session.chooserOpened = [&] {
-            opened = true;
-        };
-    };
+    ScenarioFrontend::configure = [&](gtk::Session& session) { session.chooserOpened = [&] { opened = true; }; };
     std::string     title;
     const FakeClick pointer;
     if (!pointer.available())
@@ -606,9 +564,7 @@ void windowMenu() {
             const webfront::Menu menu{
                 {.label = "File", .items = {{.id = "save", .label = "Save", .shortcut = "Ctrl+S"}}}
             };
-            if (!control.setMenu(menu, [&](const std::string& id) {
-                    selected.push_back(id);
-                }))
+            if (!control.setMenu(menu, [&](const std::string& id) { selected.push_back(id); }))
                 throw std::runtime_error("The menu was refused");
         } else if (tick == 5) {
             pointer.click(session.window, 200, 150, 1);  // without a window manager, keys go to the window under the pointer
@@ -619,9 +575,7 @@ void windowMenu() {
             },
                     10,
                     10,
-                    [&](std::optional<std::string> id) {
-                        contextAnswers.push_back(std::move(id));
-                    }))
+                    [&](std::optional<std::string> id) { contextAnswers.push_back(std::move(id)); }))
                 throw std::runtime_error("The context menu was refused");
         } else if (tick == 25) {
             if (!static_cast<gtk::GtkWindowControl&>(control).dismissContextMenu())
@@ -634,9 +588,7 @@ void windowMenu() {
                 {.label = "Off", .enabled = false, .items = {{.id = "top", .label = "Top"}}},
                 {.label = "On", .items = {{.label = "Sub", .enabled = false, .items = {{.id = "nested", .label = "Nested"}}}}}
             };
-            const auto record = [&](const std::string& id) {
-                selected.push_back(id);
-            };
+            const auto record = [&](const std::string& id) { selected.push_back(id); };
             if (!control.setMenu(greyed, record))
                 throw std::runtime_error("The menu with disabled submenus was refused");
             if (static_cast<gtk::GtkWindowControl&>(control).barSensitivity() != std::vector<bool>{false, true})
@@ -829,9 +781,7 @@ void mediaOptOutIsScoped() {
         // The documented window: process-wide until the load starts, so the opt-out is visible to the application here.
         const auto during                = std::getenv("GST_PLUGIN_SYSTEM_PATH_1_0");
         exposedAtStart                   = during && std::string_view(during) == session.mediaPlugins.string();
-        session.presentation.windowShown = [&] {
-            shown = true;
-        };
+        session.presentation.windowShown = [&] { shown = true; };
     };
     ScenarioFrontend::finished = [&](gtk::Session&) {
         if (!shown)
@@ -896,9 +846,7 @@ void hardwareBuffersAreScoped() {
     ScenarioFrontend::configure = [&](gtk::Session& session) {
         const auto during                = std::getenv(variable);
         exposedAtStart                   = during && std::string_view(during) == "1";
-        session.presentation.windowShown = [&] {
-            shown = true;
-        };
+        session.presentation.windowShown = [&] { shown = true; };
     };
     ScenarioFrontend::finished = [&](gtk::Session& session) {
         if (!shown || session.launchScope)
@@ -930,9 +878,7 @@ void firstFramePresentation(bool noFrame) {
             byFrame = session.presentation.byFrame;
         };
     };
-    ScenarioFrontend::finished = [&](gtk::Session&) {
-        return shown;
-    };
+    ScenarioFrontend::finished = [&](gtk::Session&) { return shown; };
     ScenarioApp app(webfront::WebFrontConfig{
         .documentRoot = std::filesystem::current_path(),
         .window       = {.background = "#123456", .media = false}
@@ -948,11 +894,7 @@ void preRunFailure() {
     // No GTK display or window is needed to preserve an error recorded by configure().
     gtk::Session session(webfront::detail::BoundContentPolicy{});
     session.failAndClose("failure before run");
-    expectFailure(
-        [&] {
-            session.run("http://127.0.0.1:0/");
-        },
-        "failure before run");
+    expectFailure([&] { session.run("http://127.0.0.1:0/"); }, "failure before run");
 }
 
 void profilePermissions() {
@@ -974,36 +916,31 @@ void profilePermissions() {
 
 void run(std::string_view mode) {
     const std::map<std::string_view, void (*)()> cases{
-        {         "sandbox-recheck",sandboxRecheck                                    },
-        {     "sandbox-environment",       sandboxEnvironment},
-        {              "no-display",                noDisplay},
-        {           "worker-thread",             workerThread},
-        {           "repeated-show",             repeatedShow},
-        {              "http-error",                httpError},
-        {            "native-close",              nativeClose},
-        {         "pre-run-failure",            preRunFailure},
-        {            "poll-failure",              pollFailure},
-        {     "profile-permissions",       profilePermissions},
-        {            "window-title",              windowTitle},
-        {             "window-menu",               windowMenu},
-        {  "window-normal-position",     windowNormalPosition},
-        {                "download",                 download},
-        {       "download-user-dir",    downloadUserDirectory},
-        {       "close-with-dialog",          closeWithDialog},
-        {  "close-with-file-dialog",      closeWithFileDialog},
-        {             "choose-file",                chooseOne},
-        {           "cancel-choose",             chooseCancel},
-        {          "script-dialogs",            scriptDialogs},
-        {"close-with-script-dialog",    closeWithScriptDialog},
-        {            "media-scoped",      mediaOptOutIsScoped},
-        {        "hardware-buffers", hardwareBuffersAreScoped},
-        {             "first-frame",
-         [] {
-         firstFramePresentation(false);
-         }                                                   },
-        {         "present-timeout",                [] {
-                firstFramePresentation(true);
-                }        }
+        {         "sandbox-recheck",                        sandboxRecheck},
+        {     "sandbox-environment",                    sandboxEnvironment},
+        {              "no-display",                             noDisplay},
+        {           "worker-thread",                          workerThread},
+        {           "repeated-show",                          repeatedShow},
+        {              "http-error",                             httpError},
+        {            "native-close",                           nativeClose},
+        {         "pre-run-failure",                         preRunFailure},
+        {            "poll-failure",                           pollFailure},
+        {     "profile-permissions",                    profilePermissions},
+        {            "window-title",                           windowTitle},
+        {             "window-menu",                            windowMenu},
+        {  "window-normal-position",                  windowNormalPosition},
+        {                "download",                              download},
+        {       "download-user-dir",                 downloadUserDirectory},
+        {       "close-with-dialog",                       closeWithDialog},
+        {  "close-with-file-dialog",                   closeWithFileDialog},
+        {             "choose-file",                             chooseOne},
+        {           "cancel-choose",                          chooseCancel},
+        {          "script-dialogs",                         scriptDialogs},
+        {"close-with-script-dialog",                 closeWithScriptDialog},
+        {            "media-scoped",                   mediaOptOutIsScoped},
+        {        "hardware-buffers",              hardwareBuffersAreScoped},
+        {             "first-frame", [] { firstFramePresentation(false); }},
+        {         "present-timeout",  [] { firstFramePresentation(true); }}
     };
     const auto selected = cases.find(mode);
     if (selected == cases.end())

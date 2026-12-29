@@ -171,9 +171,7 @@ const Scenario nativeStorage{"A native storage reads and writes under its root",
                                  Sandbox           sandbox;
                                  fs::NativeStorage storage(sandbox.root);
 
-                                 then("its location is the canonical root", [&] {
-                                     require(storage.location() == stdfs::canonical(sandbox.root));
-                                 });
+                                 then("its location is the canonical root", [&] { require(storage.location() == stdfs::canonical(sandbox.root)); });
                                  given("entries created through it", [&] {
                                      storage.createDirectory("docs");
                                      writeFile(storage, "docs/a.txt", "alpha");
@@ -203,68 +201,35 @@ const Scenario nativeStorage{"A native storage reads and writes under its root",
                                          require(string_view(buffer.data(), 2) == "ha");
                                      });
                                      then("a write replaces atomically only when asked to", [&] {
-                                         require(errorOf([&] {
-                                                     writeFile(storage, "b.txt", "other");
-                                                 })
-                                                 == fs::StorageErrc::alreadyExists);
+                                         require(errorOf([&] { writeFile(storage, "b.txt", "other"); }) == fs::StorageErrc::alreadyExists);
                                          writeFile(storage, "b.txt", "gamma", fs::WriteMode::replace);
                                          require(readDisk(sandbox.root / "b.txt") == "gamma");
-                                         require(errorOf([&] {
-                                                     writeFile(storage, "docs", "x", fs::WriteMode::replace);
-                                                 })
-                                                 == fs::StorageErrc::isDirectory);
+                                         require(errorOf([&] { writeFile(storage, "docs", "x", fs::WriteMode::replace); }) == fs::StorageErrc::isDirectory);
                                      });
                                      then("entries are renamed without replacing and removed", [&] {
-                                         require(errorOf([&] {
-                                                     storage.rename("b.txt", "docs/a.txt");
-                                                 })
-                                                 == fs::StorageErrc::alreadyExists);
+                                         require(errorOf([&] { storage.rename("b.txt", "docs/a.txt"); }) == fs::StorageErrc::alreadyExists);
                                          storage.rename("b.txt", "docs/b.txt");
                                          require(stdfs::exists(sandbox.root / "docs" / "b.txt"));
-                                         require(errorOf([&] {
-                                                     storage.remove("docs");
-                                                 })
-                                                 == fs::StorageErrc::notEmpty);
+                                         require(errorOf([&] { storage.remove("docs"); }) == fs::StorageErrc::notEmpty);
                                          storage.remove("docs/a.txt");
                                          storage.remove("docs/b.txt");
                                          storage.remove("docs");
                                          require(namesOn(sandbox.root).empty());
                                      });
                                      then("operations through a file or a missing entry fail with their reason", [&] {
-                                         require(errorOf([&] {
-                                                     storage.list("b.txt");
-                                                 })
-                                                 == fs::StorageErrc::notDirectory);
-                                         require(errorOf([&] {
-                                                     storage.openRead("b.txt/x");
-                                                 })
-                                                 == fs::StorageErrc::notDirectory);
-                                         require(errorOf([&] {
-                                                     storage.openRead("missing.txt");
-                                                 })
-                                                 == fs::StorageErrc::notFound);
-                                         require(errorOf([&] {
-                                                     storage.openRead("docs");
-                                                 })
-                                                 == fs::StorageErrc::isDirectory);
-                                         require(errorOf([&] {
-                                                     storage.createDirectory("docs");
-                                                 })
-                                                 == fs::StorageErrc::alreadyExists);
+                                         require(errorOf([&] { storage.list("b.txt"); }) == fs::StorageErrc::notDirectory);
+                                         require(errorOf([&] { storage.openRead("b.txt/x"); }) == fs::StorageErrc::notDirectory);
+                                         require(errorOf([&] { storage.openRead("missing.txt"); }) == fs::StorageErrc::notFound);
+                                         require(errorOf([&] { storage.openRead("docs"); }) == fs::StorageErrc::isDirectory);
+                                         require(errorOf([&] { storage.createDirectory("docs"); }) == fs::StorageErrc::alreadyExists);
                                      });
                                  });
                                  given("paths SafePath rejects", [&] {
                                      then("they are refused before touching the disk", [&] {
                                          for (string path : {"../outside/secret.txt", "/etc/passwd", "a/../../outside", "C:/x", "nul", "a\\..\\b"}) {
                                              auto scope = info(path);
-                                             require(errorOf([&] {
-                                                         storage.openRead(path);
-                                                     })
-                                                     == fs::StorageErrc::invalidPath);
-                                             require(errorOf([&] {
-                                                         storage.createDirectory(path);
-                                                     })
-                                                     == fs::StorageErrc::invalidPath);
+                                             require(errorOf([&] { storage.openRead(path); }) == fs::StorageErrc::invalidPath);
+                                             require(errorOf([&] { storage.createDirectory(path); }) == fs::StorageErrc::invalidPath);
                                              require(sandbox.outsideUntouched());
                                          }
                                      });
@@ -272,14 +237,8 @@ const Scenario nativeStorage{"A native storage reads and writes under its root",
                                  given("a location that is not a directory", [&] {
                                      writeDisk(sandbox.base.path() / "file", "x");
                                      then("it cannot be declared", [&] {
-                                         require(errorOf([&] {
-                                                     fs::NativeStorage{sandbox.base.path() / "missing"};
-                                                 })
-                                                 == fs::StorageErrc::notFound);
-                                         require(errorOf([&] {
-                                                     fs::NativeStorage{sandbox.base.path() / "file"};
-                                                 })
-                                                 == fs::StorageErrc::notDirectory);
+                                         require(errorOf([&] { fs::NativeStorage{sandbox.base.path() / "missing"}; }) == fs::StorageErrc::notFound);
+                                         require(errorOf([&] { fs::NativeStorage{sandbox.base.path() / "file"}; }) == fs::StorageErrc::notDirectory);
                                      });
                                  });
                              }};
@@ -287,14 +246,8 @@ const Scenario nativeStorage{"A native storage reads and writes under its root",
 const Scenario nativeStorageReserves{"A native storage reserves the names of its temporary files", [] {
                                          Sandbox           sandbox;
                                          fs::NativeStorage storage(sandbox.root);
-                                         require(errorOf([&] {
-                                                     writeFile(storage, ".wf-tmp-report.txt", "report");
-                                                 })
-                                                 == fs::StorageErrc::invalidPath);
-                                         require(errorOf([&] {
-                                                     storage.rename("a", ".wf-tmp-a");
-                                                 })
-                                                 == fs::StorageErrc::invalidPath);
+                                         require(errorOf([&] { writeFile(storage, ".wf-tmp-report.txt", "report"); }) == fs::StorageErrc::invalidPath);
+                                         require(errorOf([&] { storage.rename("a", ".wf-tmp-a"); }) == fs::StorageErrc::invalidPath);
                                          require(namesOn(sandbox.root).empty());
                                          given("a write in progress, its temporary file named in another case", [&] {
                                              auto writer = storage.beginWrite("report.txt", fs::WriteMode::createNew);
@@ -308,18 +261,9 @@ const Scenario nativeStorageReserves{"A native storage reserves the names of its
                                                  // macOS (by default) and Windows volumes name the same file in any case: the reservation must cover it.
                                                  if (!stdfs::exists(sandbox.root / upper))
                                                      warn("This volume is case-sensitive: the other case names no file here");
-                                                 require(errorOf([&] {
-                                                             storage.openRead(upper);
-                                                         })
-                                                         == fs::StorageErrc::invalidPath);
-                                                 require(errorOf([&] {
-                                                             storage.rename(upper, "published.txt");
-                                                         })
-                                                         == fs::StorageErrc::invalidPath);
-                                                 require(errorOf([&] {
-                                                             storage.remove(upper);
-                                                         })
-                                                         == fs::StorageErrc::invalidPath);
+                                                 require(errorOf([&] { storage.openRead(upper); }) == fs::StorageErrc::invalidPath);
+                                                 require(errorOf([&] { storage.rename(upper, "published.txt"); }) == fs::StorageErrc::invalidPath);
+                                                 require(errorOf([&] { storage.remove(upper); }) == fs::StorageErrc::invalidPath);
                                                  require(!stdfs::exists(sandbox.root / "published.txt"));
                                              });
                                          });
@@ -336,10 +280,7 @@ const Scenario interruptedWrite{"An interrupted write leaves no partial file", [
                                             writer.write(span<const char>("partial", 7));
                                             require(namesOn(sandbox.root).size() == 2);  // kept.txt and the temporary file
                                             require(storage.list("").entries.size() == 1);
-                                            require(errorOf([&] {
-                                                        storage.status("new.txt");
-                                                    })
-                                                    == fs::StorageErrc::notFound);
+                                            require(errorOf([&] { storage.status("new.txt"); }) == fs::StorageErrc::notFound);
                                         }
                                         {
                                             auto writer = storage.beginWrite("kept.txt", fs::WriteMode::replace);
@@ -411,38 +352,15 @@ const Scenario linksNever{"Links never lead a native storage outside its root", 
                               given("a root that refuses links (the default)", [&] {
                                   fs::NativeStorage storage(sandbox.root);
                                   then("every operation through the link is refused and the outside is untouched", [&] {
-                                      require(errorOf([&] {
-                                                  storage.list("escape");
-                                              })
+                                      require(errorOf([&] { storage.list("escape"); }) == fs::StorageErrc::linkRefused);
+                                      require(errorOf([&] { storage.openRead("escape/secret.txt"); }) == fs::StorageErrc::linkRefused);
+                                      require(errorOf([&] { writeFile(storage, "escape/new.txt", "x"); }) == fs::StorageErrc::linkRefused);
+                                      require(errorOf([&] { writeFile(storage, "escape/secret.txt", "x", fs::WriteMode::replace); })
                                               == fs::StorageErrc::linkRefused);
-                                      require(errorOf([&] {
-                                                  storage.openRead("escape/secret.txt");
-                                              })
-                                              == fs::StorageErrc::linkRefused);
-                                      require(errorOf([&] {
-                                                  writeFile(storage, "escape/new.txt", "x");
-                                              })
-                                              == fs::StorageErrc::linkRefused);
-                                      require(errorOf([&] {
-                                                  writeFile(storage, "escape/secret.txt", "x", fs::WriteMode::replace);
-                                              })
-                                              == fs::StorageErrc::linkRefused);
-                                      require(errorOf([&] {
-                                                  storage.createDirectory("escape/dir");
-                                              })
-                                              == fs::StorageErrc::linkRefused);
-                                      require(errorOf([&] {
-                                                  storage.remove("escape/secret.txt");
-                                              })
-                                              == fs::StorageErrc::linkRefused);
-                                      require(errorOf([&] {
-                                                  storage.rename("escape/secret.txt", "stolen.txt");
-                                              })
-                                              == fs::StorageErrc::linkRefused);
-                                      require(errorOf([&] {
-                                                  storage.rename("inside/note.txt", "escape/note.txt");
-                                              })
-                                              == fs::StorageErrc::linkRefused);
+                                      require(errorOf([&] { storage.createDirectory("escape/dir"); }) == fs::StorageErrc::linkRefused);
+                                      require(errorOf([&] { storage.remove("escape/secret.txt"); }) == fs::StorageErrc::linkRefused);
+                                      require(errorOf([&] { storage.rename("escape/secret.txt", "stolen.txt"); }) == fs::StorageErrc::linkRefused);
+                                      require(errorOf([&] { storage.rename("inside/note.txt", "escape/note.txt"); }) == fs::StorageErrc::linkRefused);
                                       require(sandbox.outsideUntouched());
                                   });
                                   then("the link is listed as a link, not followed", [&] {
@@ -463,10 +381,7 @@ const Scenario linksNever{"Links never lead a native storage outside its root", 
                                   stdfs::create_symlink(sandbox.outside / "secret.txt", sandbox.root / "secret-link");
                                   fs::NativeStorage storage(sandbox.root);
                                   then("it is not read, and replacing it replaces the link, not its target", [&] {
-                                      require(errorOf([&] {
-                                                  storage.openRead("secret-link");
-                                              })
-                                              == fs::StorageErrc::linkRefused);
+                                      require(errorOf([&] { storage.openRead("secret-link"); }) == fs::StorageErrc::linkRefused);
                                       writeFile(storage, "secret-link", "replaced", fs::WriteMode::replace);
                                       require(stdfs::is_regular_file(stdfs::symlink_status(sandbox.root / "secret-link")));
                                       require(sandbox.outsideUntouched());
@@ -488,26 +403,11 @@ const Scenario linksNever{"Links never lead a native storage outside its root", 
                                       require(storage.list("alias").entries.size() == 4);  // note.txt, self, up, added.txt
                                   });
                                   then("a link that leaves the root, an absolute link and a loop are refused", [&] {
-                                      require(errorOf([&] {
-                                                  storage.list("escape");
-                                              })
-                                              == fs::StorageErrc::linkRefused);
-                                      require(errorOf([&] {
-                                                  storage.openRead("inside/up/secret.txt");
-                                              })
-                                              == fs::StorageErrc::linkRefused);
-                                      require(errorOf([&] {
-                                                  writeFile(storage, "inside/up/new.txt", "x");
-                                              })
-                                              == fs::StorageErrc::linkRefused);
-                                      require(errorOf([&] {
-                                                  storage.openRead("absolute");
-                                              })
-                                              == fs::StorageErrc::linkRefused);
-                                      require(errorOf([&] {
-                                                  storage.openRead("loop");
-                                              })
-                                              == fs::StorageErrc::linkRefused);
+                                      require(errorOf([&] { storage.list("escape"); }) == fs::StorageErrc::linkRefused);
+                                      require(errorOf([&] { storage.openRead("inside/up/secret.txt"); }) == fs::StorageErrc::linkRefused);
+                                      require(errorOf([&] { writeFile(storage, "inside/up/new.txt", "x"); }) == fs::StorageErrc::linkRefused);
+                                      require(errorOf([&] { storage.openRead("absolute"); }) == fs::StorageErrc::linkRefused);
+                                      require(errorOf([&] { storage.openRead("loop"); }) == fs::StorageErrc::linkRefused);
                                       require(sandbox.outsideUntouched());
                                   });
                               });
@@ -532,30 +432,14 @@ const Scenario componentReplaced{"A component replaced by a link during the reso
                                      });
                                      fs::NativeStorage storage(sandbox.root, {}, swapB);
 
-                                     const vector<function<void()>> operations{[&] {
-                                                                                   storage.openRead("a/b/secret.txt");
-                                                                               },
-                                                                               [&] {
-                                                                                   storage.list("a/b");
-                                                                               },
-                                                                               [&] {
-                                                                                   writeFile(storage, "a/b/new.txt", "x");
-                                                                               },
-                                                                               [&] {
-                                                                                   writeFile(storage, "a/b/secret.txt", "x", fs::WriteMode::replace);
-                                                                               },
-                                                                               [&] {
-                                                                                   storage.createDirectory("a/b/dir");
-                                                                               },
-                                                                               [&] {
-                                                                                   storage.remove("a/b/secret.txt");
-                                                                               },
-                                                                               [&] {
-                                                                                   storage.rename("a/b/secret.txt", "stolen.txt");
-                                                                               },
-                                                                               [&] {
-                                                                                   storage.status("a/b/secret.txt");
-                                                                               }};
+                                     const vector<function<void()>> operations{[&] { storage.openRead("a/b/secret.txt"); },
+                                                                               [&] { storage.list("a/b"); },
+                                                                               [&] { writeFile(storage, "a/b/new.txt", "x"); },
+                                                                               [&] { writeFile(storage, "a/b/secret.txt", "x", fs::WriteMode::replace); },
+                                                                               [&] { storage.createDirectory("a/b/dir"); },
+                                                                               [&] { storage.remove("a/b/secret.txt"); },
+                                                                               [&] { storage.rename("a/b/secret.txt", "stolen.txt"); },
+                                                                               [&] { storage.status("a/b/secret.txt"); }};
                                      for (size_t index = 0; index != operations.size(); ++index)
                                          section("operation " + to_string(index), [&] {
                                              prepare();
@@ -565,42 +449,33 @@ const Scenario componentReplaced{"A component replaced by a link during the reso
                                          });
                                  }};
 
-const Scenario finalFile{"A final file replaced by a link after the resolution does not lead outside", [] {
-                             Sandbox sandbox;
-                             auto    swapFile = hooksAt([&](fs::StoragePoint point, string_view name) {
-                                 if (point == fs::StoragePoint::resolved && name == "target.txt") {
-                                     stdfs::remove(sandbox.root / "target.txt");
+const Scenario finalFile{
+    "A final file replaced by a link after the resolution does not lead outside",
+    [] {
+        Sandbox sandbox;
+        auto    swapFile = hooksAt([&](fs::StoragePoint point, string_view name) {
+            if (point == fs::StoragePoint::resolved && name == "target.txt") {
+                stdfs::remove(sandbox.root / "target.txt");
 #ifdef _WIN32
-                                     linkDirectory(sandbox.outside, sandbox.root / "target.txt");
+                linkDirectory(sandbox.outside, sandbox.root / "target.txt");
 #else
-            stdfs::create_symlink(sandbox.outside / "secret.txt", sandbox.root / "target.txt");
+                stdfs::create_symlink(sandbox.outside / "secret.txt", sandbox.root / "target.txt");
 #endif
-                                 }
-                             });
-                             fs::NativeStorage storage(sandbox.root, {}, swapFile);
-                             writeDisk(sandbox.root / "target.txt", "inner");
+            }
+        });
+        fs::NativeStorage storage(sandbox.root, {}, swapFile);
+        writeDisk(sandbox.root / "target.txt", "inner");
 
-                             when("it is read", [&] {
-                                 then("the link is refused", [&] {
-                                     require(errorOf([&] {
-                                                 storage.openRead("target.txt");
-                                             })
-                                             == fs::StorageErrc::linkRefused);
-                                 });
-                             });
-                             when("it is removed", [&] {
-                                 storage.remove("target.txt");
-                                 then("the link goes, not the outside file", [&] {
-                                     require(!stdfs::exists(stdfs::symlink_status(sandbox.root / "target.txt")));
-                                 });
-                             });
-                             when("it is inspected", [&] {
-                                 then("the link is reported, not followed", [&] {
-                                     require(storage.status("target.txt").type == fs::EntryType::link);
-                                 });
-                             });
-                             require(sandbox.outsideUntouched());
-                         }};
+        when("it is read",
+             [&] { then("the link is refused", [&] { require(errorOf([&] { storage.openRead("target.txt"); }) == fs::StorageErrc::linkRefused); }); });
+        when("it is removed", [&] {
+            storage.remove("target.txt");
+            then("the link goes, not the outside file", [&] { require(!stdfs::exists(stdfs::symlink_status(sandbox.root / "target.txt"))); });
+        });
+        when("it is inspected",
+             [&] { then("the link is reported, not followed", [&] { require(storage.status("target.txt").type == fs::EntryType::link); }); });
+        require(sandbox.outsideUntouched());
+    }};
 
 #ifndef _WIN32
 const Scenario repeatedRaces{"Repeated races between a link swap and the operations never reach the outside", [] {
@@ -633,18 +508,10 @@ const Scenario repeatedRaces{"Repeated races between a link swap and the operati
                                  };
                                  for (int iteration = 0; iteration < 2000; ++iteration) {
                                      const auto name = "f" + to_string(iteration);
-                                     attempt([&] {
-                                         writeFile(storage, "a/" + name, "x");
-                                     });
-                                     attempt([&] {
-                                         storage.createDirectory("a/d" + name);
-                                     });
-                                     attempt([&] {
-                                         storage.remove("a/secret.txt");
-                                     });
-                                     attempt([&] {
-                                         storage.rename("a/secret.txt", "stolen" + name);
-                                     });
+                                     attempt([&] { writeFile(storage, "a/" + name, "x"); });
+                                     attempt([&] { storage.createDirectory("a/d" + name); });
+                                     attempt([&] { storage.remove("a/secret.txt"); });
+                                     attempt([&] { storage.rename("a/secret.txt", "stolen" + name); });
                                      attempt([&] {
                                          readAll(storage.openRead("a/secret.txt"));
                                          fail("The outside file was read");
@@ -670,10 +537,7 @@ const Scenario directoryMoved{"A directory moved out of the root by the same use
                                       auto              writer = storage.beginWrite("a/b/file.txt", fs::WriteMode::createNew);
                                       writer.write(span<const char>("data", 4));
                                       then("the commit is abandoned with confinementViolated, without a file nor a temporary file outside", [&] {
-                                          require(errorOf([&] {
-                                                      writer.commit();
-                                                  })
-                                                  == fs::StorageErrc::confinementViolated);
+                                          require(errorOf([&] { writer.commit(); }) == fs::StorageErrc::confinementViolated);
                                           require(stdfs::is_empty(moved));
                                       });
                                   });
@@ -684,10 +548,7 @@ const Scenario directoryMoved{"A directory moved out of the root by the same use
                                       });
                                       fs::NativeStorage storage(sandbox.root, {}, hooks);
                                       then("the rename does not happen", [&] {
-                                          require(errorOf([&] {
-                                                      writeFile(storage, "a/b/file.txt", "data");
-                                                  })
-                                                  == fs::StorageErrc::confinementViolated);
+                                          require(errorOf([&] { writeFile(storage, "a/b/file.txt", "data"); }) == fs::StorageErrc::confinementViolated);
                                           require(stdfs::is_empty(sandbox.outside / "a" / "b"));
                                       });
                                   });
@@ -699,14 +560,8 @@ const Scenario directoryMoved{"A directory moved out of the root by the same use
                                       });
                                       fs::NativeStorage storage(sandbox.root, {}, hooks);
                                       then("the operation reports the violation it detected afterwards", [&] {
-                                          require(errorOf([&] {
-                                                      storage.createDirectory("a/b/dir");
-                                                  })
-                                                  == fs::StorageErrc::confinementViolated);
-                                          require(errorOf([&] {
-                                                      storage.status("a/b");
-                                                  })
-                                                  == fs::StorageErrc::notFound);
+                                          require(errorOf([&] { storage.createDirectory("a/b/dir"); }) == fs::StorageErrc::confinementViolated);
+                                          require(errorOf([&] { storage.status("a/b"); }) == fs::StorageErrc::notFound);
                                       });
                                   });
                               }};
@@ -719,16 +574,10 @@ const Scenario rootMovedSame{"A root moved by the same user is no longer used", 
                                      fs::NativeStorage storage(sandbox.root);
                                      stdfs::rename(sandbox.root, elsewhere);
                                      then("every operation fails with rootMoved, without effect, even once a directory is back at the location", [&] {
-                                         require(errorOf([&] {
-                                                     storage.createDirectory("dir");
-                                                 })
-                                                 == fs::StorageErrc::rootMoved);
+                                         require(errorOf([&] { storage.createDirectory("dir"); }) == fs::StorageErrc::rootMoved);
                                          require(stdfs::is_empty(elsewhere));
                                          stdfs::rename(elsewhere, sandbox.root);
-                                         require(errorOf([&] {
-                                                     storage.list("");
-                                                 })
-                                                 == fs::StorageErrc::rootMoved);
+                                         require(errorOf([&] { storage.list(""); }) == fs::StorageErrc::rootMoved);
                                          require(stdfs::is_empty(sandbox.root));
                                      });
                                  });
@@ -737,10 +586,7 @@ const Scenario rootMovedSame{"A root moved by the same user is no longer used", 
                                      stdfs::rename(sandbox.root, elsewhere);
                                      makeDirectories(sandbox.root);
                                      then("it is not taken for the root", [&] {
-                                         require(errorOf([&] {
-                                                     writeFile(storage, "file.txt", "x");
-                                                 })
-                                                 == fs::StorageErrc::rootMoved);
+                                         require(errorOf([&] { writeFile(storage, "file.txt", "x"); }) == fs::StorageErrc::rootMoved);
                                          require(stdfs::is_empty(sandbox.root));
                                      });
                                  });
@@ -751,136 +597,101 @@ const Scenario rootMovedSame{"A root moved by the same user is no longer used", 
                                      });
                                      fs::NativeStorage storage(sandbox.root, {}, hooks);
                                      then("the commit is abandoned with confinementViolated", [&] {
-                                         require(errorOf([&] {
-                                                     writeFile(storage, "file.txt", "x");
-                                                 })
-                                                 == fs::StorageErrc::confinementViolated);
+                                         require(errorOf([&] { writeFile(storage, "file.txt", "x"); }) == fs::StorageErrc::confinementViolated);
                                          require(stdfs::is_empty(elsewhere));
                                      });
                                  });
                              }};
 
-const Scenario pOSIXDirectories{"POSIX directories another user could move refuse the root or the operation", [] {
-                                    Sandbox                              sandbox;
-                                    const auto                           otherUser = ::geteuid() == 4242u ? 4243u : 4242u;
-                                    const auto                           base      = stdfs::canonical(sandbox.base.path());
-                                    const auto                           root      = base / "root";
-                                    auto                                 hooks     = make_shared<fs::StorageHooks>();
-                                    map<stdfs::path, fs::DirectoryFacts> overrides;
-                                    hooks->facts = [&](const stdfs::path& path, fs::DirectoryFacts& facts) {
-                                        if (auto found = overrides.find(path); found != overrides.end())
-                                            facts = found->second;
-                                    };
-                                    const auto own   = static_cast<uint32_t>(::geteuid());
-                                    auto       facts = [](uint32_t owner, uint32_t mode) {
-                                        return fs::DirectoryFacts{owner, S_IFDIR | mode};
-                                    };
+const Scenario pOSIXDirectories{
+    "POSIX directories another user could move refuse the root or the operation",
+    [] {
+        Sandbox                              sandbox;
+        const auto                           otherUser = ::geteuid() == 4242u ? 4243u : 4242u;
+        const auto                           base      = stdfs::canonical(sandbox.base.path());
+        const auto                           root      = base / "root";
+        auto                                 hooks     = make_shared<fs::StorageHooks>();
+        map<stdfs::path, fs::DirectoryFacts> overrides;
+        hooks->facts = [&](const stdfs::path& path, fs::DirectoryFacts& facts) {
+            if (auto found = overrides.find(path); found != overrides.end())
+                facts = found->second;
+        };
+        const auto own   = static_cast<uint32_t>(::geteuid());
+        auto       facts = [](uint32_t owner, uint32_t mode) { return fs::DirectoryFacts{owner, S_IFDIR | mode}; };
 
-                                    given("a root owned by another user, even in mode 0755", [&] {
-                                        overrides[root] = facts(otherUser, 0755);
-                                        then("its declaration is refused", [&] {
-                                            require(errorOf([&] {
-                                                        fs::NativeStorage(sandbox.root, {}, hooks);
-                                                    })
-                                                    == fs::StorageErrc::unsafeDirectory);
-                                        });
-                                    });
-                                    given("a root its group can write", [&] {
-                                        stdfs::permissions(sandbox.root, stdfs::perms::group_write, stdfs::perm_options::add);
-                                        then("its declaration is refused, unless the root is declared shared", [&] {
-                                            require(errorOf([&] {
-                                                        fs::NativeStorage(sandbox.root);
-                                                    })
-                                                    == fs::StorageErrc::unsafeDirectory);
-                                            fs::NativeStorage shared(sandbox.root, {.shared = true});
-                                            shared.createDirectory("dir");
-                                        });
-                                    });
-                                    given("an ancestor owned by another user, in mode 0755", [&] {
-                                        overrides[base] = facts(otherUser, 0755);
-                                        then("the declaration is refused", [&] {
-                                            require(errorOf([&] {
-                                                        fs::NativeStorage(sandbox.root, {}, hooks);
-                                                    })
-                                                    == fs::StorageErrc::unsafeDirectory);
-                                        });
-                                    });
-                                    given("an ancestor writable by the others", [&] {
-                                        overrides[base] = facts(own, 0777);
-                                        then("the declaration is refused", [&] {
-                                            require(errorOf([&] {
-                                                        fs::NativeStorage(sandbox.root, {}, hooks);
-                                                    })
-                                                    == fs::StorageErrc::unsafeDirectory);
-                                        });
-                                    });
-                                    given("a sticky ancestor owned by another user", [&] {
-                                        overrides[base] = facts(otherUser, 01777);
-                                        then("the declaration is refused", [&] {
-                                            require(errorOf([&] {
-                                                        fs::NativeStorage(sandbox.root, {}, hooks);
-                                                    })
-                                                    == fs::StorageErrc::unsafeDirectory);
-                                        });
-                                    });
-                                    given("a sticky ancestor of the superuser, as /tmp", [&] {
-                                        overrides[base] = facts(0, 01777);
-                                        then("a next element of the effective user is accepted", [&] {
-                                            fs::NativeStorage storage(sandbox.root, {}, hooks);
-                                            storage.createDirectory("dir");
-                                        });
-                                        then("a next element of another user is refused", [&] {
-                                            overrides[root] = facts(otherUser, 0755);
-                                            require(errorOf([&] {
-                                                        fs::NativeStorage(sandbox.root, {}, hooks);
-                                                    })
-                                                    == fs::StorageErrc::unsafeDirectory);
-                                        });
-                                    });
-                                    given("a root declared, then an ancestor that becomes unsafe", [&] {
-                                        fs::NativeStorage storage(sandbox.root, {}, hooks);
-                                        overrides[base] = facts(otherUser, 0755);
-                                        then("the next operation is refused before any effect", [&] {
-                                            require(errorOf([&] {
-                                                        storage.createDirectory("dir");
-                                                    })
-                                                    == fs::StorageErrc::unsafeDirectory);
-                                            require(stdfs::is_empty(sandbox.root));
-                                        });
-                                    });
-                                    given("directories inside the root another user could move", [&] {
-                                        makeDirectories(sandbox.root / "group" / "deep");
-                                        makeDirectories(sandbox.root / "foreign" / "deep");
-                                        stdfs::permissions(sandbox.root / "group", stdfs::perms::group_write, stdfs::perm_options::add);
-                                        overrides[root / "foreign"] = facts(otherUser, 0755);
-                                        fs::NativeStorage storage(sandbox.root, {}, hooks);
-                                        then("operations traversing them are refused before any effect", [&] {
-                                            require(errorOf([&] {
-                                                        storage.createDirectory("group/deep/new");
-                                                    })
-                                                    == fs::StorageErrc::unsafeDirectory);
-                                            require(errorOf([&] {
-                                                        writeFile(storage, "foreign/deep/new.txt", "x");
-                                                    })
-                                                    == fs::StorageErrc::unsafeDirectory);
-                                            require(stdfs::is_empty(sandbox.root / "group" / "deep"));
-                                            require(stdfs::is_empty(sandbox.root / "foreign" / "deep"));
-                                        });
-                                    });
-                                    given("directories the storage creates, whatever the umask", [&] {
-                                        const auto        previous = ::umask(0);
-                                        fs::NativeStorage storage(sandbox.root);
-                                        storage.createDirectory("created");
-                                        writeFile(storage, "created/file.txt", "x");
-                                        ::umask(previous);
-                                        then("they stay usable by the storage", [&] {
-                                            require((stdfs::status(sandbox.root / "created").permissions()
-                                                     & (stdfs::perms::group_write | stdfs::perms::others_write))
-                                                    == stdfs::perms::none);
-                                            require(storage.list("created").entries.size() == 1);
-                                        });
-                                    });
-                                }};
+        given("a root owned by another user, even in mode 0755", [&] {
+            overrides[root] = facts(otherUser, 0755);
+            then("its declaration is refused",
+                 [&] { require(errorOf([&] { fs::NativeStorage(sandbox.root, {}, hooks); }) == fs::StorageErrc::unsafeDirectory); });
+        });
+        given("a root its group can write", [&] {
+            stdfs::permissions(sandbox.root, stdfs::perms::group_write, stdfs::perm_options::add);
+            then("its declaration is refused, unless the root is declared shared", [&] {
+                require(errorOf([&] { fs::NativeStorage(sandbox.root); }) == fs::StorageErrc::unsafeDirectory);
+                fs::NativeStorage shared(sandbox.root, {.shared = true});
+                shared.createDirectory("dir");
+            });
+        });
+        given("an ancestor owned by another user, in mode 0755", [&] {
+            overrides[base] = facts(otherUser, 0755);
+            then("the declaration is refused",
+                 [&] { require(errorOf([&] { fs::NativeStorage(sandbox.root, {}, hooks); }) == fs::StorageErrc::unsafeDirectory); });
+        });
+        given("an ancestor writable by the others", [&] {
+            overrides[base] = facts(own, 0777);
+            then("the declaration is refused",
+                 [&] { require(errorOf([&] { fs::NativeStorage(sandbox.root, {}, hooks); }) == fs::StorageErrc::unsafeDirectory); });
+        });
+        given("a sticky ancestor owned by another user", [&] {
+            overrides[base] = facts(otherUser, 01777);
+            then("the declaration is refused",
+                 [&] { require(errorOf([&] { fs::NativeStorage(sandbox.root, {}, hooks); }) == fs::StorageErrc::unsafeDirectory); });
+        });
+        given("a sticky ancestor of the superuser, as /tmp", [&] {
+            overrides[base] = facts(0, 01777);
+            then("a next element of the effective user is accepted", [&] {
+                fs::NativeStorage storage(sandbox.root, {}, hooks);
+                storage.createDirectory("dir");
+            });
+            then("a next element of another user is refused", [&] {
+                overrides[root] = facts(otherUser, 0755);
+                require(errorOf([&] { fs::NativeStorage(sandbox.root, {}, hooks); }) == fs::StorageErrc::unsafeDirectory);
+            });
+        });
+        given("a root declared, then an ancestor that becomes unsafe", [&] {
+            fs::NativeStorage storage(sandbox.root, {}, hooks);
+            overrides[base] = facts(otherUser, 0755);
+            then("the next operation is refused before any effect", [&] {
+                require(errorOf([&] { storage.createDirectory("dir"); }) == fs::StorageErrc::unsafeDirectory);
+                require(stdfs::is_empty(sandbox.root));
+            });
+        });
+        given("directories inside the root another user could move", [&] {
+            makeDirectories(sandbox.root / "group" / "deep");
+            makeDirectories(sandbox.root / "foreign" / "deep");
+            stdfs::permissions(sandbox.root / "group", stdfs::perms::group_write, stdfs::perm_options::add);
+            overrides[root / "foreign"] = facts(otherUser, 0755);
+            fs::NativeStorage storage(sandbox.root, {}, hooks);
+            then("operations traversing them are refused before any effect", [&] {
+                require(errorOf([&] { storage.createDirectory("group/deep/new"); }) == fs::StorageErrc::unsafeDirectory);
+                require(errorOf([&] { writeFile(storage, "foreign/deep/new.txt", "x"); }) == fs::StorageErrc::unsafeDirectory);
+                require(stdfs::is_empty(sandbox.root / "group" / "deep"));
+                require(stdfs::is_empty(sandbox.root / "foreign" / "deep"));
+            });
+        });
+        given("directories the storage creates, whatever the umask", [&] {
+            const auto        previous = ::umask(0);
+            fs::NativeStorage storage(sandbox.root);
+            storage.createDirectory("created");
+            writeFile(storage, "created/file.txt", "x");
+            ::umask(previous);
+            then("they stay usable by the storage", [&] {
+                require((stdfs::status(sandbox.root / "created").permissions() & (stdfs::perms::group_write | stdfs::perms::others_write))
+                        == stdfs::perms::none);
+                require(storage.list("created").entries.size() == 1);
+            });
+        });
+    }};
 
     #if defined(__APPLE__)
 const Scenario macOSACLs{
@@ -896,32 +707,21 @@ const Scenario macOSACLs{
             stdfs::permissions(sandbox.root, stdfs::perms::owner_all, stdfs::perm_options::replace);
             grant(sandbox.root, "everyone");
             then("its declaration is refused, unless the root is declared shared", [&] {
-                require(errorOf([&] {
-                            fs::NativeStorage(sandbox.root);
-                        })
-                        == fs::StorageErrc::unsafeDirectory);
+                require(errorOf([&] { fs::NativeStorage(sandbox.root); }) == fs::StorageErrc::unsafeDirectory);
                 fs::NativeStorage shared(sandbox.root, {.shared = true});
                 shared.createDirectory("dir");
             });
         });
         given("an ancestor whose ACL lets everyone remove its entries", [&] {
             grant(sandbox.base.path(), "everyone");
-            then("the declaration is refused", [&] {
-                require(errorOf([&] {
-                            fs::NativeStorage(sandbox.root);
-                        })
-                        == fs::StorageErrc::unsafeDirectory);
-            });
+            then("the declaration is refused", [&] { require(errorOf([&] { fs::NativeStorage(sandbox.root); }) == fs::StorageErrc::unsafeDirectory); });
         });
         given("a directory inside the root granted to everyone after the declaration", [&] {
             fs::NativeStorage storage(sandbox.root);
             makeDirectories(sandbox.root / "shared" / "deep");
             grant(sandbox.root / "shared", "everyone");
             then("operations through it are refused before any effect", [&] {
-                require(errorOf([&] {
-                            storage.createDirectory("shared/deep/new");
-                        })
-                        == fs::StorageErrc::unsafeDirectory);
+                require(errorOf([&] { storage.createDirectory("shared/deep/new"); }) == fs::StorageErrc::unsafeDirectory);
                 require(stdfs::is_empty(sandbox.root / "shared" / "deep"));
             });
         });
@@ -933,10 +733,7 @@ const Scenario macOSACLs{
             then("the root is accepted, and a subdirectory that inherits the rights is refused when traversed", [&] {
                 fs::NativeStorage storage(sandbox.root);
                 storage.createDirectory("inherits");
-                require(errorOf([&] {
-                            storage.list("inherits");
-                        })
-                        == fs::StorageErrc::unsafeDirectory);
+                require(errorOf([&] { storage.list("inherits"); }) == fs::StorageErrc::unsafeDirectory);
             });
         });
         given("an ACL that grants those rights to the effective user only", [&] {
@@ -1045,13 +842,8 @@ const Scenario replacedFileKeeps{"A replaced file keeps its access control list"
                                          const auto list = accessList(file);
                                          require(!list.empty());
                                          then("the ACL cannot be read, so the replacement is refused and the file left as it was", [&] {
-                                             require(errorOf([&] {
-                                                         storage.openRead("guarded.txt");
-                                                     })
-                                                     == fs::StorageErrc::accessDenied);
-                                             require(errorOf([&] {
-                                                         writeFile(storage, "guarded.txt", "new secret", fs::WriteMode::replace);
-                                                     })
+                                             require(errorOf([&] { storage.openRead("guarded.txt"); }) == fs::StorageErrc::accessDenied);
+                                             require(errorOf([&] { writeFile(storage, "guarded.txt", "new secret", fs::WriteMode::replace); })
                                                      == fs::StorageErrc::accessDenied);
                                              require(accessList(file) == list);
                                              require(namesOn(sandbox.root) == vector<string>{"guarded.txt"});
@@ -1106,10 +898,7 @@ const Scenario runningOut{"Running out of descriptors does not mark the root as 
                               fs::NativeStorage storage(sandbox.root);
                               // GCC 13's UBSan vptr check opens a pipe. Exercise the error types before denying it the descriptors for its
                               // first check; checks stay enabled, and an invalid vptr still misses that valid-type cache entry.
-                              require(errorOf([&] {
-                                          storage.openRead("missing-before-exhaustion");
-                                      })
-                                      == fs::StorageErrc::notFound);
+                              require(errorOf([&] { storage.openRead("missing-before-exhaustion"); }) == fs::StorageErrc::notFound);
                               struct ::rlimit previous{};
                               require(::getrlimit(RLIMIT_NOFILE, &previous) == 0);
                               struct Pressure {
@@ -1202,9 +991,7 @@ const Scenario replacedFileKeepsGroup{"A replaced file keeps its group", [] {
                                           vector<gid_t> groups(static_cast<size_t>(max(count, 0)));
                                           if (count > 0)
                                               groups.resize(static_cast<size_t>(::getgroups(count, groups.data())));
-                                          const auto other = ranges::find_if(groups, [](gid_t group) {
-                                              return group != ::getegid();
-                                          });
+                                          const auto other = ranges::find_if(groups, [](gid_t group) { return group != ::getegid(); });
                                           if (other == groups.end())
                                               skip("The effective user belongs to no other group");
                                           Sandbox           sandbox;
@@ -1257,14 +1044,8 @@ const Scenario linkFollowed{"A link followed inside the root never reaches a tem
                                 stdfs::create_symlink(temporary, sandbox.root / "alias");
                                 makeDirectories(sandbox.root / "dir");
                                 stdfs::create_symlink("../" + temporary, sandbox.root / "dir" / "deep");
-                                require(errorOf([&] {
-                                            storage.openRead("alias");
-                                        })
-                                        == fs::StorageErrc::linkRefused);
-                                require(errorOf([&] {
-                                            storage.openRead("dir/deep");
-                                        })
-                                        == fs::StorageErrc::linkRefused);
+                                require(errorOf([&] { storage.openRead("alias"); }) == fs::StorageErrc::linkRefused);
+                                require(errorOf([&] { storage.openRead("dir/deep"); }) == fs::StorageErrc::linkRefused);
                                 writer.commit();
                                 require(readAll(storage.openRead("report.txt")) == "partial");
                             }};
@@ -1293,9 +1074,7 @@ const Scenario windowsOpens{
     "Windows opens a root from its drive, its share or its volume",
     [] {
         using Split      = std::pair<std::wstring, vector<string>>;
-        const auto split = [](const wchar_t* path) {
-            return fs::detail::windows::splitLocation(path);
-        };
+        const auto split = [](const wchar_t* path) { return fs::detail::windows::splitLocation(path); };
         require(split(LR"(C:\a\b)")
                 == Split{
                     LR"(\\?\C:\)",
@@ -1314,10 +1093,7 @@ const Scenario windowsOpens{
         require(split(LR"(\\?\Volume{12345678-0000-0000-0000-000000000000}\a)") == Split{LR"(\\?\Volume{12345678-0000-0000-0000-000000000000}\)", {"a"}});
         for (const auto* refused :
              {LR"(\\server)", LR"(\\?\UNC\server)", LR"(\\?\GLOBALROOT\Device\HarddiskVolume1\a)", LR"(\\?\globalroot\Device\X)", LR"(a\b)"})
-            require(errorOf([&] {
-                        split(refused);
-                    })
-                    == fs::StorageErrc::invalidPath);
+            require(errorOf([&] { split(refused); }) == fs::StorageErrc::invalidPath);
     }};
 
 const Scenario windowsFinds{"Windows finds a directory below a root at the top of its volume", [] {

@@ -129,9 +129,7 @@ std::string messageOf(Call&& call) {
 /// A visitor source of `object`, as an application writes one (here without a lock: one thread).
 template <typename T>
 auto visiting(T& object) {
-    return [&object](Visit<T> visit) {
-        visit(object);
-    };
+    return [&object](Visit<T> visit) { visit(object); };
 }
 
 /// A registry, the session of one connection, and the calls of the inspectors on it.

@@ -189,10 +189,7 @@ public:
 
 /// Runs the application's server on its own thread until destroyed.
 struct Running {
-    explicit Running(SpaceApp& application)
-        : app(application), thread([&application] {
-              application.run();
-          }) { }
+    explicit Running(SpaceApp& application) : app(application), thread([&application] { application.run(); }) { }
     ~Running() {
         app.stop();
         thread.join();
@@ -206,9 +203,7 @@ struct Running {
 template <typename Application>
 struct Bridge {
     explicit Bridge(Application& application) {
-        application.cppFunction("bridged", [](typename Application::UI ui) {
-            ui.jsFunction("bridgedBack")(std::string{"bridged-back"});
-        });
+        application.cppFunction("bridged", [](typename Application::UI ui) { ui.jsFunction("bridgedBack")(std::string{"bridged-back"}); });
     }
 };
 
@@ -223,18 +218,12 @@ const Scenario twoSpaces{"Two spaces with a function of the same name answer ind
                              SpaceApp                                                app{WebFrontConfig{.port = "0"}};
                              std::map<std::string, std::unique_ptr<SpaceApp::Space>> spaces;
                              std::optional<Bridge<SpaceApp::Space>>                  bridge;
-                             app.cppFunction("shared", [] {
-                                 return std::string{"from-application"};
-                             });
+                             app.cppFunction("shared", [] { return std::string{"from-application"}; });
                              app.spaces("/s/", [&](std::string_view segment) -> std::optional<http::RouteReply> {
                                  auto space = std::make_unique<SpaceApp::Space>(app, "/s/", segment);
-                                 space->cppFunction("whoAmI", [name = std::string(segment)] {
-                                     return "space-" + name;
-                                 });
+                                 space->cppFunction("whoAmI", [name = std::string(segment)] { return "space-" + name; });
                                  if (segment == "alpha") {
-                                     space->cppFunction("shared", [] {
-                                         return std::string{"alpha-own"};
-                                     });
+                                     space->cppFunction("shared", [] { return std::string{"alpha-own"}; });
                                      bridge.emplace(*space);
                                  }
                                  spaces.emplace(segment, std::move(space));
@@ -282,9 +271,7 @@ const Scenario pageOf{"A page of one space never receives a call or a broadcast 
                           std::map<std::string, std::unique_ptr<SpaceApp::Space>> spaces;
                           std::atomic<int>                                        applicationStarted{0}, alphaStarted{0}, betaStarted{0};
                           std::vector<UISubscription>                             subscriptions;
-                          app.onUIStarted([&](SpaceApp::UI) {
-                              ++applicationStarted;
-                          });
+                          app.onUIStarted([&](SpaceApp::UI) { ++applicationStarted; });
                           app.spaces("/s/", [&](std::string_view segment) -> std::optional<http::RouteReply> {
                               auto  space   = std::make_unique<SpaceApp::Space>(app, "/s/", segment);
                               auto& counter = segment == "alpha" ? alphaStarted : betaStarted;
@@ -298,9 +285,7 @@ const Scenario pageOf{"A page of one space never receives a call or a broadcast 
                           Running running{app};
                           Page    alpha{app.port(), "/s/alpha/"};
                           Page    beta{app.port(), "/s/beta/"};
-                          require(spaceWaitUntil([&] {
-                              return alphaStarted == 1 && betaStarted == 1 && applicationStarted == 2;
-                          }));
+                          require(spaceWaitUntil([&] { return alphaStarted == 1 && betaStarted == 1 && applicationStarted == 2; }));
                           SpaceApp::Space& alphaSpace = *spaces.at("alpha");
                           SpaceApp::Space& betaSpace  = *spaces.at("beta");
 
@@ -350,9 +335,8 @@ const Scenario resolverRefusal{"The resolver's refusal reaches the browser", {"s
                                        require(answer.starts_with("HTTP/1.1 503"));
                                        require(answer.find("The server is full") != std::string::npos);
                                    });
-                                   then("a segment the resolver neither creates nor refuses is not found", [&] {
-                                       require(httpGet(app.port(), "/s/ghost/").starts_with("HTTP/1.1 404"));
-                                   });
+                                   then("a segment the resolver neither creates nor refuses is not found",
+                                        [&] { require(httpGet(app.port(), "/s/ghost/").starts_with("HTTP/1.1 404")); });
                                    then("a WebSocket of a refused space is not upgraded and connects no browser", [&] {
                                        Page page{app.port(), "/s/full/"};
                                        require(!page.upgraded);
@@ -367,75 +351,58 @@ const Scenario resolverRefusal{"The resolver's refusal reaches the browser", {"s
                                    });
                                }};
 
-const Scenario lastPageNotice{"The last-page notice fires once each time a space empties, after the closed handlers", {"spaces"}, [] {
-                                  SpaceApp                         app{WebFrontConfig{.port = "0"}};
-                                  std::unique_ptr<SpaceApp::Space> space;
-                                  std::atomic<int>                 started{0}, notices{0};
-                                  std::mutex                       eventsMutex;
-                                  std::vector<std::string>         events;  // in the order the callbacks ran
-                                  const auto                       record = [&](std::string event) {
-                                      std::scoped_lock lock{eventsMutex};
-                                      events.push_back(std::move(event));
-                                  };
-                                  const auto recorded = [&] {
-                                      std::scoped_lock lock{eventsMutex};
-                                      return events;
-                                  };
-                                  std::optional<UISubscription> spaceSubscription;
-                                  app.spaces("/s/", [](std::string_view) -> std::optional<http::RouteReply> {
-                                      return http::textReply(http::Response::notFound, "Unknown session");
-                                  });
-                                  space = std::make_unique<SpaceApp::Space>(app, "/s/", "alpha");  // created beforehand, outside the resolver
-                                  // Counters held by the handlers themselves: each call must reach the very handler that was set.
-                                  space->onUIStarted([&, count = 0](SpaceApp::UI) mutable {
-                                      started = ++count;
-                                  });
-                                  space->onLastUIClosed([&, count = 0]() mutable {
-                                      record("notice-" + std::to_string(++count));
-                                      notices = count;
-                                  });
-                                  spaceSubscription.emplace(space->subscribeUIClosed([&](SpaceApp::UI) {
-                                      record("space-closed");
-                                  }));
-                                  auto    applicationSubscription = app.subscribeUIClosed([&](SpaceApp::UI) {
-                                      record("application-closed");
-                                  });
-                                  Running running{app};
-                                  auto    first  = std::make_unique<Page>(app.port(), "/s/alpha/");
-                                  auto    second = std::make_unique<Page>(app.port(), "/s/alpha/sub/");  // a page of a subdirectory
-                                  require(spaceWaitUntil([&] {
-                                      return started == 2;
-                                  }));
+const Scenario lastPageNotice{
+    "The last-page notice fires once each time a space empties, after the closed handlers",
+    {"spaces"},
+    [] {
+        SpaceApp                         app{WebFrontConfig{.port = "0"}};
+        std::unique_ptr<SpaceApp::Space> space;
+        std::atomic<int>                 started{0}, notices{0};
+        std::mutex                       eventsMutex;
+        std::vector<std::string>         events;  // in the order the callbacks ran
+        const auto                       record = [&](std::string event) {
+            std::scoped_lock lock{eventsMutex};
+            events.push_back(std::move(event));
+        };
+        const auto recorded = [&] {
+            std::scoped_lock lock{eventsMutex};
+            return events;
+        };
+        std::optional<UISubscription> spaceSubscription;
+        app.spaces("/s/", [](std::string_view) -> std::optional<http::RouteReply> { return http::textReply(http::Response::notFound, "Unknown session"); });
+        space = std::make_unique<SpaceApp::Space>(app, "/s/", "alpha");  // created beforehand, outside the resolver
+        // Counters held by the handlers themselves: each call must reach the very handler that was set.
+        space->onUIStarted([&, count = 0](SpaceApp::UI) mutable { started = ++count; });
+        space->onLastUIClosed([&, count = 0]() mutable {
+            record("notice-" + std::to_string(++count));
+            notices = count;
+        });
+        spaceSubscription.emplace(space->subscribeUIClosed([&](SpaceApp::UI) { record("space-closed"); }));
+        auto    applicationSubscription = app.subscribeUIClosed([&](SpaceApp::UI) { record("application-closed"); });
+        Running running{app};
+        auto    first  = std::make_unique<Page>(app.port(), "/s/alpha/");
+        auto    second = std::make_unique<Page>(app.port(), "/s/alpha/sub/");  // a page of a subdirectory
+        require(spaceWaitUntil([&] { return started == 2; }));
 
-                                  when("the two pages close one after the other", [&] {
-                                      first.reset();
-                                      require(spaceWaitUntil([&] {
-                                          return recorded().size() == 2;
-                                      }));
-                                      second.reset();
-                                      require(spaceWaitUntil([&] {
-                                          return notices == 1;
-                                      }));
-                                      then("one notice follows the closed handlers of the last page, none the first", [&] {
-                                          requireEqual(
-                                              recorded(),
-                                              std::vector<std::string>{"space-closed", "application-closed", "space-closed", "application-closed", "notice-1"});
-                                      });
-                                      andWhen("a page joins the emptied space and closes", [&] {
-                                          auto again = std::make_unique<Page>(app.port(), "/s/alpha/");
-                                          require(spaceWaitUntil([&] {
-                                              return started == 3;
-                                          }));
-                                          again.reset();
-                                          then("the same handler reports the space empty again", [&] {
-                                              require(spaceWaitUntil([&] {
-                                                  return notices == 2;
-                                              }));
-                                              require(recorded().back() == "notice-2");
-                                          });
-                                      });
-                                  });
-                              }};
+        when("the two pages close one after the other", [&] {
+            first.reset();
+            require(spaceWaitUntil([&] { return recorded().size() == 2; }));
+            second.reset();
+            require(spaceWaitUntil([&] { return notices == 1; }));
+            then("one notice follows the closed handlers of the last page, none the first", [&] {
+                requireEqual(recorded(), std::vector<std::string>{"space-closed", "application-closed", "space-closed", "application-closed", "notice-1"});
+            });
+            andWhen("a page joins the emptied space and closes", [&] {
+                auto again = std::make_unique<Page>(app.port(), "/s/alpha/");
+                require(spaceWaitUntil([&] { return started == 3; }));
+                again.reset();
+                then("the same handler reports the space empty again", [&] {
+                    require(spaceWaitUntil([&] { return notices == 2; }));
+                    require(recorded().back() == "notice-2");
+                });
+            });
+        });
+    }};
 
 const Scenario destroyedSpace{"A destroyed space releases its functions and routes, and closes its pages", {"spaces"}, [] {
                                   SpaceApp                         app{WebFrontConfig{.port = "0"}};
@@ -449,37 +416,25 @@ const Scenario destroyedSpace{"A destroyed space releases its functions and rout
                                       return http::textReply(http::Response::notFound, "The session has ended");
                                   });
                                   space = std::make_unique<SpaceApp::Space>(app, "/s/", "alpha");
-                                  space->cppFunction("hold", [captured = std::move(captured)] {
-                                      return *captured;
-                                  });
-                                  space->onUIStarted([&](SpaceApp::UI) {
-                                      ++started;
-                                  });
+                                  space->cppFunction("hold", [captured = std::move(captured)] { return *captured; });
+                                  space->onUIStarted([&](SpaceApp::UI) { ++started; });
                                   route          = space->addRoute("/data/", [](const http::RouteRequest& request) {
                                       return http::textReply(http::Response::ok, "space-data " + std::string(request.path));
                                   });
-                                  auto    closed = app.subscribeUIClosed([&](SpaceApp::UI) {
-                                      ++applicationClosed;
-                                  });
+                                  auto    closed = app.subscribeUIClosed([&](SpaceApp::UI) { ++applicationClosed; });
                                   Running running{app};
                                   Page    page{app.port(), "/s/alpha/"};
-                                  require(spaceWaitUntil([&] {
-                                      return started == 1;
-                                  }));
+                                  require(spaceWaitUntil([&] { return started == 1; }));
                                   require(httpGet(app.port(), "/s/alpha/data/x").find("space-data /data/x") != std::string::npos);
                                   require(route);
 
                                   when("the application destroys the space on the server thread", [&] {
                                       std::atomic<bool> destroyed{false};
                                       static_cast<void>(app.spawn(destroyLater(space, destroyed)));
-                                      require(spaceWaitUntil([&] {
-                                          return destroyed.load();
-                                      }));
+                                      require(spaceWaitUntil([&] { return destroyed.load(); }));
                                       then("its page is closed, and the application is told", [&] {
                                           require(page.receiveUntilClosed());
-                                          require(spaceWaitUntil([&] {
-                                              return applicationClosed == 1 && app.connectedBrowsers() == 0;
-                                          }));
+                                          require(spaceWaitUntil([&] { return applicationClosed == 1 && app.connectedBrowsers() == 0; }));
                                       });
                                       then("its functions and routes are released", [&] {
                                           require(observed.expired());
@@ -498,9 +453,8 @@ const Scenario servedUnder{"A space serves the application's files and routes un
                                SpaceApp                                                app{WebFrontConfig{.port = "0"}};
                                std::map<std::string, std::unique_ptr<SpaceApp::Space>> spaces;
                                std::vector<http::RouteTable::Registration>             routes;
-                               routes.push_back(app.addRoute("/api/", [](const http::RouteRequest&) {
-                                   return http::textReply(http::Response::ok, "application-api");
-                               }));
+                               routes.push_back(
+                                   app.addRoute("/api/", [](const http::RouteRequest&) { return http::textReply(http::Response::ok, "application-api"); }));
                                app.spaces("/s/", [&](std::string_view segment) -> std::optional<http::RouteReply> {
                                    auto space = std::make_unique<SpaceApp::Space>(app, "/s/", segment);
                                    if (segment == "alpha")
@@ -532,37 +486,22 @@ const Scenario servedUnder{"A space serves the application's files and routes un
 
 const Scenario withoutSpaces{"An application without spaces behaves as before them", {"spaces"}, [] {
                                  SpaceApp app{WebFrontConfig{.port = "0"}};
-                                 app.cppFunction("ping", [] {
-                                     return std::string{"pong-from-application"};
-                                 });
+                                 app.cppFunction("ping", [] { return std::string{"pong-from-application"}; });
 
                                  then("a space cannot be created without its family, nor with a segment that cannot name one", [&] {
-                                     requireThrows<std::invalid_argument>([&] {
-                                         SpaceApp::Space space{app, "/s/", "alpha"};
-                                     });
-                                     app.spaces("/s/", [](std::string_view) {
-                                         return std::optional<http::RouteReply>{};
-                                     });
+                                     requireThrows<std::invalid_argument>([&] { SpaceApp::Space space{app, "/s/", "alpha"}; });
+                                     app.spaces("/s/", [](std::string_view) { return std::optional<http::RouteReply>{}; });
                                      for (const auto* segment : {"a/b", "a..b", "..", ".", "", "a\\b", "a\x01b"}) {
                                          auto scope = info(segment);
-                                         requireThrows<std::invalid_argument>([&] {
-                                             SpaceApp::Space space{app, "/s/", segment};
-                                         });
+                                         requireThrows<std::invalid_argument>([&] { SpaceApp::Space space{app, "/s/", segment}; });
                                      }
-                                     requireThrows<std::invalid_argument>([&] {
-                                         app.spaces("/s/sub/", [](std::string_view) {
-                                             return std::optional<http::RouteReply>{};
-                                         });
-                                     });
+                                     requireThrows<std::invalid_argument>(
+                                         [&] { app.spaces("/s/sub/", [](std::string_view) { return std::optional<http::RouteReply>{}; }); });
                                      SpaceApp::Space space{app, "/s/", "alpha"};
-                                     requireThrows<std::logic_error>([&] {
-                                         SpaceApp::Space twin{app, "/s/", "alpha"};
-                                     });
+                                     requireThrows<std::logic_error>([&] { SpaceApp::Space twin{app, "/s/", "alpha"}; });
                                  });
                                  then("a family named like the bridge script never masks it", [&] {
-                                     app.spaces("/WebFront.js/", [](std::string_view) {
-                                         return std::optional<http::RouteReply>{};
-                                     });
+                                     app.spaces("/WebFront.js/", [](std::string_view) { return std::optional<http::RouteReply>{}; });
                                      Running running{app};
                                      require(httpGet(app.port(), "/WebFront.js").starts_with("HTTP/1.1 200"));
                                  });
@@ -625,9 +564,8 @@ const Scenario encodedSeparator{
             Page page{app.port(), "/s/a%20b%25c+d.e/"};
             require(page.upgraded);
         });
-        then("the encoded prefix separator does not reach a space either", [&] {
-            require(httpGet(app.port(), "/s%2Falpha/data/x").starts_with("HTTP/1.1 404"));
-        });
+        then("the encoded prefix separator does not reach a space either",
+             [&] { require(httpGet(app.port(), "/s%2Falpha/data/x").starts_with("HTTP/1.1 404")); });
         then("an empty or \".\" segment names no space, where the rest of the path is normalized as at the root", [&] {
             require(httpGet(app.port(), "/s/./alpha/data/x").starts_with("HTTP/1.1 404"));
             require(httpGet(app.port(), "/s//alpha/data/x").starts_with("HTTP/1.1 404"));
@@ -648,9 +586,7 @@ const Scenario destroyedBy{"A space destroyed by one of its handlers calls none 
                                app.spaces("/s/", [](std::string_view) -> std::optional<http::RouteReply> {
                                    return http::textReply(http::Response::notFound, "Unknown session");
                                });
-                               auto closed = app.subscribeUIClosed([&](SpaceApp::UI) {
-                                   ++applicationClosed;
-                               });
+                               auto closed = app.subscribeUIClosed([&](SpaceApp::UI) { ++applicationClosed; });
                                space       = std::make_unique<SpaceApp::Space>(app, "/s/", "alpha");
 
                                when("the first of two started handlers destroys the space", [&] {
@@ -658,9 +594,7 @@ const Scenario destroyedBy{"A space destroyed by one of its handlers calls none 
                                        ++before;
                                        space.reset();
                                    }));
-                                   second.emplace(space->subscribeUIStarted([&](SpaceApp::UI) {
-                                       ++after;
-                                   }));
+                                   second.emplace(space->subscribeUIStarted([&](SpaceApp::UI) { ++after; }));
                                    Running running{app};
                                    Page    page{app.port(), "/s/alpha/"};
                                    then("the second is not called, and the page is closed", [&] {
@@ -671,30 +605,20 @@ const Scenario destroyedBy{"A space destroyed by one of its handlers calls none 
                                });
                                when("the first of two closed handlers destroys the space", [&] {
                                    std::atomic<int> started{0};
-                                   space->onUIStarted([&](SpaceApp::UI) {
-                                       ++started;
-                                   });
+                                   space->onUIStarted([&](SpaceApp::UI) { ++started; });
                                    first.emplace(space->subscribeUIClosed([&](SpaceApp::UI) {
                                        ++before;
                                        space.reset();
                                    }));
-                                   second.emplace(space->subscribeUIClosed([&](SpaceApp::UI) {
-                                       ++after;
-                                   }));
+                                   second.emplace(space->subscribeUIClosed([&](SpaceApp::UI) { ++after; }));
                                    std::atomic<int> notices{0};
-                                   space->onLastUIClosed([&] {
-                                       ++notices;
-                                   });
+                                   space->onLastUIClosed([&] { ++notices; });
                                    Running running{app};
                                    auto    page = std::make_unique<Page>(app.port(), "/s/alpha/");
-                                   require(spaceWaitUntil([&] {
-                                       return started == 1;
-                                   }));
+                                   require(spaceWaitUntil([&] { return started == 1; }));
                                    page.reset();
                                    then("neither the second nor the last-page notice is called; the application is still told", [&] {
-                                       require(spaceWaitUntil([&] {
-                                           return applicationClosed == 1;
-                                       }));
+                                       require(spaceWaitUntil([&] { return applicationClosed == 1; }));
                                        require(before == 1);
                                        require(after == 0);
                                        require(notices == 0);
@@ -729,12 +653,9 @@ const Scenario logsMask{"The logs never show the segment of a space, which can b
                                     if (segment.starts_with("refused"))
                                         return http::textReply(http::Response::notFound, "Unknown session");
                                     auto space = std::make_unique<SpaceApp::Space>(app, "/s/", segment);
-                                    space->cppFunction("ping", [] {
-                                        return std::string{"pong"};
-                                    });
-                                    routes.push_back(space->addRoute("/data/", [](const http::RouteRequest&) {
-                                        return http::textReply(http::Response::ok, "space-data");
-                                    }));
+                                    space->cppFunction("ping", [] { return std::string{"pong"}; });
+                                    routes.push_back(
+                                        space->addRoute("/data/", [](const http::RouteRequest&) { return http::textReply(http::Response::ok, "space-data"); }));
                                     spaces.emplace(segment, std::move(space));
                                     return std::nullopt;
                                 });
@@ -775,9 +696,7 @@ const Scenario routeWait{"Destroying a space waits for its route handlers and bo
                              std::atomic<bool> destroyed{false};
                              // Starts the request, waits for the route to block in it, destroys the space on the server thread.
                              const auto destroyWhileBlocked = [&](std::string target) {
-                                 auto answer = std::async(std::launch::async, [&app, target] {
-                                     return httpGet(app.port(), target);
-                                 });
+                                 auto answer = std::async(std::launch::async, [&app, target] { return httpGet(app.port(), target); });
                                  // Destroyed before `answer`, whose destructor waits for the request: a failed require
                                  // must not leave the route blocked, nor the server's drain waiting for it.
                                  struct Release {
@@ -796,9 +715,7 @@ const Scenario routeWait{"Destroying a space waits for its route handlers and bo
                                  std::this_thread::sleep_for(100ms);
                                  const bool waited = !destroyed;
                                  releasing.now();
-                                 require(spaceWaitUntil([&] {
-                                     return destroyed.load();
-                                 }));
+                                 require(spaceWaitUntil([&] { return destroyed.load(); }));
                                  require(answer.wait_for(5s) == std::future_status::ready);
                                  return std::pair{waited, answer.get()};
                              };
@@ -833,12 +750,7 @@ const Scenario routeWait{"Destroying a space waits for its route handlers and bo
                                          reply.headers.emplace_back("bad header", "refused by the server");  // a 500, hardened
                                          return reply;
                                      },
-                                     http::RouteOptions{.secretPath = false,
-                                                        .harden =
-                                                            [&](http::RouteReply&) {
-                                                                ++hardened;
-                                                            },
-                                                        .postBodyLimit = {}});
+                                     http::RouteOptions{.secretPath = false, .harden = [&](http::RouteReply&) { ++hardened; }, .postBodyLimit = {}});
                              };
                              when("a route of a living space fails", [&] {
                                  route = brokenRoute(false);
@@ -924,9 +836,7 @@ const Scenario upgradeJoins{"A WebSocket joins the space resolved for its reques
                                 });
                                 when("the space lives until the upgrade completes", [&] {
                                     while (Socket::completeDeferredWrites() != 0) { }
-                                    then("the connection joins it", [&] {
-                                        require(resolved->connectedBrowsers() == 1);
-                                    });
+                                    then("the connection joins it", [&] { require(resolved->connectedBrowsers() == 1); });
                                 });
                                 Socket::deferWrites(false);
                                 app.shutdown();
@@ -966,9 +876,7 @@ const Scenario graceDelay{"The documented grace delay counts from the last closu
                                   return http::textReply(http::Response::notFound, "Unknown session");
                               });
                               auto space = std::make_unique<SpaceApp::Space>(app, "/s/", "alpha");
-                              space->onUIStarted([&](SpaceApp::UI) {
-                                  ++started;
-                              });
+                              space->onUIStarted([&](SpaceApp::UI) { ++started; });
                               space->onLastUIClosed([&] {
                                   {
                                       std::scoped_lock lock{timesMutex};
@@ -984,22 +892,14 @@ const Scenario graceDelay{"The documented grace delay counts from the last closu
 
                               when("the page closes, comes back before the delay, and closes again", [&] {
                                   auto page = std::make_unique<Page>(app.port(), "/s/alpha/");
-                                  require(spaceWaitUntil([&] {
-                                      return started == 1;
-                                  }));
+                                  require(spaceWaitUntil([&] { return started == 1; }));
                                   page.reset();
-                                  require(spaceWaitUntil([&] {
-                                      return emptied == 1;
-                                  }));
+                                  require(spaceWaitUntil([&] { return emptied == 1; }));
                                   std::this_thread::sleep_for(400ms);
                                   page = std::make_unique<Page>(app.port(), "/s/alpha/");
-                                  require(spaceWaitUntil([&] {
-                                      return started == 2;
-                                  }));
+                                  require(spaceWaitUntil([&] { return started == 2; }));
                                   page.reset();
-                                  require(spaceWaitUntil([&] {
-                                      return emptied == 2;
-                                  }));
+                                  require(spaceWaitUntil([&] { return emptied == 2; }));
                                   std::chrono::steady_clock::time_point first, second;
                                   {
                                       std::scoped_lock lock{timesMutex};
@@ -1014,9 +914,7 @@ const Scenario graceDelay{"The documented grace delay counts from the last closu
                                           require(!ended);
                                       else
                                           warn("the machine was too slow to observe the space between the two delays");
-                                      require(spaceWaitUntil([&] {
-                                          return ended.load();
-                                      }));
+                                      require(spaceWaitUntil([&] { return ended.load(); }));
                                   });
                               });
                           }};
@@ -1049,9 +947,7 @@ const Scenario deferredKeeps{"A deferred function of a space keeps its callable 
                                  require(page.upgraded);
                                  page.call("finish", 1);
                                  then("the call still owns the callable's captures after the registration is released", [&] {
-                                     require(spaceWaitUntil([] {
-                                         return deferredOutcome != -1;
-                                     }));
+                                     require(spaceWaitUntil([] { return deferredOutcome != -1; }));
                                      require(deferredOutcome == 1);
                                      require(page.receiveUntilClosed());
                                  });
@@ -1062,25 +958,13 @@ const Scenario spaceReservedNames{
     {"spaces", "inspector"},
     [] {
         SpaceApp app{WebFrontConfig{.port = "0"}};
-        app.spaces("/s/", [](std::string_view) -> std::optional<http::RouteReply> {
-            return std::nullopt;
-        });
+        app.spaces("/s/", [](std::string_view) -> std::optional<http::RouteReply> { return std::nullopt; });
         SpaceApp::Space space{app, "/s/", "alpha"};
         then("its pages cannot be given a function that hides or poses as one of the inspectors", [&] {
-            checkThrows<std::invalid_argument>([&] {
-                space.cppFunction("webfront.inspector.watches", [] {
-                    return true;
-                });
-            });
-            checkThrows<std::invalid_argument>([&] {
-                space.cppFunction<bool>("webfront.inspector.containers", [] {
-                    return true;
-                });
-            });
+            checkThrows<std::invalid_argument>([&] { space.cppFunction("webfront.inspector.watches", [] { return true; }); });
+            checkThrows<std::invalid_argument>([&] { space.cppFunction<bool>("webfront.inspector.containers", [] { return true; }); });
             require(!space.hasCppFunction("webfront.inspector.watches"));
-            require(space.cppFunction("whoAmI", [] {
-                return true;
-            }));
+            require(space.cppFunction("whoAmI", [] { return true; }));
         });
       }
 };
@@ -1088,9 +972,7 @@ const Scenario spaceReservedNames{
 const Scenario upgradePath{"The path of a WebSocket upgrade reaches the application, and a target a file request refuses is refused (#672)", {"spaces"}, [] {
                                SpaceApp                                                app{WebFrontConfig{.port = "0"}};
                                std::map<std::string, std::unique_ptr<SpaceApp::Space>> spaces;
-                               app.cppFunction("where", [](SpaceApp::UI ui) {
-                                   return "path=" + ui.path() + ";";
-                               });
+                               app.cppFunction("where", [](SpaceApp::UI ui) { return "path=" + ui.path() + ";"; });
                                app.spaces("/s/", [&](std::string_view segment) -> std::optional<http::RouteReply> {
                                    spaces.emplace(segment, std::make_unique<SpaceApp::Space>(app, "/s/", segment));
                                    return std::nullopt;
@@ -1140,9 +1022,7 @@ const Scenario upgradePath{"The path of a WebSocket upgrade reaches the applicat
                                    Page separator{app.port(), "/s/alpha%2Fsub/"};  // an encoded separator in the segment of a space
                                    require(!separator.upgraded);
                                    require(separator.received().substr(0, 12) == httpGet(app.port(), "/s/alpha%2Fsub/index.html").substr(0, 12));
-                                   require(spaceWaitUntil([&] {
-                                       return app.connectedBrowsers() == 0;
-                                   }));
+                                   require(spaceWaitUntil([&] { return app.connectedBrowsers() == 0; }));
                                });
                            }};
 
@@ -1159,9 +1039,7 @@ const Scenario plusInPath{"A '+' of a path is literal for a file as for the path
                                   WebFrontConfig{.port = "0", .documentRoot = root.path()}
                               };
                               std::map<std::string, std::unique_ptr<SpaceApp::Space>> spaces;
-                              app.cppFunction("where", [](SpaceApp::UI ui) {
-                                  return "path=" + ui.path() + ";";
-                              });
+                              app.cppFunction("where", [](SpaceApp::UI ui) { return "path=" + ui.path() + ";"; });
                               app.spaces("/s/", [&](std::string_view segment) -> std::optional<http::RouteReply> {
                                   spaces.emplace(segment, std::make_unique<SpaceApp::Space>(app, "/s/", segment));
                                   return std::nullopt;

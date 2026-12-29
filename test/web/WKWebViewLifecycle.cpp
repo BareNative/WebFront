@@ -61,11 +61,7 @@ void repeatedShow() {
             app.show(page);
         }
         App app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
-        expectFailure(
-            [&] {
-                app.show("missing-wkwebview-page.html");
-            },
-            "HTTP 404");
+        expectFailure([&] { app.show("missing-wkwebview-page.html"); }, "HTTP 404");
     }
     App app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
     app.show("no-bridge.html");
@@ -75,16 +71,8 @@ void mainThread() {
     // initialize() also has to reject a worker after successful main-thread initialization.
     Frontend::initialize();
     auto worker = std::async(std::launch::async, [] {
-        expectFailure(
-            [] {
-                Frontend::initialize();
-            },
-            "main thread");
-        expectFailure(
-            [] {
-                Frontend::open("0", "index.html");
-            },
-            "main thread");
+        expectFailure([] { Frontend::initialize(); }, "main thread");
+        expectFailure([] { Frontend::open("0", "index.html"); }, "main thread");
     });
     worker.get();
 }
@@ -147,16 +135,9 @@ void startupTimeout() {
     webfront::frontend::WKWebViewOptions options{.startupTimeout = std::chrono::milliseconds(200),
                                                  .visible        = webfront::testdriver::visibleWindows,
                                                  .discreet       = webfront::testdriver::discreetWindows()};
-    expectFailure(
-        [&] {
-            Frontend::open("127.0.0.1", listener.port, "index.html", options);
-        },
-        "timed out");
-    expectFailure(
-        [] {
-            Frontend::open("127.0.0.1", "0", "index.html", webfront::frontend::WKWebViewOptions{.startupTimeout = std::chrono::milliseconds(0)});
-        },
-        "positive");
+    expectFailure([&] { Frontend::open("127.0.0.1", listener.port, "index.html", options); }, "timed out");
+    expectFailure([] { Frontend::open("127.0.0.1", "0", "index.html", webfront::frontend::WKWebViewOptions{.startupTimeout = std::chrono::milliseconds(0)}); },
+                  "positive");
 }
 
 std::string redirectResponse(std::string_view request, const std::string& port) {
@@ -201,14 +182,8 @@ void serveRedirects(const Listener& listener, std::stop_token stop) {
 
 void redirectPolicy() {
     Listener     listener;
-    std::jthread server([&](std::stop_token stop) {
-        serveRedirects(listener, stop);
-    });
-    expectFailure(
-        [&] {
-            Frontend::open("127.0.0.1", listener.port, "redirect");
-        },
-        "contentPolicy");
+    std::jthread server([&](std::stop_token stop) { serveRedirects(listener, stop); });
+    expectFailure([&] { Frontend::open("127.0.0.1", listener.port, "redirect"); }, "contentPolicy");
     webfront::ContentPolicy allowed;
     allowed.navigationAllowedOrigins = {"http://localhost:" + listener.port};
     Frontend::open("127.0.0.1", listener.port, "redirect", allowed);
@@ -263,11 +238,7 @@ void hiddenScheduling() {
     Session    session("http://127.0.0.1:0/", {.visible = false});
     // Check the runtime capability: a test binary built on macOS 14 can also run on macOS 13.3.
     if (!send<BOOL>(preferences, "respondsToSelector:", sel_registerName("setInactiveSchedulingPolicy:"))) {
-        expectFailure(
-            [&] {
-                session.create();
-            },
-            "hidden sessions require macOS 14 or later");
+        expectFailure([&] { session.create(); }, "hidden sessions require macOS 14 or later");
         return;
     }
     session.create();
@@ -286,9 +257,7 @@ void hiddenPriority() {
     if (!send<BOOL>(send(configuration.get(), "preferences"), "respondsToSelector:", sel_registerName("setInactiveSchedulingPolicy:")))
         return;  // hidden sessions require macOS 14 (see hidden-scheduling)
     Listener     listener;
-    std::jthread server([&](std::stop_token stop) {
-        serveRedirects(listener, stop);
-    });
+    std::jthread server([&](std::stop_token stop) { serveRedirects(listener, stop); });
     Session      session("http://127.0.0.1:" + listener.port + "/quiet", {.visible = false});
     session.create();
     session.start();
@@ -303,13 +272,9 @@ void hiddenPriority() {
         // The second document too: what keeps the priority must follow the page.
         for (int document = 1; document <= 2; ++document) {
             const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-            while (!onMain([&] {
-                return session.loaded || session.closed;
-            }) && std::chrono::steady_clock::now() < limit)
+            while (!onMain([&] { return session.loaded || session.closed; }) && std::chrono::steady_clock::now() < limit)
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
-            const auto process = onMain([&] {
-                return session.closed || !session.loaded ? pid_t{} : send<pid_t>(session.view, "_webProcessIdentifier");
-            });
+            const auto process = onMain([&] { return session.closed || !session.loaded ? pid_t{} : send<pid_t>(session.view, "_webProcessIdentifier"); });
             if (process == 0)
                 break;
             // WebKit lowers the priority a fraction of a second after the load.
@@ -433,11 +398,7 @@ void missingResponse() {
     session.create();
     send<void>(session.delegate, "webView:didFinishNavigation:", session.view, static_cast<id>(nullptr));
     require(session.closed && !session.loaded, "An internal error document was treated as a successful HTTP load");
-    expectFailure(
-        [&] {
-            session.run();
-        },
-        "without an HTTP response");
+    expectFailure([&] { session.run(); }, "without an HTTP response");
 }
 
 void committedNavigation() {
@@ -445,9 +406,7 @@ void committedNavigation() {
     Session session(webfront::testdriver::unservedPage, {.visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()});
     session.create();
     bool notified               = false;
-    session.navigationCancelled = [&] {
-        notified = true;
-    };
+    session.navigationCancelled = [&] { notified = true; };
     // The document is interactive at commit, while a slow subresource may delay didFinish.
     send<void>(session.delegate, "webView:didCommitNavigation:", session.view, static_cast<id>(nullptr));
     session.rejectNavigation("initial navigation was denied by contentPolicy");
@@ -476,21 +435,13 @@ void contentProcessTermination() {
                 "The delegate does not receive WebKit's termination reason");
         send<void>(session.delegate, "_webView:webContentProcessDidTerminateWithReason:", session.view, reason);
         require(session.closed, "A terminated web content process did not end the session");
-        expectFailure(
-            [&] {
-                session.run();
-            },
-            diagnostic);
+        expectFailure([&] { session.run(); }, diagnostic);
     }
     Session session("http://127.0.0.1:0/", {.visible = webfront::testdriver::visibleWindows, .discreet = webfront::testdriver::discreetWindows()});
     session.create();
     send<void>(session.delegate, "webViewWebContentProcessDidTerminate:", session.view);
     require(session.closed, "A terminated web content process without a reason did not end the session");
-    expectFailure(
-        [&] {
-            session.run();
-        },
-        "web content process terminated");
+    expectFailure([&] { session.run(); }, "web content process terminated");
 }
 
 void agentApplication() {
@@ -820,9 +771,7 @@ void replacedDownload() {
     const auto               target = folder / "report.txt";
     std::filesystem::path    temporary;
     std::vector<std::string> finished;
-    Session                  session("http://127.0.0.1:0/", {.visible = false, .downloadFinished = [&](const std::string& path) {
-                                                finished.push_back(path);
-                                                             }});
+    Session                  session("http://127.0.0.1:0/", {.visible = false, .downloadFinished = [&](const std::string& path) { finished.push_back(path); }});
     const auto               start = [&](std::uintptr_t key, std::string_view oldContent, std::string_view downloaded) {
         std::ofstream(target) << oldContent;
         auto staging = std::make_unique<webfront::frontend::detail::DownloadStaging>(folder);
@@ -889,9 +838,7 @@ void discreetWindow() {
         Session* live  = &session;
         auto     ticks = std::make_shared<int>(0);
         auto     tick  = ^(id timer) {
-            const auto unseen = [](id window) {
-                return send<double>(window, "alphaValue") < 0.02 && send<BOOL>(window, "ignoresMouseEvents");
-            };
+            const auto unseen = [](id window) { return send<double>(window, "alphaValue") < 0.02 && send<BOOL>(window, "ignoresMouseEvents"); };
             if (!unseen(live->window) || !send<BOOL>(live->window, "isVisible"))
                 wrong = "The window shows, takes the mouse or is not on screen";
             if (send<long>(live->window, "level") <= 101L)  // the level of the pop-up menus, and of some full screen videos
@@ -939,11 +886,7 @@ void quit() {
     nativeClose(true);
 }
 void navigationDiagnostic() {
-    expectFailure(
-        [] {
-            Frontend::open("0", "index.html");
-        },
-        "initial navigation failed");
+    expectFailure([] { Frontend::open("0", "index.html"); }, "initial navigation failed");
 }
 
 // The window is nearly transparent until the initial document has loaded; without that signal the delay shows it.
@@ -951,9 +894,7 @@ void loadRevealPresentation(bool delayOnly) {
     Object                                                                     pool(send(type("NSAutoreleasePool"), "new"));
     webfront::http::Server<webfront::NetProvider, webfront::fs::NativeDebugFS> server("127.0.0.1", "0", std::filesystem::current_path());
     std::jthread                                                               worker([&](std::stop_token stop) {
-        std::stop_callback cleanup(stop, [&] {
-            server.stop();
-        });
+        std::stop_callback cleanup(stop, [&] { server.stop(); });
         server.run();
     });
     Session session("http://127.0.0.1:" + server.port() + "/first-frame.html", {.window = {.background = "#123456"}, .visible = true});
@@ -980,9 +921,7 @@ void loadRevealPresentation(bool delayOnly) {
     // window's colour, and the view no longer painting its own background (above).
     const auto color = send(send(session.window, "backgroundColor"), "colorUsingColorSpace:", send(type("NSColorSpace"), "sRGBColorSpace"));
     require(color != nullptr, "The window has no colour in the sRGB space");
-    const auto near = [](double value, double expected) {
-        return value > expected - 0.01 && value < expected + 0.01;
-    };
+    const auto near = [](double value, double expected) { return value > expected - 0.01 && value < expected + 0.01; };
     require(near(send<double>(color, "redComponent"), 0x12 / 255.0) && near(send<double>(color, "greenComponent"), 0x34 / 255.0)
                 && near(send<double>(color, "blueComponent"), 0x56 / 255.0),
             "The window does not have the configured background colour");
@@ -993,46 +932,41 @@ int main(int argc, char** argv) {
     try {
         checkWKWebViewHeader();
         const std::map<std::string_view, void (*)()> cases{
-            {              "repeated-show",repeatedShow                                           },
-            {                "main-thread",                mainThread},
-            {               "native-close",          nativeEarlyClose},
-            {                       "quit",                      quit},
-            {            "startup-timeout",            startupTimeout},
-            {            "redirect-policy",            redirectPolicy},
-            {                   "settings",                  settings},
-            {          "hidden-scheduling",          hiddenScheduling},
-            {            "hidden-priority",            hiddenPriority},
-            {           "hidden-secondary",           hiddenSecondary},
-            {       "secondary-scheduling",       secondaryScheduling},
-            {           "satellite-window",           satelliteWindow},
-            {            "discreet-window",            discreetWindow},
-            {     "translucent-background",     translucentBackground},
-            {      "navigation-diagnostic",      navigationDiagnostic},
-            {           "missing-response",           missingResponse},
-            {       "committed-navigation",       committedNavigation},
-            {          "agent-application",          agentApplication},
-            {"content-process-termination", contentProcessTermination},
-            {                   "download",                  download},
-            {                "choose-file",                 chooseOne},
-            {              "cancel-choose",              chooseCancel},
-            {          "replaced-download",          replacedDownload},
-            {            "choose-in-blank",        chooseInBlankFrame},
-            {           "choose-in-srcdoc",       chooseInSrcdocFrame},
-            {      "close-with-open-panel",        closeWithOpenPanel},
-            {      "close-with-save-panel",        closeWithSavePanel},
-            {"close-with-open-file-dialog",   closeWithOpenFileDialog},
-            {"close-with-save-file-dialog",   closeWithSaveFileDialog},
-            {   "close-with-folder-dialog",     closeWithFolderDialog},
-            {             "script-dialogs",             scriptDialogs},
-            {   "close-with-script-dialog",     closeWithScriptDialog},
-            {    "sandboxed-script-dialog",     sandboxedScriptDialog},
-            {                "load-reveal",
-             [] {
-             loadRevealPresentation(false);
-             }                                                       },
-            {            "present-timeout",             [] {
-             loadRevealPresentation(true);
-             }            }
+            {              "repeated-show",                          repeatedShow},
+            {                "main-thread",                            mainThread},
+            {               "native-close",                      nativeEarlyClose},
+            {                       "quit",                                  quit},
+            {            "startup-timeout",                        startupTimeout},
+            {            "redirect-policy",                        redirectPolicy},
+            {                   "settings",                              settings},
+            {          "hidden-scheduling",                      hiddenScheduling},
+            {            "hidden-priority",                        hiddenPriority},
+            {           "hidden-secondary",                       hiddenSecondary},
+            {       "secondary-scheduling",                   secondaryScheduling},
+            {           "satellite-window",                       satelliteWindow},
+            {            "discreet-window",                        discreetWindow},
+            {     "translucent-background",                 translucentBackground},
+            {      "navigation-diagnostic",                  navigationDiagnostic},
+            {           "missing-response",                       missingResponse},
+            {       "committed-navigation",                   committedNavigation},
+            {          "agent-application",                      agentApplication},
+            {"content-process-termination",             contentProcessTermination},
+            {                   "download",                              download},
+            {                "choose-file",                             chooseOne},
+            {              "cancel-choose",                          chooseCancel},
+            {          "replaced-download",                      replacedDownload},
+            {            "choose-in-blank",                    chooseInBlankFrame},
+            {           "choose-in-srcdoc",                   chooseInSrcdocFrame},
+            {      "close-with-open-panel",                    closeWithOpenPanel},
+            {      "close-with-save-panel",                    closeWithSavePanel},
+            {"close-with-open-file-dialog",               closeWithOpenFileDialog},
+            {"close-with-save-file-dialog",               closeWithSaveFileDialog},
+            {   "close-with-folder-dialog",                 closeWithFolderDialog},
+            {             "script-dialogs",                         scriptDialogs},
+            {   "close-with-script-dialog",                 closeWithScriptDialog},
+            {    "sandboxed-script-dialog",                 sandboxedScriptDialog},
+            {                "load-reveal", [] { loadRevealPresentation(false); }},
+            {            "present-timeout",  [] { loadRevealPresentation(true); }}
         };
         cases.at(argc == 2 ? argv[1] : "")();
         return 0;

@@ -24,9 +24,8 @@ const Scenario uikitContract{"The iOS frontend declares what the application nee
                                          check(UIKitWKWebViewFrontend::requiresMainThread);
                                          check(!UIKitWKWebViewFrontend::secondaryWindows);
                                      });
-                                     then("it satisfies the frontend contract", [&] {
-                                         static_assert(webfront::frontend::FrontendType<UIKitWKWebViewFrontend>);
-                                     });
+                                     then("it satisfies the frontend contract",
+                                          [&] { static_assert(webfront::frontend::FrontendType<UIKitWKWebViewFrontend>); });
                                  });
                              }};
 

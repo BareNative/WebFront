@@ -44,43 +44,25 @@ const Scenario sectionsScenario{"sections", [] {
                                         trace.push_back("a");
                                         when("a1", [&] {
                                             trace.push_back("a1");
-                                            then("x", [&] {
-                                                trace.push_back("x");
-                                            });
-                                            then("y", [&] {
-                                                trace.push_back("y");
-                                            });
+                                            then("x", [&] { trace.push_back("x"); });
+                                            then("y", [&] { trace.push_back("y"); });
                                         });
-                                        when("a2", [&] {
-                                            trace.push_back("a2");
-                                        });
+                                        when("a2", [&] { trace.push_back("a2"); });
                                     });
-                                    given("b", [&] {
-                                        trace.push_back("b");
-                                    });
+                                    given("b", [&] { trace.push_back("b"); });
                                 }};
 
 const Scenario sameNames{"sections of the same name", [] {
-                             given("data", [&] {
-                                 trace.push_back("first");
-                             });
-                             given("data", [&] {
-                                 trace.push_back("second");
-                             });
+                             given("data", [&] { trace.push_back("first"); });
+                             given("data", [&] { trace.push_back("second"); });
                              for (int value : {1, 2})
-                                 when("value ", value, [&] {
-                                     trace.push_back("value " + std::to_string(value));
-                                 });
+                                 when("value ", value, [&] { trace.push_back("value " + std::to_string(value)); });
                          }};
 
 // Sections of the same name and the same body, as an identical code folding linker would merge, stay two sections.
 const Scenario sameComposed{"composed sections of the same name", [] {
-                                given("same ", 1, [&] {
-                                    trace.push_back("x");
-                                });
-                                given("same ", 1, [&] {
-                                    trace.push_back("x");
-                                });
+                                given("same ", 1, [&] { trace.push_back("x"); });
+                                given("same ", 1, [&] { trace.push_back("x"); });
                             }};
 
 const Scenario checkGoesOn{"check goes on", [] {
@@ -88,9 +70,7 @@ const Scenario checkGoesOn{"check goes on", [] {
                                    check(false);
                                    trace.push_back("after check");
                                });
-                               given("another section", [&] {
-                                   trace.push_back("other");
-                               });
+                               given("another section", [&] { trace.push_back("other"); });
                            }};
 
 const Scenario requireStops{"require stops", [] {
@@ -102,50 +82,32 @@ const Scenario requireStops{"require stops", [] {
                                     }
                                     trace.push_back("after require");
                                 });
-                                given("another section", [&] {
-                                    trace.push_back("other");
-                                });
+                                given("another section", [&] { trace.push_back("other"); });
                             }};
 
 const Scenario nestedFailure{"a nested failure", [] {
                                  given("a", [&] {
                                      trace.push_back("a");
-                                     when("a1", [&] {
-                                         then("fails", [&] {
-                                             require(false);
-                                         });
-                                     });
-                                     when("a2", [&] {
-                                         trace.push_back("a2");
-                                     });
+                                     when("a1", [&] { then("fails", [&] { require(false); }); });
+                                     when("a2", [&] { trace.push_back("a2"); });
                                      require(true);
                                  });
                              }};
 
 const Scenario failureAfterSections{"a failure after the sections", [] {
                                         given("a", [&] {
-                                            when("a1", [&] {
-                                                trace.push_back("a1");
-                                            });
-                                            when("a2", [&] {
-                                                trace.push_back("a2");
-                                            });
+                                            when("a1", [&] { trace.push_back("a1"); });
+                                            when("a2", [&] { trace.push_back("a2"); });
                                             fail("after the sections");
                                         });
                                     }};
 
 const Scenario exceptionReported{"an exception is a failure", [] {
-                                     when("a section throws", [&] {
-                                         throw std::runtime_error{"boom"};
-                                     });
-                                     when("another section", [&] {
-                                         trace.push_back("other");
-                                     });
+                                     when("a section throws", [&] { throw std::runtime_error{"boom"}; });
+                                     when("another section", [&] { trace.push_back("other"); });
                                  }};
 
-const Scenario skippedScenario{"skip", {"skipping"}, [] {
-                                   skip("not here");
-                               }};
+const Scenario skippedScenario{"skip", {"skipping"}, [] { skip("not here"); }};
 
 const Scenario assertionsPass{
     "assertions pass",
@@ -156,20 +118,10 @@ const Scenario assertionsPass{
         require(text, endsWith("world"));
         require(text, equals("Hello, world"));
         check(!text.empty());
-        requireThrows([] {
-            throw std::logic_error{"bad"};
-        });
-        requireThrows<std::logic_error>([] {
-            throw std::logic_error{"bad"};
-        });
-        requireThrows<std::logic_error>(
-            [] {
-                throw std::logic_error{"bad thing"};
-            },
-            contains("thing"));
-        requireThrows<int>([] {
-            throw 3;
-        });
+        requireThrows([] { throw std::logic_error{"bad"}; });
+        requireThrows<std::logic_error>([] { throw std::logic_error{"bad"}; });
+        requireThrows<std::logic_error>([] { throw std::logic_error{"bad thing"}; }, contains("thing"));
+        requireThrows<int>([] { throw 3; });
         requireNothrow([] { });
         std::optional<int> value{1};
         require(value);
@@ -199,11 +151,7 @@ const Scenario concurrentFailures{"failures on several threads", [] {
                                           thread.join();
                                   }};
 
-const Scenario throwsMismatch{"throws of another type", [] {
-                                  requireThrows<std::invalid_argument>([] {
-                                      throw std::logic_error{"bad"};
-                                  });
-                              }};
+const Scenario throwsMismatch{"throws of another type", [] { requireThrows<std::invalid_argument>([] { throw std::logic_error{"bad"}; }); }};
 
 const Scenario eventuallyHolds{"eventually holds", [] {
                                    using namespace std::chrono_literals;
@@ -212,14 +160,8 @@ const Scenario eventuallyHolds{"eventually holds", [] {
                                        std::this_thread::sleep_for(20ms);
                                        value = 2;
                                    }};
-                                   requireEventually([&] {
-                                       return value == 2;
-                                   });
-                                   checkEventually(
-                                       [&] {
-                                           return value == 2;
-                                       },
-                                       1s);
+                                   requireEventually([&] { return value == 2; });
+                                   checkEventually([&] { return value == 2; }, 1s);
                                    worker.join();
                                    std::promise<int> promise;
                                    auto              future = promise.get_future();
@@ -232,17 +174,9 @@ const Scenario eventuallyHolds{"eventually holds", [] {
 
 const Scenario eventuallyTimesOut{"eventually times out", [] {
                                       using namespace std::chrono_literals;
-                                      check(!checkEventually(
-                                          [] {
-                                              return false;
-                                          },
-                                          20ms));
+                                      check(!checkEventually([] { return false; }, 20ms));
                                       trace.push_back("after check");
-                                      requireEventually(
-                                          [] {
-                                              return false;
-                                          },
-                                          20ms);
+                                      requireEventually([] { return false; }, 20ms);
                                       trace.push_back("not reached");
                                   }};
 
@@ -265,14 +199,9 @@ const Scenario waitingForms{"waiting forms", [] {
                                 requireEventually(alwaysTrue);
                                 requireEventually(&alwaysTrue, 1s);
                                 check(waitUntil(alwaysTrue));
-                                check(!waitUntil(
-                                    [] {
-                                        return false;
-                                    },
-                                    5ms));  // records nothing
-                                std::future<int> deferred = std::async(std::launch::deferred, [] {
-                                    return 1;
-                                });
+                                check(!waitUntil([] { return false; },
+                                                 5ms));  // records nothing
+                                std::future<int> deferred = std::async(std::launch::deferred, [] { return 1; });
                                 check(!waitReady(deferred, 5ms));
                                 check(!checkReady(deferred, 5s));  // fails at once, not after 5 s
                                 check(!waitReady(deferred, 5s));   // returns at once too
@@ -286,11 +215,7 @@ const Scenario timeoutReport{"a timeout in a section", [] {
                                  using namespace std::chrono_literals;
                                  given("a waiting test", [&] {
                                      const auto context = info("waiting for call ", 3);
-                                     checkEventually(
-                                         [] {
-                                             return false;
-                                         },
-                                         5ms);
+                                     checkEventually([] { return false; }, 5ms);
                                  });
                              }};
 
@@ -396,12 +321,8 @@ const Scenario approxHolds{"approx holds", [] {
                                require(-largest != approx(largest).margin(largest));
                                require(Approx::defaultEpsilon > 1.1e-5 && Approx::defaultEpsilon < 1.2e-5);
                                requireEqual(5.0 + 1e-6, approx(5.0));
-                               requireThrows<std::invalid_argument>([] {
-                                   (void)approx(1.0).margin(-1.0);
-                               });
-                               requireThrows<std::invalid_argument>([] {
-                                   (void)approx(1.0).epsilon(std::numeric_limits<double>::quiet_NaN());
-                               });
+                               requireThrows<std::invalid_argument>([] { (void)approx(1.0).margin(-1.0); });
+                               requireThrows<std::invalid_argument>([] { (void)approx(1.0).epsilon(std::numeric_limits<double>::quiet_NaN()); });
                                trace.push_back("approx");
                            }};
 

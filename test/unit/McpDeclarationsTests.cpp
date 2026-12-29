@@ -61,32 +61,18 @@ bool contains(const std::string& text, std::string_view part) {
 }
 
 webfront::WebFront& catalogue(webfront::WebFront& app) {
-    app.mcpTool(
-        "measure",
-        [](const Pin&) {
-            return Reading{};
-        },
-        mcp::expose{.model = true, .readOnly = true, .description = "Measure a signal on a pin"});
+    app.mcpTool("measure", [](const Pin&) { return Reading{}; }, mcp::expose{.model = true, .readOnly = true, .description = "Measure a signal on a pin"});
     app.mcpTool("reset", [] { }, mcp::expose{.model = true, .description = "Reset the bench"});
-    app.mcpTool(
-        "count",
-        [] {
-            return 3;
-        },
-        mcp::expose{.model = true, .readOnly = true, .description = "Count the probes"});
+    app.mcpTool("count", [] { return 3; }, mcp::expose{.model = true, .readOnly = true, .description = "Count the probes"});
     app.mcpTool(
         "notes",
-        [](const std::string&) {
-            return mcp::JsonResult{.structured = R"({"notes":[]})"};
-        },
+        [](const std::string&) { return mcp::JsonResult{.structured = R"({"notes":[]})"}; },
         mcp::expose{.model = true, .readOnly = true, .description = "Read the notes"},
         mcp::JsonSchema{.input  = R"({"type":"object"})",
                         .output = R"({"type":"object","properties":{"notes":{"type":"array","items":{"type":"string"}}},"required":["notes"]})"});
     app.mcpTool(
         "legacy",
-        [](const std::string&) {
-            return mcp::JsonResult{.text = "done"};
-        },
+        [](const std::string&) { return mcp::JsonResult{.text = "done"}; },
         mcp::expose{.model = true, .description = "A tool that announces no result"},
         mcp::JsonSchema{.input = R"({"type":"object","properties":{"what":{"type":"string"}}})"});
     app.mcpTool("panel", [](const Pin&) { }, mcp::expose{.app = true, .description = "Only for a view"});
@@ -164,9 +150,7 @@ const Scenario mcpCatalogueDeclarations{
             check(contains(text, "notes(input?: Record<string, unknown>): Promise<{\n    notes: string[];\n    [key: string]: unknown;\n  }>;"));
             check(contains(text, "legacy(input?: {\n    what?: string;\n    [key: string]: unknown;\n  }): Promise<unknown>;"));
         });
-        then("a tool for a view alone is not there", [&] {
-            check(!contains(text, "panel("));
-        });
+        then("a tool for a view alone is not there", [&] { check(!contains(text, "panel(")); });
         then("a script that must not write sees the tools that only read", [&] {
             const auto reading = mcp::typeScriptDeclarations(app, "bench", {.readOnlyOnly = true});
             check(contains(reading, "measure("));

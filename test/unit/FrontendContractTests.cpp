@@ -70,9 +70,7 @@ public:
         }
         state->running = true;
         state->changed.notify_all();
-        state->timedOut = !state->changed.wait_for(lock, coordinationTimeout, [&] {
-            return state->stopped;
-        });
+        state->timedOut = !state->changed.wait_for(lock, coordinationTimeout, [&] { return state->stopped; });
         state->running  = false;
         state->exited   = true;
     }
@@ -116,9 +114,7 @@ struct ContractFrontend {
             throw std::runtime_error("frontend failed before window creation");
         } else {
             state->windowCreated = true;
-            if (!state->changed.wait_for(lock, coordinationTimeout, [&] {
-                    return state->closeWindow;
-                }))
+            if (!state->changed.wait_for(lock, coordinationTimeout, [&] { return state->closeWindow; }))
                 throw std::runtime_error("Mock window was not closed");
             if constexpr (failure == Failure::standard)
                 throw std::runtime_error("frontend startup failed");
@@ -145,9 +141,7 @@ void checkSession() {
     });
     {
         std::unique_lock lock(state->mutex);
-        const bool       opened = state->changed.wait_for(lock, coordinationTimeout, [&] {
-            return state->frontendEntered && state->running;
-        });
+        const bool       opened = state->changed.wait_for(lock, coordinationTimeout, [&] { return state->frontendEntered && state->running; });
         check(opened);
         check(state->openThread == caller.get_id());
         check(state->windowCreated);
@@ -178,15 +172,9 @@ void checkSession() {
     } else {
         require(error);
         if constexpr (failure == Failure::standard)
-            checkThrows(
-                [&] {
-                    std::rethrow_exception(error);
-                },
-                equals("frontend startup failed"));
+            checkThrows([&] { std::rethrow_exception(error); }, equals("frontend startup failed"));
         else
-            checkThrows<int>([&] {
-                std::rethrow_exception(error);
-            });
+            checkThrows<int>([&] { std::rethrow_exception(error); });
     }
 }
 
@@ -195,11 +183,7 @@ void checkStartupFailure() {
     using ContractApp = BasicWFWithFrontend<ContractNet, MockFileSystem<>, ContractFrontend<onReturn, Failure::beforeWindow>>;
     ContractApp app;
     const auto  state = ContractIoContext::current;
-    requireThrows(
-        [&] {
-            app.show();
-        },
-        equals("frontend failed before window creation"));
+    requireThrows([&] { app.show(); }, equals("frontend failed before window creation"));
     std::lock_guard lock(state->mutex);
     check(state->frontendEntered);
     check(!state->windowCreated);
@@ -214,9 +198,8 @@ void checkStartupFailure() {
 const Scenario embeddedFrontend{"An embedded frontend blocks show until closure and completes the server loop", [] {
                                     given("a window held open while its server loop runs", [&] {
                                         when("show opens the window and the window is closed", [&] {
-                                            then("show runs open on its calling thread and waits for shutdown after closure", [&] {
-                                                checkSession<frontend::Action::closeServerAfterOpen>();
-                                            });
+                                            then("show runs open on its calling thread and waits for shutdown after closure",
+                                                 [&] { checkSession<frontend::Action::closeServerAfterOpen>(); });
                                         });
                                     });
                                 }};
@@ -224,48 +207,40 @@ const Scenario embeddedFrontend{"An embedded frontend blocks show until closure 
 const Scenario launchingFrontend{"A launching frontend leaves the server loop running after show returns", [] {
                                      given("a frontend with keepServerRunning", [&] {
                                          when("show opens the frontend and open returns", [&] {
-                                             then("the server remains active until explicitly stopped", [&] {
-                                                 checkSession<frontend::Action::keepServerRunning>();
-                                             });
+                                             then("the server remains active until explicitly stopped",
+                                                  [&] { checkSession<frontend::Action::keepServerRunning>(); });
                                          });
                                      });
                                  }};
 
-const Scenario frontendExceptions{"Frontend exceptions propagate only after the server loop completes", [] {
-                                      given("an embedded frontend that throws", [&] {
-                                          when("open fails during window cleanup", [&] {
-                                              then("the original diagnostic survives shutdown", [&] {
-                                                  checkSession<frontend::Action::closeServerAfterOpen, Failure::standard>();
-                                              });
-                                          });
-                                      });
-                                      given("a launching frontend that throws", [&] {
-                                          when("open fails before returning", [&] {
-                                              then("its action does not prevent shutdown", [&] {
-                                                  checkSession<frontend::Action::keepServerRunning, Failure::standard>();
-                                              });
-                                          });
-                                      });
-                                      given("a frontend throwing a non-standard exception", [&] {
-                                          when("open throws during window cleanup", [&] {
-                                              then("shutdown also precedes propagation of that exception", [&] {
-                                                  checkSession<frontend::Action::closeServerAfterOpen, Failure::nonStandard>();
-                                              });
-                                          });
-                                      });
-                                  }};
+const Scenario frontendExceptions{
+    "Frontend exceptions propagate only after the server loop completes",
+    [] {
+        given("an embedded frontend that throws", [&] {
+            when("open fails during window cleanup", [&] {
+                then("the original diagnostic survives shutdown", [&] { checkSession<frontend::Action::closeServerAfterOpen, Failure::standard>(); });
+            });
+        });
+        given("a launching frontend that throws", [&] {
+            when("open fails before returning",
+                 [&] { then("its action does not prevent shutdown", [&] { checkSession<frontend::Action::keepServerRunning, Failure::standard>(); }); });
+        });
+        given("a frontend throwing a non-standard exception", [&] {
+            when("open throws during window cleanup", [&] {
+                then("shutdown also precedes propagation of that exception",
+                     [&] { checkSession<frontend::Action::closeServerAfterOpen, Failure::nonStandard>(); });
+            });
+        });
+    }};
 
 const Scenario frontendStartup{"A frontend startup failure before window creation completes the server loop", [] {
                                    given("a frontend that fails before creating a window", [&] {
                                        when("show selects an embedded frontend", [&] {
-                                           then("the server stops before the startup error propagates", [&] {
-                                               checkStartupFailure<frontend::Action::closeServerAfterOpen>();
-                                           });
+                                           then("the server stops before the startup error propagates",
+                                                [&] { checkStartupFailure<frontend::Action::closeServerAfterOpen>(); });
                                        });
                                        when("show selects a launching frontend", [&] {
-                                           then("the same shutdown guarantee holds", [&] {
-                                               checkStartupFailure<frontend::Action::keepServerRunning>();
-                                           });
+                                           then("the same shutdown guarantee holds", [&] { checkStartupFailure<frontend::Action::keepServerRunning>(); });
                                        });
                                    });
                                }};
@@ -309,14 +284,12 @@ WindowOptions windowReceivedByDeveloperApp(WebFrontConfig config) {
 
 const Scenario developerBackground{"The developer environment gives its own dark colour to a window that has none", [] {
                                        given("a developer application without a window colour", [&] {
-                                           then("the view does not flash its toolkit's white between the bootstrap and the project's page", [&] {
-                                               check(windowReceivedByDeveloperApp({}).background == "#141821");
-                                           });
+                                           then("the view does not flash its toolkit's white between the bootstrap and the project's page",
+                                                [&] { check(windowReceivedByDeveloperApp({}).background == "#141821"); });
                                        });
                                        given("a developer application with a window colour", [&] {
-                                           then("the application's colour is kept", [&] {
-                                               check(windowReceivedByDeveloperApp({.window = {.background = "#ffffff"}}).background == "#ffffff");
-                                           });
+                                           then("the application's colour is kept",
+                                                [&] { check(windowReceivedByDeveloperApp({.window = {.background = "#ffffff"}}).background == "#ffffff"); });
                                        });
                                    }};
 
@@ -362,9 +335,7 @@ const Scenario windowBackground{"The window background is a CSS hexadecimal colo
                                     });
                                     given("a configuration with a background", [&] {
                                         const auto window = windowReceivedBy({.window = {.background = "#101c1d"}});
-                                        then("the frontend receives it unchanged", [&] {
-                                            check(window.background == "#101c1d");
-                                        });
+                                        then("the frontend receives it unchanged", [&] { check(window.background == "#101c1d"); });
                                     });
                                 }};
 
@@ -432,9 +403,7 @@ const Scenario frontendAccepts{"A frontend that accepts a view launch receives t
                                                check(firstLaunch.secret.size() == 64);
                                                check(firstLaunch.origin == "http://127.0.0.1:" + std::string(first.port()));
                                            });
-                                           then("every application has its own secret", [&] {
-                                               check(firstLaunch.secret != secondLaunch.secret);
-                                           });
+                                           then("every application has its own secret", [&] { check(firstLaunch.secret != secondLaunch.secret); });
                                        });
                                    });
                                }};
@@ -625,23 +594,15 @@ const Scenario startOpens{"start() opens the interface and returns to the host w
                                               check(LaunchRecorder::thread == std::this_thread::get_id());
                                               check(LaunchRecorder::url == "http://127.0.0.1:9002/page.html");
                                               std::unique_lock lock(state->mutex);
-                                              check(state->changed.wait_for(lock, coordinationTimeout, [&] {
-                                                  return state->running;
-                                              }));
+                                              check(state->changed.wait_for(lock, coordinationTimeout, [&] { return state->running; }));
                                               check(!state->stopped);
                                           });
-                                          andThen("the frontend has no window to close", [&] {
-                                              check(!app.requestClose());
-                                          });
+                                          andThen("the frontend has no window to close", [&] { check(!app.requestClose()); });
                                       });
                                       when("the launch fails", [&] {
                                           LaunchRecorder::fail = true;
                                           then("the server is stopped and joined before the error reaches the host", [&] {
-                                              requireThrows(
-                                                  [&] {
-                                                      app.start();
-                                                  },
-                                                  equals("no browser to launch"));
+                                              requireThrows([&] { app.start(); }, equals("no browser to launch"));
                                               std::lock_guard lock(state->mutex);
                                               check(state->stopped);
                                               check(state->exited);
@@ -662,12 +623,8 @@ const Scenario requestCloseEnds{"requestClose() ends show() from another thread"
                                         HostApp<HostFrontend<>> app;
                                         const auto              state = ContractIoContext::current;
                                         check(!app.requestClose());  // nothing is open yet
-                                        std::jthread caller([&] {
-                                            app.show();
-                                        });
-                                        requireEventually([&] {
-                                            return windowOpen(state);
-                                        });
+                                        std::jthread caller([&] { app.show(); });
+                                        requireEventually([&] { return windowOpen(state); });
                                         when("the host asks for the closure from its own thread", [&] {
                                             check(app.requestClose());
                                             caller.join();
@@ -695,9 +652,7 @@ const Scenario uIThreadRuns{"UIThread runs an application on its own thread whil
                                         check(port == "9002");
                                         check(ui.app().port() == "9002");
                                     });
-                                    requireEventually([&] {
-                                        return windowOpen(state);
-                                    });
+                                    requireEventually([&] { return windowOpen(state); });
                                     check(ui.running());
                                     check(!ui.waitFor(0ms));
                                     {
@@ -705,9 +660,7 @@ const Scenario uIThreadRuns{"UIThread runs an application on its own thread whil
                                         check(state->openThread == setupThread);
                                     }
                                     when("the host stops it", [&] {
-                                        requireNothrow([&] {
-                                            ui.stop();
-                                        });
+                                        requireNothrow([&] { ui.stop(); });
                                         then("the window closed, the server loop ended and nothing is left running", [&] {
                                             check(!ui.running());
                                             check(!ui.failure());
@@ -717,11 +670,7 @@ const Scenario uIThreadRuns{"UIThread runs an application on its own thread whil
                                             check(state->exited);
                                             check(!state->timedOut);
                                         });
-                                        andThen("stopping again does nothing", [&] {
-                                            requireNothrow([&] {
-                                                ui.stop();
-                                            });
-                                        });
+                                        andThen("stopping again does nothing", [&] { requireNothrow([&] { ui.stop(); }); });
                                     });
                                     when("the user closes the window", [&] {
                                         {
@@ -733,9 +682,7 @@ const Scenario uIThreadRuns{"UIThread runs an application on its own thread whil
                                             require(ui.waitFor(coordinationTimeout));
                                             check(!ui.running());
                                             check(ui.app().port() == "9002");
-                                            requireNothrow([&] {
-                                                ui.stop();
-                                            });
+                                            requireNothrow([&] { ui.stop(); });
                                         });
                                     });
                                 });
@@ -745,9 +692,7 @@ const Scenario uIThreadRuns{"UIThread runs an application on its own thread whil
                                     UIThread<HostApp<Late>> ui(WebFrontConfig{}, [](auto&) { });
                                     const auto              state = ContractIoContext::current;
                                     when("stop is called at once", [&] {
-                                        requireNothrow([&] {
-                                            ui.stop();
-                                        });
+                                        requireNothrow([&] { ui.stop(); });
                                         then("the request was repeated until the window existed, and the thread was joined", [&] {
                                             check(Late::refused >= 1);
                                             std::lock_guard lock(state->mutex);
@@ -762,23 +707,14 @@ const Scenario uIThreadReports{"UIThread reports start and opening failures to t
                                    given("a setup that throws", [&] {
                                        then("the constructor rethrows it on the host thread", [&] {
                                            using Hosted = UIThread<HostApp<HostFrontend<>>>;
-                                           requireThrows(
-                                               [&] {
-                                                   Hosted(WebFrontConfig{}, [](auto&) {
-                                                       throw std::runtime_error("setup failed");
-                                                   });
-                                               },
-                                               equals("setup failed"));
+                                           requireThrows([&] { Hosted(WebFrontConfig{}, [](auto&) { throw std::runtime_error("setup failed"); }); },
+                                                         equals("setup failed"));
                                        });
                                    });
                                    given("a frontend that cannot be initialized on that thread", [&] {
                                        then("the constructor rethrows the initialization error", [&] {
                                            using Hosted = UIThread<HostApp<UninitializableFrontend>>;
-                                           requireThrows(
-                                               [&] {
-                                                   Hosted(WebFrontConfig{}, [](auto&) { });
-                                               },
-                                               equals("no display"));
+                                           requireThrows([&] { Hosted(WebFrontConfig{}, [](auto&) { }); }, equals("no display"));
                                        });
                                    });
                                    given("a window that fails to open", [&] {
@@ -789,19 +725,9 @@ const Scenario uIThreadReports{"UIThread reports start and opening failures to t
                                            then("the failure is observable without throwing, then rethrown once by stop", [&] {
                                                check(!ui.running());
                                                require(ui.failure());
-                                               checkThrows(
-                                                   [&] {
-                                                       std::rethrow_exception(ui.failure());
-                                                   },
-                                                   equals("frontend failed before window creation"));
-                                               requireThrows(
-                                                   [&] {
-                                                       ui.stop();
-                                                   },
-                                                   equals("frontend failed before window creation"));
-                                               requireNothrow([&] {
-                                                   ui.stop();
-                                               });
+                                               checkThrows([&] { std::rethrow_exception(ui.failure()); }, equals("frontend failed before window creation"));
+                                               requireThrows([&] { ui.stop(); }, equals("frontend failed before window creation"));
+                                               requireNothrow([&] { ui.stop(); });
                                                std::lock_guard lock(state->mutex);
                                                check(state->stopped);
                                                check(state->exited);
@@ -819,22 +745,16 @@ const Scenario startCalled{"start() is called once and replaces show()", [] {
                                    LaunchRecorder::url.clear();
                                    when("start is called again", [&] {
                                        then("it is refused before any launch and the server keeps running", [&] {
-                                           requireThrows<std::logic_error>([&] {
-                                               app.start();
-                                           });
+                                           requireThrows<std::logic_error>([&] { app.start(); });
                                            check(LaunchRecorder::url.empty());
                                            std::unique_lock lock(state->mutex);
-                                           check(state->changed.wait_for(lock, coordinationTimeout, [&] {
-                                               return state->running;
-                                           }));
+                                           check(state->changed.wait_for(lock, coordinationTimeout, [&] { return state->running; }));
                                            check(!state->stopped);
                                        });
                                    });
                                    when("show is called", [&] {
                                        then("it is refused without opening or stopping anything", [&] {
-                                           requireThrows<std::logic_error>([&] {
-                                               app.show();
-                                           });
+                                           requireThrows<std::logic_error>([&] { app.show(); });
                                            std::lock_guard lock(state->mutex);
                                            check(!state->stopped);
                                        });
@@ -849,9 +769,7 @@ const Scenario startCalled{"start() is called once and replaces show()", [] {
                                    const auto    state = ContractIoContext::current;
                                    app.show();
                                    then("a later start is refused and leaves the server of show running", [&] {
-                                       requireThrows<std::logic_error>([&] {
-                                           app.start();
-                                       });
+                                       requireThrows<std::logic_error>([&] { app.start(); });
                                        check(LaunchRecorder::url.empty());
                                        std::lock_guard lock(state->mutex);
                                        check(!state->stopped);
@@ -868,43 +786,30 @@ const Scenario startCalled{"start() is called once and replaces show()", [] {
                                    const auto      state = ContractIoContext::current;
                                    {
                                        std::jthread host([&] {
-                                           if (waitUntil([&] {
-                                                   return windowOpen(state);
-                                               }))
+                                           if (waitUntil([&] { return windowOpen(state); }))
                                                while (!app.requestClose())
                                                    std::this_thread::yield();
                                        });
                                        app.show();
                                    }
                                    then("a later start is refused although no server thread is left to see (#567)", [&] {
-                                       requireThrows<std::logic_error>([&] {
-                                           app.start();
-                                       });
+                                       requireThrows<std::logic_error>([&] { app.start(); });
                                        check(LaunchRecorder::url.empty());
                                    });
                                });
                                given("a launch that failed", [&] {
                                    LaunchRecorder::fail = true;
                                    HostApp<LaunchRecorder> app;
-                                   requireThrows(
-                                       [&] {
-                                           app.start();
-                                       },
-                                       equals("no browser to launch"));
+                                   requireThrows([&] { app.start(); }, equals("no browser to launch"));
                                    LaunchRecorder::fail = false;
-                                   then("the server is stopped for good and a new attempt is refused, not served by a dead server", [&] {
-                                       requireThrows<std::logic_error>([&] {
-                                           app.start();
-                                       });
-                                   });
+                                   then("the server is stopped for good and a new attempt is refused, not served by a dead server",
+                                        [&] { requireThrows<std::logic_error>([&] { app.start(); }); });
                                });
                                given("a frontend whose launch takes the content policy", [&] {
                                    PolicyLaunchRecorder::receivedPolicy = false;
                                    HostApp<PolicyLaunchRecorder> app;
                                    app.start();
-                                   then("start gives it the application's policy", [&] {
-                                       check(PolicyLaunchRecorder::receivedPolicy);
-                                   });
+                                   then("start gives it the application's policy", [&] { check(PolicyLaunchRecorder::receivedPolicy); });
                                });
                            }};
 
@@ -917,9 +822,7 @@ const Scenario uIThreadWaits{"UIThread waits for a window that takes longer than
                                          {
                                              UIThread<HostApp<Slow>> ui(WebFrontConfig{}, [](auto&) { });
                                              state = ContractIoContext::current;
-                                             requireEventually([&] {
-                                                 return windowOpen(state);
-                                             });
+                                             requireEventually([&] { return windowOpen(state); });
                                          }  // an overflowing patience made this throw inside the destructor and terminate the process
                                          std::lock_guard lock(state->mutex);
                                          check(state->closeWindow);
@@ -934,14 +837,10 @@ const Scenario uIThreadJoins{"UIThread joins its thread when a close request thr
                                      using Flaky     = SlowCloseFrontend<3, true>;
                                      Flaky::requests = 0;
                                      UIThread<HostApp<Flaky>> ui(WebFrontConfig{}, [](auto&) { });
-                                     requireEventually([&] {
-                                         return windowOpen(ContractIoContext::current);
-                                     });
+                                     requireEventually([&] { return windowOpen(ContractIoContext::current); });
                                      when("the host stops the session", [&] {
                                          then("stop repeats the request until the window closes and joins", [&] {
-                                             requireNothrow([&] {
-                                                 ui.stop();
-                                             });
+                                             requireNothrow([&] { ui.stop(); });
                                              check(!ui.running());
                                              check(Flaky::requests >= 3);
                                          });
@@ -954,9 +853,7 @@ const Scenario uIThreadJoins{"UIThread joins its thread when a close request thr
                                          requireNothrow([&] {
                                              [&] {
                                                  UIThread<HostApp<Flaky>> ui(WebFrontConfig{}, [](auto&) { });
-                                                 requireEventually([&] {
-                                                     return windowOpen(ContractIoContext::current);
-                                                 });
+                                                 requireEventually([&] { return windowOpen(ContractIoContext::current); });
                                              }();
                                          });
                                      });
@@ -970,12 +867,8 @@ const Scenario applicationCloses{"An application closes only the window that it 
                                          Shared::hold     = false;
                                          HostApp<Shared> first;
                                          const auto      firstState = ContractIoContext::current;
-                                         std::jthread    firstShow([&] {
-                                             first.show();
-                                         });
-                                         requireEventually([&] {
-                                             return windowOpen(firstState);
-                                         });
+                                         std::jthread    firstShow([&] { first.show(); });
+                                         requireEventually([&] { return windowOpen(firstState); });
                                          HostApp<Shared> second;  // shows nothing
                                          when("the second asks to close", [&] {
                                              then("nothing reaches the frontend: the window is the first application's (#567)", [&] {
@@ -1003,12 +896,8 @@ const Scenario applicationCloses{"An application closes only the window that it 
                                          Shared::hold     = false;
                                          HostApp<Shared> first;
                                          const auto      firstState = ContractIoContext::current;
-                                         std::jthread    firstShow([&] {
-                                             first.show();
-                                         });
-                                         requireEventually([&] {
-                                             return windowOpen(firstState);
-                                         });
+                                         std::jthread    firstShow([&] { first.show(); });
+                                         requireEventually([&] { return windowOpen(firstState); });
                                          const HoldGuard<Shared>   held;  // the second open() would wait before it is refused
                                          HostApp<Shared>           second;
                                          const auto                secondState = ContractIoContext::current;
@@ -1053,17 +942,11 @@ const Scenario showCannot{"A show() that cannot own the session is refused befor
                                   Shared::hold     = false;
                                   HostApp<Shared> first;
                                   const auto      firstState = ContractIoContext::current;
-                                  std::jthread    firstShow([&] {
-                                      first.show();
-                                  });
-                                  requireEventually([&] {
-                                      return windowOpen(firstState);
-                                  });
+                                  std::jthread    firstShow([&] { first.show(); });
+                                  requireEventually([&] { return windowOpen(firstState); });
                                   HostApp<Shared> second;
                                   then("the second show() is refused and its close request reaches nothing (#567)", [&] {
-                                      requireThrows<std::logic_error>([&] {
-                                          second.show();
-                                      });
+                                      requireThrows<std::logic_error>([&] { second.show(); });
                                       check(!second.requestClose());
                                       check(Shared::requests == 0);
                                   });
@@ -1090,20 +973,14 @@ const Scenario showCannot{"A show() that cannot own the session is refused befor
                                       ContractIoContext::current = firstState;  // back to the first's state, which its open() is about to read
                                       hookDone                   = true;
                                   };
-                                  std::jthread firstShow([&] {
-                                      first.show();
-                                  });
-                                  requireEventually([&] {
-                                      return hookDone.load();
-                                  });
+                                  std::jthread firstShow([&] { first.show(); });
+                                  requireEventually([&] { return hookDone.load(); });
                                   Shared::insideOpen = nullptr;
                                   then("it is refused, cannot close the first's window, and the first can close its own (#567)", [&] {
                                       check(refused);
                                       check(!second.requestClose());
                                       check(Shared::requests == 0);
-                                      requireEventually([&] {
-                                          return windowOpen(firstState);
-                                      });
+                                      requireEventually([&] { return windowOpen(firstState); });
                                       check(first.requestClose());
                                       check(Shared::requests == 1);
                                   });
@@ -1119,17 +996,11 @@ const Scenario showCannot{"A show() that cannot own the session is refused befor
                                   Shared::insideOpen = nullptr;
                                   HostApp<Shared> first;
                                   const auto      firstState = ContractIoContext::current;
-                                  std::jthread    firstShow([&] {
-                                      first.show();
-                                  });
-                                  requireEventually([&] {
-                                      return windowOpen(firstState);
-                                  });
+                                  std::jthread    firstShow([&] { first.show(); });
+                                  requireEventually([&] { return windowOpen(firstState); });
                                   {
                                       HostApp<Shared> refused;  // a refused application is finished: its server was stopped with the refusal
-                                      requireThrows<std::logic_error>([&] {
-                                          refused.show();
-                                      });
+                                      requireThrows<std::logic_error>([&] { refused.show(); });
                                   }
                                   {
                                       std::lock_guard lock(firstState->mutex);
@@ -1139,16 +1010,10 @@ const Scenario showCannot{"A show() that cannot own the session is refused befor
                                   firstShow.join();
                                   HostApp<Shared> second;  // the next attempt, as a UIThread makes it: a new application
                                   const auto      secondState = ContractIoContext::current;
-                                  std::jthread    secondShow([&] {
-                                      second.show();
-                                  });
-                                  requireEventually([&] {
-                                      return windowOpen(secondState);
-                                  });
+                                  std::jthread    secondShow([&] { second.show(); });
+                                  requireEventually([&] { return windowOpen(secondState); });
                                   then("it owns its window and the host can close it, instead of a window nobody can close (#567)", [&] {
-                                      checkEventually([&] {
-                                          return second.requestClose();
-                                      });
+                                      checkEventually([&] { return second.requestClose(); });
                                       check(Shared::requests >= 1);
                                   });
                                   std::lock_guard lock(secondState->mutex);
@@ -1163,12 +1028,8 @@ const Scenario showCannot{"A show() that cannot own the session is refused befor
                                   Shared::insideOpen = nullptr;
                                   HostApp<Shared> first;
                                   const auto      firstState = ContractIoContext::current;
-                                  std::jthread    firstShow([&] {
-                                      first.show();
-                                  });
-                                  requireEventually([&] {
-                                      return windowOpen(firstState);
-                                  });
+                                  std::jthread    firstShow([&] { first.show(); });
+                                  requireEventually([&] { return windowOpen(firstState); });
                                   std::optional<HoldGuard<Shared>> held{std::in_place};
                                   HostApp<Shared>                  second;
                                   const auto                       secondState = ContractIoContext::current;
@@ -1182,9 +1043,7 @@ const Scenario showCannot{"A show() that cannot own the session is refused befor
                                   });
                                   const ReleaseHold<Shared>        release;
                                   // Refused at once, or (without the ownership rule) held in front of the frontend.
-                                  requireEventually([&] {
-                                      return refused.load() || Shared::waiting == 1;
-                                  });
+                                  requireEventually([&] { return refused.load() || Shared::waiting == 1; });
                                   {
                                       std::lock_guard lock(firstState->mutex);
                                       firstState->closeWindow = true;
@@ -1198,9 +1057,7 @@ const Scenario showCannot{"A show() that cannot own the session is refused befor
                                       secondState->changed.notify_all();
                                   }
                                   secondShow.join();
-                                  then("it never opens a window that the host could not close (#567)", [&] {
-                                      check(refused);
-                                  });
+                                  then("it never opens a window that the host could not close (#567)", [&] { check(refused); });
                               });
                           }};
 
@@ -1245,23 +1102,15 @@ const Scenario secondShowSame{"A second show() on the same application leaves th
                                       HostApp<Shared> app;
                                       const auto      state = ContractIoContext::current;
                                       when("show() is called again from another thread", [&] {
-                                          std::jthread show([&] {
-                                              app.show();
-                                          });
-                                          requireEventually([&] {
-                                              return windowOpen(state);
-                                          });
+                                          std::jthread show([&] { app.show(); });
+                                          requireEventually([&] { return windowOpen(state); });
                                           then("it is refused and the server keeps running, with its window still closable (#567)", [&] {
-                                              requireThrows<std::logic_error>([&] {
-                                                  app.show();
-                                              });
+                                              requireThrows<std::logic_error>([&] { app.show(); });
                                               {
                                                   std::lock_guard lock(state->mutex);
                                                   check(!state->stopped);
                                               }
-                                              checkEventually([&] {
-                                                  return app.requestClose();
-                                              });
+                                              checkEventually([&] { return app.requestClose(); });
                                           });
                                           std::lock_guard lock(state->mutex);
                                           state->closeWindow = true;
@@ -1283,22 +1132,14 @@ const Scenario secondShowSame{"A second show() on the same application leaves th
                                               }
                                               hookDone = true;
                                           };
-                                          std::jthread show([&] {
-                                              app.show();
-                                          });
-                                          requireEventually([&] {
-                                              return hookDone.load();
-                                          });
+                                          std::jthread show([&] { app.show(); });
+                                          requireEventually([&] { return hookDone.load(); });
                                           Shared::insideOpen = nullptr;
                                           then("the nested call is refused without stopping the server of the first (#567)", [&] {
                                               check(refused);
                                               check(!stoppedByRefusal);
-                                              requireEventually([&] {
-                                                  return windowOpen(state);
-                                              });
-                                              checkEventually([&] {
-                                                  return app.requestClose();
-                                              });
+                                              requireEventually([&] { return windowOpen(state); });
+                                              checkEventually([&] { return app.requestClose(); });
                                           });
                                           std::lock_guard lock(state->mutex);
                                           state->closeWindow = true;
@@ -1312,16 +1153,10 @@ const Scenario frontendOffers{"A frontend that offers only the close request wit
                                       SessionOnlyFrontend::requests = 0;
                                       HostApp<SessionOnlyFrontend> app;
                                       const auto                   state = ContractIoContext::current;
-                                      std::jthread                 show([&] {
-                                          app.show();
-                                      });
-                                      requireEventually([&] {
-                                          return windowOpen(state);
-                                      });
+                                      std::jthread                 show([&] { app.show(); });
+                                      requireEventually([&] { return windowOpen(state); });
                                       then("requestClose() reaches it with the session of its show() (#567)", [&] {
-                                          checkEventually([&] {
-                                              return app.requestClose();
-                                          });
+                                          checkEventually([&] { return app.requestClose(); });
                                           check(SessionOnlyFrontend::requests == 1);
                                       });
                                       std::lock_guard lock(state->mutex);
@@ -1336,15 +1171,10 @@ const Scenario nativeOrBrowserFrontendForwards{"NativeOrBrowserFrontend forwards
                                                        HostApp<Either> app;
                                                        const auto      state = ContractIoContext::current;
                                                        check(!Either::publishesUIExecutor());
-                                                       std::jthread show([&] {
-                                                           app.show();
-                                                       });
-                                                       requireEventually([&] {
-                                                           return windowOpen(state);
-                                                       });
-                                                       then("the empty executor is not taken for a session that is not there (#567)", [&] {
-                                                           check(app.requestClose());
-                                                       });
+                                                       std::jthread show([&] { app.show(); });
+                                                       requireEventually([&] { return windowOpen(state); });
+                                                       then("the empty executor is not taken for a session that is not there (#567)",
+                                                            [&] { check(app.requestClose()); });
                                                    });
                                                }};
 
@@ -1394,20 +1224,14 @@ const Scenario secondaryOwnership{"Only the owner can operate secondary windows"
                                               ContractIoContext::current = state;
                                               done                       = true;
                                           };
-                                          std::jthread showing([&] {
-                                              owner.show();
-                                          });
-                                          requireEventually([&] {
-                                              return done.load();
-                                          });
+                                          std::jthread showing([&] { owner.show(); });
+                                          requireEventually([&] { return done.load(); });
                                           then("only the owning application reaches the frontend", [&] {
                                               check(success);
                                               check(Shared::opened == 1);
                                               check(Shared::closed == 1);
                                           });
-                                          requireEventually([&] {
-                                              return windowOpen(state);
-                                          });
+                                          requireEventually([&] { return windowOpen(state); });
                                           {
                                               std::lock_guard lock(state->mutex);
                                               state->closeWindow = true;
@@ -1429,12 +1253,8 @@ const Scenario secondaryStaleSession{"A secondary window is never opened in a se
                                                    HostApp<Shared> later;
                                                    const auto      laterState = ContractIoContext::current;
                                                    ContractIoContext::current = ownerState;
-                                                   std::jthread ownerShow([&] {
-                                                       owner.show();
-                                                   });
-                                                   requireEventually([&] {
-                                                       return windowOpen(ownerState);
-                                                   });
+                                                   std::jthread ownerShow([&] { owner.show(); });
+                                                   requireEventually([&] { return windowOpen(ownerState); });
                                                    std::jthread laterShow;
                                                    Shared::beforeExecutor = [&] {
                                                        {
@@ -1444,12 +1264,8 @@ const Scenario secondaryStaleSession{"A secondary window is never opened in a se
                                                        }
                                                        ownerShow.join();
                                                        ContractIoContext::current = laterState;
-                                                       laterShow                  = std::jthread([&] {
-                                                           later.show();
-                                                       });
-                                                       requireEventually([&] {
-                                                           return windowOpen(laterState);
-                                                       });
+                                                       laterShow                  = std::jthread([&] { later.show(); });
+                                                       requireEventually([&] { return windowOpen(laterState); });
                                                    };
                                                    bool refused = false;
                                                    try {
@@ -1504,9 +1320,7 @@ struct NotReadyFrontend : ContractFrontend<frontend::Action::closeServerAfterOpe
         for (;;) {
             host.drain();
             std::unique_lock lock(state->mutex);
-            if (state->changed.wait_for(lock, std::chrono::milliseconds(1), [&] {
-                    return state->closeWindow;
-                }))
+            if (state->changed.wait_for(lock, std::chrono::milliseconds(1), [&] { return state->closeWindow; }))
                 return;
         }
     }
@@ -1557,13 +1371,9 @@ const Scenario secondaryWaitsForFirstWindow{"A second window requested while the
                                                             Frontend::insideOpen = nullptr;
                                                         }
                                                     };
-                                                    std::jthread showing([&] {
-                                                        app.show();
-                                                    });
+                                                    std::jthread showing([&] { app.show(); });
                                                     CloseWindow  close{state};
-                                                    requireEventually([&] {
-                                                        return windowOpen(state);
-                                                    });
+                                                    requireEventually([&] { return windowOpen(state); });
                                                     when("another thread asks for a second window", [&] {
                                                         app.openSecondaryWindow("one.html");
                                                         then("the call tries again until the window opens; the interface thread, which cannot wait, is refused",
@@ -1582,20 +1392,12 @@ const Scenario secondWindowRefused{"A frontend without a second window refuses o
                                            HostApp<HostFrontend<>> app;
                                            static_assert(!HostApp<HostFrontend<>>::supportsSecondaryWindow);
                                            then("the call is refused before and while a window is open, and no close request finds a window", [&] {
-                                               requireThrows<std::logic_error>([&] {
-                                                   app.openSecondaryWindow("other.html");
-                                               });
+                                               requireThrows<std::logic_error>([&] { app.openSecondaryWindow("other.html"); });
                                                check(!app.requestClose("other.html"));
                                                const auto   state = ContractIoContext::current;
-                                               std::jthread show([&] {
-                                                   app.show();
-                                               });
-                                               requireEventually([&] {
-                                                   return windowOpen(state);
-                                               });
-                                               requireThrows<std::logic_error>([&] {
-                                                   app.openSecondaryWindow("other.html");
-                                               });
+                                               std::jthread show([&] { app.show(); });
+                                               requireEventually([&] { return windowOpen(state); });
+                                               requireThrows<std::logic_error>([&] { app.openSecondaryWindow("other.html"); });
                                                check(!app.requestClose("other.html"));
                                                check(app.requestClose());
                                            });
@@ -1604,9 +1406,7 @@ const Scenario secondWindowRefused{"A frontend without a second window refuses o
                                            using Either = frontend::NativeOrBrowserFrontendFor<HostFrontend<>, DeafFrontend>;
                                            // It does not claim a capacity its native frontend lacks (#646).
                                            static_assert(!HostApp<Either>::supportsSecondaryWindow);
-                                           then("the application reports that it cannot show one", [&] {
-                                               check(!HostApp<Either>::canShowSecondaryWindow());
-                                           });
+                                           then("the application reports that it cannot show one", [&] { check(!HostApp<Either>::canShowSecondaryWindow()); });
                                        });
                                    }};
 
@@ -1634,9 +1434,8 @@ const Scenario secondaryAvailability{
                 check(HostApp<Native>::canShowSecondaryWindow());
                 check(!Fallback::usesNativeWindow());
                 check(!HostApp<Fallback>::canShowSecondaryWindow());
-                requireThrows<std::logic_error>([&] {
-                    Fallback::openSecondaryWindow("127.0.0.1", "9002", "other.html", ContentPolicy{}, WindowOptions{}, ViewLaunch{});
-                });
+                requireThrows<std::logic_error>(
+                    [&] { Fallback::openSecondaryWindow("127.0.0.1", "9002", "other.html", ContentPolicy{}, WindowOptions{}, ViewLaunch{}); });
                 check(!Fallback::closeSecondaryWindow("other.html"));
                 // The control of a secondary window is the native frontend's, and none once it fell back.
                 check(Native::windowControl("other.html").get().error() == frontend::WindowFailure::notOpen);
@@ -1655,14 +1454,10 @@ const Scenario uIThreadStop{"UIThread::stop reports a window that does not close
                                 given("a window that ignores close requests", [&] {
                                     UIThread<HostApp<DeafFrontend>> ui(WebFrontConfig{}, [](auto&) { });
                                     const auto                      state = ContractIoContext::current;
-                                    requireEventually([&] {
-                                        return windowOpen(state);
-                                    });
+                                    requireEventually([&] { return windowOpen(state); });
                                     when("the host stops it with a bounded patience", [&] {
                                         then("stop throws, and the session is still running and usable", [&] {
-                                            requireThrows<UIThreadStalled>([&] {
-                                                ui.stop(20ms);
-                                            });
+                                            requireThrows<UIThreadStalled>([&] { ui.stop(20ms); });
                                             check(ui.running());
                                             check(ui.app().port() == "9002");
                                         });
@@ -1673,9 +1468,7 @@ const Scenario uIThreadStop{"UIThread::stop reports a window that does not close
                                         state->closeWindow = true;
                                         state->changed.notify_all();
                                     }
-                                    requireNothrow([&] {
-                                        ui.stop();
-                                    });
+                                    requireNothrow([&] { ui.stop(); });
                                 });
                             }};
 
@@ -1686,9 +1479,7 @@ const Scenario closeRequest{"A close request made for one session never closes t
                                     int                        firstWindow  = 0;
                                     int                        secondWindow = 0;
                                     int                        closed       = 0;
-                                    const auto                 close        = [&](const frontend::NativeWindowHandle& window) {
-                                        closed = *static_cast<int*>(window.pointer) + 1;
-                                    };
+                                    const auto close = [&](const frontend::NativeWindowHandle& window) { closed = *static_cast<int*>(window.pointer) + 1; };
                                     host.attach([] { });
                                     const auto first = host.executor().session();
                                     require(first);
@@ -1706,16 +1497,12 @@ const Scenario closeRequest{"A close request made for one session never closes t
                                     when("the request names the first session", [&] {
                                         require(frontend::detail::requestWindowClose(host.executor(), windowHost.window(), close, first));
                                         host.drain();
-                                        then("the second session's window stays open", [&] {
-                                            check(closed == 0);
-                                        });
+                                        then("the second session's window stays open", [&] { check(closed == 0); });
                                     });
                                     when("the request names the session that runs", [&] {
                                         require(frontend::detail::requestWindowClose(host.executor(), windowHost.window(), close, second));
                                         host.drain();
-                                        then("its window is closed", [&] {
-                                            check(closed == 1);
-                                        });
+                                        then("its window is closed", [&] { check(closed == 1); });
                                     });
                                     host.close();
                                 });
@@ -1731,9 +1518,7 @@ const Scenario systemBrowserLoop{"The system browser's loop ignores a close requ
                                          {
                                              std::jthread client([&] {
                                                  const auto executor = Browser::uiExecutor();
-                                                 (void)waitUntil([&] {
-                                                     return executor.available();
-                                                 });
+                                                 (void)waitUntil([&] { return executor.available(); });
                                                  stale = executor.session();
                                                  Browser::requestStop();
                                              });
@@ -1745,14 +1530,10 @@ const Scenario systemBrowserLoop{"The system browser's loop ignores a close requ
                                              bool         ownAccepted   = false;
                                              std::jthread client([&] {
                                                  const auto executor = Browser::uiExecutor();
-                                                 (void)waitUntil([&] {
-                                                     return executor.available();
-                                                 });
+                                                 (void)waitUntil([&] { return executor.available(); });
                                                  const auto own = executor.session();
                                                  staleAccepted  = Browser::requestClose(stale);
-                                                 ownAccepted    = waitUntil([&] {
-                                                     return Browser::requestClose(own);
-                                                 });
+                                                 ownAccepted    = waitUntil([&] { return Browser::requestClose(own); });
                                                  if (!ownAccepted)
                                                      Browser::requestStop();
                                              });
@@ -1833,9 +1614,7 @@ const Scenario systemBrowserLoopUp{"The system browser's loop is up while its op
                                                std::atomic<bool> closed{false};
                                                std::jthread      host([&] {
                                                    // The host's own thread: the loop must be there to receive the request well before the opener ends.
-                                                   closed = waitUntil([] {
-                                                       return Browser::requestClose(Browser::uiExecutor().session());
-                                                   });
+                                                   closed = waitUntil([] { return Browser::requestClose(Browser::uiExecutor().session()); });
                                                    if (!closed)
                                                        Browser::requestStop();
                                                });
@@ -1843,18 +1622,15 @@ const Scenario systemBrowserLoopUp{"The system browser's loop is up while its op
                                                Browser::open("9002", "index.html");
                                                const auto elapsed = std::chrono::steady_clock::now() - start;
                                                host.join();
-                                               const bool openerStarted = waitUntil([&] {
-                                                   return fs::exists(directory / "xdg-open.started") || fs::exists(directory / "open.started");
-                                               });
+                                               const bool openerStarted = waitUntil(
+                                                   [&] { return fs::exists(directory / "xdg-open.started") || fs::exists(directory / "open.started"); });
                                                ::setenv("PATH", saved.c_str(), 1);
                                                fs::remove_all(directory);
                                                then("the loop ran and ended at the request, not after the opener (#567)", [&] {
                                                    check(closed);
                                                    check(elapsed < 2500ms);
                                                });
-                                               then("the replaced opener ran, not a browser of the machine (#628)", [&] {
-                                                   check(openerStarted);
-                                               });
+                                               then("the replaced opener ran, not a browser of the machine (#628)", [&] { check(openerStarted); });
                                            }
                                        });
                                    }};
@@ -1874,9 +1650,7 @@ const Scenario systemBrowserOpener{"The system browser opener is started without
                                                check(std::chrono::steady_clock::now() - start < 1s);
                                                std::unique_lock lock(mutex);
                                                check(!status.has_value());
-                                               require(ended.wait_for(lock, 10s, [&] {
-                                                   return status.has_value();
-                                               }));
+                                               require(ended.wait_for(lock, 10s, [&] { return status.has_value(); }));
                                                check(*status == 0);
                                            });
                                        });
@@ -1891,9 +1665,7 @@ const Scenario systemBrowserOpener{"The system browser opener is started without
                                            });
                                            then("the status is reported, not thrown", [&] {
                                                std::unique_lock lock(mutex);
-                                               require(ended.wait_for(lock, 10s, [&] {
-                                                   return status.has_value();
-                                               }));
+                                               require(ended.wait_for(lock, 10s, [&] { return status.has_value(); }));
                                                check(WIFEXITED(*status));
                                                check(WEXITSTATUS(*status) == 3);
                                            });
@@ -1909,9 +1681,7 @@ const Scenario windowCloseScenario{"A window close request is always released by
                                            const auto                 request  = [&] {
                                                return frontend::detail::requestWindowClose(host.executor(),
                                                                                            windowHost.window(),
-                                                                                           [resource](const frontend::NativeWindowHandle&) {
-                                                                                               ++*resource;
-                                                                                           });
+                                                                                           [resource](const frontend::NativeWindowHandle&) { ++*resource; });
                                            };
                                            when("no loop is attached", [&] {
                                                then("the request is refused and nothing is kept", [&] {

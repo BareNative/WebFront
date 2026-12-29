@@ -20,18 +20,7 @@ void declare(webfront::WebFront& app) {
 #elif defined(REJECT_UI_TOOL)
     app.mcpTool("tool", [](webfront::UI) { }, exposed);
 #else
-    app.cppFunction(
-        "tool",
-        [] {
-            return 1;
-        },
-        webfront::callers::anyone,
-        exposed);
-    app.mcpTool(
-        "other",
-        [](const webfront::mcp::Call& call) {
-            return call.tool;
-        },
-        exposed);
+    app.cppFunction("tool", [] { return 1; }, webfront::callers::anyone, exposed);
+    app.mcpTool("other", [](const webfront::mcp::Call& call) { return call.tool; }, exposed);
 #endif
 }

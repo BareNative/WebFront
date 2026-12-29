@@ -70,9 +70,7 @@ public:
         {
             std::unique_lock lock{mutex};
             ++entered;
-            wake.wait_for(lock, 30s, [&] {
-                return released;
-            });
+            wake.wait_for(lock, 30s, [&] { return released; });
         }
         done();
     }
@@ -260,9 +258,7 @@ const Scenario engineOutlivesItsSurface{"The engine keeps its lease until the GP
                                             given("a presenter on a presentable surface whose frames the GPU does not finish", [&] {
                                                 const auto generation = container->present();
                                                 require(generation.has_value());
-                                                requireEventually([&] {
-                                                    return engine.onGpu() == 2;
-                                                });
+                                                requireEventually([&] { return engine.onGpu() == 2; });
                                                 then("it holds at most two frames and so two borrows of the surface, which is not released", [&] {
                                                     std::this_thread::sleep_for(30ms);
                                                     checkEqual(engine.onGpu(), std::size_t{2});
@@ -297,9 +293,7 @@ const Scenario engineOutlivesItsSurface{"The engine keeps its lease until the GP
                                                     check(session->awaitIdle(2s).value() == IdleStatus::idle);
                                                     const auto again = container->present();
                                                     require(again.has_value());
-                                                    requireEventually([&] {
-                                                        return engine.onGpu() == 2;
-                                                    });
+                                                    requireEventually([&] { return engine.onGpu() == 2; });
                                                     check(presenter.telemetry().generation == static_cast<std::uint32_t>(*again));
                                                     check(engine.submissions().size() == 4 && engine.submissions().back().targeted);
                                                     require(container->close());
@@ -331,9 +325,7 @@ const Scenario engineSleepsWithoutSurface{"With no presentable surface the engin
                                                   });
                                                   then("a surface starts the frames, a suspension stops them, and the resume starts them again", [&] {
                                                       require(container->present().has_value());
-                                                      requireEventually([&] {
-                                                          return presenter.telemetry().completed > 3;
-                                                      });
+                                                      requireEventually([&] { return presenter.telemetry().completed > 3; });
                                                       require(container->suspend());
                                                       loop.runUntilIdle();
                                                       std::this_thread::sleep_for(30ms);
@@ -342,29 +334,21 @@ const Scenario engineSleepsWithoutSurface{"With no presentable surface the engin
                                                       checkEqual(engine.submissions().size(), frozen);
                                                       require(container->resume());
                                                       loop.runUntilIdle();
-                                                      requireEventually([&] {
-                                                          return engine.submissions().size() > frozen + 2;
-                                                      });
+                                                      requireEventually([&] { return engine.submissions().size() > frozen + 2; });
                                                   });
                                                   then("pausing freezes the animation but not the presentation", [&] {
                                                       require(container->present().has_value());
-                                                      requireEventually([&] {
-                                                          return presenter.telemetry().completed > 3;
-                                                      });
+                                                      requireEventually([&] { return presenter.telemetry().completed > 3; });
                                                       require(controls.post(SetPaused{true}).has_value());
                                                       std::this_thread::sleep_for(20ms);
                                                       const auto count = engine.submissions().size();
-                                                      requireEventually([&] {
-                                                          return engine.submissions().size() > count + 3;
-                                                      });
+                                                      requireEventually([&] { return engine.submissions().size() > count + 3; });
                                                       const auto frames = engine.submissions();
                                                       check(frames.back().tick == frames[frames.size() - 2].tick);
                                                   });
                                                   then("the window closing ends the thread and frees the surface", [&] {
                                                       require(container->present().has_value());
-                                                      requireEventually([&] {
-                                                          return presenter.telemetry().completed > 3;
-                                                      });
+                                                      requireEventually([&] { return presenter.telemetry().completed > 3; });
                                                       require(container->close());
                                                       loop.runUntilIdle();
                                                       check(presenter.stop(5s));
@@ -391,9 +375,7 @@ const Scenario engineAdvancesWithoutThePage{"The engine advances whether or not 
                                                 presenter.start();
                                                 given("a presenter whose telemetry goes to a page that never replies", [&] {
                                                     require(container->present().has_value());
-                                                    requireEventually([&] {
-                                                        return presenter.telemetry().completed >= 200;
-                                                    });
+                                                    requireEventually([&] { return presenter.telemetry().completed >= 200; });
                                                     then("the frames far outnumber what was published", [&] {
                                                         check(published.load() > 0);
                                                         check(published.load() < presenter.telemetry().completed);
@@ -412,9 +394,7 @@ const Scenario replacedViewIsRefused{"A command of a view that was replaced is r
                                          require(session.has_value());
                                          Controls          controls;
                                          std::vector<Mode> layouts;
-                                         SceneCommands     commands{*session, controls, [&](Mode mode) {
-                                                                    layouts.push_back(mode);
-                                                                    }};
+                                         SceneCommands     commands{*session, controls, [&](Mode mode) { layouts.push_back(mode); }};
                                          const auto        firstView = connectionOf(*proofs, *container);
                                          given("the first view of the session", [&] {
                                              then("its command is checked at once and carried out on the interface thread", [&] {
@@ -491,9 +471,7 @@ const Scenario engineThatBlocksDoesNotHoldTheClose{"Stopping interrupts a submis
                                                        presenter.start();
                                                        given("a frame blocked in the engine, as in a swapchain that never returns", [&] {
                                                            require(container->present().has_value());
-                                                           requireEventually([&] {
-                                                               return engine.inside() == 1;
-                                                           });
+                                                           requireEventually([&] { return engine.inside() == 1; });
                                                            then("stop() returns well before the engine's own delay and the surface is released", [&] {
                                                                const auto started = std::chrono::steady_clock::now();
                                                                check(presenter.stop(5s));
@@ -521,9 +499,7 @@ const Scenario surfaceRevokedWhileFrameIsPrepared{"A surface revoked while the f
                                                           std::unique_lock lock{gate};
                                                           reached = true;
                                                           opened.notify_all();
-                                                          opened.wait_for(lock, 10s, [&] {
-                                                              return proceed;
-                                                          });
+                                                          opened.wait_for(lock, 10s, [&] { return proceed; });
                                                       };
                                                       Presenter presenter{session->surface(), engine, controls, settings};
                                                       presenter.start();
@@ -532,9 +508,7 @@ const Scenario surfaceRevokedWhileFrameIsPrepared{"A surface revoked while the f
                                                           require(generation.has_value());
                                                           {
                                                               std::unique_lock lock{gate};
-                                                              require(opened.wait_for(lock, 10s, [&] {
-                                                                  return reached;
-                                                              }));
+                                                              require(opened.wait_for(lock, 10s, [&] { return reached; }));
                                                           }
                                                           require(container->loseSurface(*generation));
                                                           loop.runUntilIdle();
@@ -544,9 +518,7 @@ const Scenario surfaceRevokedWhileFrameIsPrepared{"A surface revoked while the f
                                                           }
                                                           opened.notify_all();
                                                           then("nothing is submitted, the drop is counted and the surface is released", [&] {
-                                                              requireEventually([&] {
-                                                                  return presenter.telemetry().droppedOnLoss >= 1;
-                                                              });
+                                                              requireEventually([&] { return presenter.telemetry().droppedOnLoss >= 1; });
                                                               checkEqual(engine.submissions().size(), std::size_t{0});
                                                               check(presenter.stop(5s));
                                                               check(session->awaitIdle(2s).value() == IdleStatus::idle);
@@ -597,9 +569,7 @@ struct RecordingUI {
     };
     std::shared_ptr<Calls> calls = std::make_shared<Calls>();
     auto                   jsFunction(const char*) const {
-        return [calls = calls](auto&&...) {
-            ++calls->sent;
-        };
+        return [calls = calls](auto&&...) { ++calls->sent; };
     }
 };
 struct RecordingApp {
@@ -615,9 +585,7 @@ const Scenario telemetryStopsForAViewThatIsNotCurrent{"The telemetry goes to the
                                                                   TelemetryHub<RecordingApp> hub;
                                                                   RecordingUI                page;
                                                                   bool                       current = true;
-                                                                  hub.attach(page, [&] {
-                                                                      return current;
-                                                                  });
+                                                                  hub.attach(page, [&] { return current; });
                                                                   hub.publisher()(Telemetry{});
                                                                   checkEqual(page.calls->sent.load(), 1);
                                                                   current = false;
@@ -657,9 +625,7 @@ const Scenario interruptionIsLatched{"An interruption before a submission makes 
                                                  engine.interrupt();
                                                  const auto started = std::chrono::steady_clock::now();
                                                  bool       done    = false;
-                                                 engine.submit(Frame{}, nullptr, [&] {
-                                                     done = true;
-                                                 });
+                                                 engine.submit(Frame{}, nullptr, [&] { done = true; });
                                                  check(done);
                                                  check(std::chrono::steady_clock::now() - started < 2s);
                                              });
@@ -686,9 +652,7 @@ const Scenario runOfARealStage{"A measured run keeps what happened in its window
                                    };
                                    given("a window from 100 to 400", [&] {
                                        const auto frames = runFrames(samples, 100, 400);
-                                       const auto at     = [](const auto& frame, measure::Stage stage) {
-                                           return frame.at[static_cast<std::size_t>(stage)];
-                                       };
+                                       const auto at     = [](const auto& frame, measure::Stage stage) { return frame.at[static_cast<std::size_t>(stage)]; };
                                        then("only the frames made in it are kept, in order, with the stamps that fall in it", [&] {
                                            require(frames.size() == 3U);
                                            check(frames[0].sequence == 2U);

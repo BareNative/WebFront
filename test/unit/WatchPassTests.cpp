@@ -300,22 +300,11 @@ const Scenario watchPassInterrupted{
             changeUpTo(3000);
             const auto pass   = startPass();
             const auto memory = bench.memory(id);
-            checkEqual(codeOf([&] {
-                           return bench.write(id, revisionOf(pass), "/#2999", "2999", "not a number");
-                       }),
-                       std::string{code::parse});
-            checkEqual(codeOf([&] {
-                           return bench.write(id, revisionOf(pass), "", "", "1");
-                       }),
-                       std::string{code::readOnly});
-            checkEqual(codeOf([&] {
-                           return bench.write(id, revisionOf(pass), "/#2999", "2999", std::string(bench.limits.maxWriteTextBytes + 1, '1'));
-                       }),
+            checkEqual(codeOf([&] { return bench.write(id, revisionOf(pass), "/#2999", "2999", "not a number"); }), std::string{code::parse});
+            checkEqual(codeOf([&] { return bench.write(id, revisionOf(pass), "", "", "1"); }), std::string{code::readOnly});
+            checkEqual(codeOf([&] { return bench.write(id, revisionOf(pass), "/#2999", "2999", std::string(bench.limits.maxWriteTextBytes + 1, '1')); }),
                        std::string{code::tooLarge});
-            checkEqual(codeOf([&] {
-                           return bench.write(id, revisionOf(loaded), "/#2999", "2999", "1");
-                       }),
-                       std::string{code::stale});
+            checkEqual(codeOf([&] { return bench.write(id, revisionOf(loaded), "/#2999", "2999", "1"); }), std::string{code::stale});
             require(memory->passing());
             requireEqual(static_cast<double>(memory->revision()), revisionOf(pass));
             requireEqual(values[2999], 12'999);
@@ -326,89 +315,77 @@ const Scenario watchPassInterrupted{
         });
     }};
 
-const Scenario watchStaleRevisions{"A revision that is not the memory's has one contract, checked before any effect (ADR-027, section 3, \"Révision périmée\")",
-                                   {"inspector"},
-                                   [] {
-                                       Bench            bench;
-                                       std::vector<int> values(50, 1);
-                                       const auto       id     = bench.watch("values", visiting(values));
-                                       const auto       opened = bench.open(id);
-                                       const auto       memory = bench.memory(id);
-                                       for (auto& value : values)
-                                           value = 2;
-                                       const auto pass = bench.changes(id, revisionOf(opened), 0, 10);
-                                       require(memory->passing());
-                                       const auto resynchronized = [&](const Page& page) {
-                                           require(resyncOf(page) && nodesOf(page).empty());
-                                           requireEqual(nextOf(page), 0.0);
-                                           requireEqual(memory->size(), std::size_t{0});
-                                           require(!memory->passing());
-                                           requireEqual(revisionOf(page), static_cast<double>(memory->revision()));
-                                           // The revision answered opens the root again.
-                                           requireEqual(nodesOf(bench.children(id, "", revisionOf(page))).size(), std::size_t{51});
-                                       };
-                                       then("children with an older revision during a pass: resynchronization, the pass released", [&] {
-                                           resynchronized(bench.children(id, "", revisionOf(opened)));
-                                       });
-                                       then("changes with an older revision during a pass: the same", [&] {
-                                           resynchronized(bench.changes(id, revisionOf(opened)));
-                                       });
-                                       then("fold with an older revision during a pass: the same, and nothing is folded", [&] {
-                                           resynchronized(bench.fold(id, "", revisionOf(opened)));
-                                       });
-                                       then("a cursor that is not the pass's, or a page asked twice, is a page lost", [&] {
-                                           resynchronized(bench.changes(id, revisionOf(pass), 7, 10));
-                                       });
-                                       then("a page of a pass that is over is a page lost", [&] {
-                                           auto last = pass;
-                                           while (nextOf(last) != 0)
-                                               last = bench.changes(id, revisionOf(last), nextOf(last), 10);
-                                           require(!memory->passing());
-                                           resynchronized(bench.changes(id, revisionOf(last), 40, 10));
-                                       });
-                                       then("write with an older revision during a pass is refused with no effect, then the next call resynchronizes", [&] {
-                                           const auto size = memory->size();
-                                           requireEqual(codeOf([&] {
-                                                            return bench.write(id, revisionOf(opened), "/#0", "1", "9");
-                                                        }),
-                                                        std::string{code::stale});
-                                           require(memory->passing());
-                                           requireEqual(memory->size(), size);
-                                           requireEqual(static_cast<double>(memory->revision()), revisionOf(pass));
-                                           requireEqual(values[0], 2);
-                                           resynchronized(bench.children(id, "", revisionOf(opened)));
-                                       });
-                                       then("two calls that change the memory sent without waiting: the second is stale", [&] {
-                                           const auto first = bench.fold(id, "/#3", revisionOf(pass));
-                                           require(!resyncOf(first));
-                                           resynchronized(bench.fold(id, "/#4", revisionOf(pass)));
-                                       });
-                                       then("a removal told only in a page that was lost is neither shown nor kept after the resynchronization", [&] {
-                                           values.resize(40);
-                                           const auto shrunk = bench.changes(id, revisionOf(pass));  // tells the root's children changed: this page is "lost"
-                                           requireEqual(flagsOf(nodesOf(shrunk).front()), flag::childrenChanged);
-                                           const auto lost = bench.changes(id, revisionOf(pass));
-                                           require(resyncOf(lost));
-                                           const auto page = bench.children(id, "", revisionOf(lost));
-                                           requireEqual(nodesOf(page).size(), std::size_t{41});
-                                           require(!hasNode(page, "/#45"));
-                                           requireEqual(memory->size(), std::size_t{41});
-                                       });
-                                       then("reset empties the memory and releases the pass", [&] {
-                                           const auto revision = bench.reset(id);
-                                           require(!memory->passing());
-                                           requireEqual(memory->size(), std::size_t{0});
-                                           requireEqual(nodesOf(bench.children(id, "", revision)).size(), std::size_t{51});
-                                       });
-                                       then("numbers that are not whole numbers are refused", [&] {
-                                           for (const double bad : {-1.0, 0.5, 1e300})
-                                               checkEqual(codeOf([&] {
-                                                              return bench.changes(id, bad);
-                                                          }),
-                                                          std::string{"exception"});
-                                           require(memory->passing());
-                                       });
-                                   }};
+const Scenario watchStaleRevisions{
+    "A revision that is not the memory's has one contract, checked before any effect (ADR-027, section 3, \"Révision périmée\")",
+    {"inspector"},
+    [] {
+        Bench            bench;
+        std::vector<int> values(50, 1);
+        const auto       id     = bench.watch("values", visiting(values));
+        const auto       opened = bench.open(id);
+        const auto       memory = bench.memory(id);
+        for (auto& value : values)
+            value = 2;
+        const auto pass = bench.changes(id, revisionOf(opened), 0, 10);
+        require(memory->passing());
+        const auto resynchronized = [&](const Page& page) {
+            require(resyncOf(page) && nodesOf(page).empty());
+            requireEqual(nextOf(page), 0.0);
+            requireEqual(memory->size(), std::size_t{0});
+            require(!memory->passing());
+            requireEqual(revisionOf(page), static_cast<double>(memory->revision()));
+            // The revision answered opens the root again.
+            requireEqual(nodesOf(bench.children(id, "", revisionOf(page))).size(), std::size_t{51});
+        };
+        then("children with an older revision during a pass: resynchronization, the pass released",
+             [&] { resynchronized(bench.children(id, "", revisionOf(opened))); });
+        then("changes with an older revision during a pass: the same", [&] { resynchronized(bench.changes(id, revisionOf(opened))); });
+        then("fold with an older revision during a pass: the same, and nothing is folded", [&] { resynchronized(bench.fold(id, "", revisionOf(opened))); });
+        then("a cursor that is not the pass's, or a page asked twice, is a page lost", [&] { resynchronized(bench.changes(id, revisionOf(pass), 7, 10)); });
+        then("a page of a pass that is over is a page lost", [&] {
+            auto last = pass;
+            while (nextOf(last) != 0)
+                last = bench.changes(id, revisionOf(last), nextOf(last), 10);
+            require(!memory->passing());
+            resynchronized(bench.changes(id, revisionOf(last), 40, 10));
+        });
+        then("write with an older revision during a pass is refused with no effect, then the next call resynchronizes", [&] {
+            const auto size = memory->size();
+            requireEqual(codeOf([&] { return bench.write(id, revisionOf(opened), "/#0", "1", "9"); }), std::string{code::stale});
+            require(memory->passing());
+            requireEqual(memory->size(), size);
+            requireEqual(static_cast<double>(memory->revision()), revisionOf(pass));
+            requireEqual(values[0], 2);
+            resynchronized(bench.children(id, "", revisionOf(opened)));
+        });
+        then("two calls that change the memory sent without waiting: the second is stale", [&] {
+            const auto first = bench.fold(id, "/#3", revisionOf(pass));
+            require(!resyncOf(first));
+            resynchronized(bench.fold(id, "/#4", revisionOf(pass)));
+        });
+        then("a removal told only in a page that was lost is neither shown nor kept after the resynchronization", [&] {
+            values.resize(40);
+            const auto shrunk = bench.changes(id, revisionOf(pass));  // tells the root's children changed: this page is "lost"
+            requireEqual(flagsOf(nodesOf(shrunk).front()), flag::childrenChanged);
+            const auto lost = bench.changes(id, revisionOf(pass));
+            require(resyncOf(lost));
+            const auto page = bench.children(id, "", revisionOf(lost));
+            requireEqual(nodesOf(page).size(), std::size_t{41});
+            require(!hasNode(page, "/#45"));
+            requireEqual(memory->size(), std::size_t{41});
+        });
+        then("reset empties the memory and releases the pass", [&] {
+            const auto revision = bench.reset(id);
+            require(!memory->passing());
+            requireEqual(memory->size(), std::size_t{0});
+            requireEqual(nodesOf(bench.children(id, "", revision)).size(), std::size_t{51});
+        });
+        then("numbers that are not whole numbers are refused", [&] {
+            for (const double bad : {-1.0, 0.5, 1e300})
+                checkEqual(codeOf([&] { return bench.changes(id, bad); }), std::string{"exception"});
+            require(memory->passing());
+        });
+    }};
 
 const Scenario watchPassAtomicity{
     "A call that changed the memory always answers; one that is rejected changed nothing (ADR-027, section 3, \"Atomicité des refus\")",
@@ -432,10 +409,7 @@ const Scenario watchPassAtomicity{
             const auto pass = bench.changes(id, revisionOf(page), 0, 1);
             requireEqual(pathsOf(pass), std::vector<std::string>{"/#0/#0"});
             requireEqual(memory->size(), std::size_t{7});  // the children of /#1 left the memory, in a page not served yet
-            requireEqual(codeOf([&] {
-                             return bench.children(id, "/#0", revisionOf(pass));
-                         }),
-                         std::string{code::limit});
+            requireEqual(codeOf([&] { return bench.children(id, "/#0", revisionOf(pass)); }), std::string{code::limit});
             require(memory->passing());
             requireEqual(static_cast<double>(memory->revision()), revisionOf(pass));
             const auto rest = bench.changes(id, revisionOf(pass), nextOf(pass), 1);

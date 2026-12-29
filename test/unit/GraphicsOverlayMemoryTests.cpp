@@ -62,9 +62,7 @@ const Scenario overlayMemory{
         given("a proof remembered under a key", [&] {
             require(memory.remember(key, colours));
             const auto whole = contents(file);
-            then("the same key takes it back, with its colours", [&] {
-                check(memory.recall(key) == colours);
-            });
+            then("the same key takes it back, with its colours", [&] { check(memory.recall(key) == colours); });
             then("another key does not, be it the start of this one, longer or of the same length", [&] {
                 check(!memory.recall("runtime 159.0.1"));
                 check(!memory.recall(key + "\nhdr 1"));

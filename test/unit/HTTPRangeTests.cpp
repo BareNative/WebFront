@@ -130,11 +130,7 @@ std::string fetch(const std::string& text) {
     for (const char c : text)
         bytes.push_back(static_cast<std::byte>(c));
     InjectableSocket::receive(bytes);
-    requireEventually(
-        [] {
-            return InjectableSocket::shutdownCount() > 0;
-        },
-        10s);
+    requireEventually([] { return InjectableSocket::shutdownCount() > 0; }, 10s);
     auto written = InjectableSocket::writtenText();
     InjectableSocket::reset();
     return written;
@@ -195,9 +191,7 @@ const Scenario rangeHeader{"A Range header selects one part of a representation"
                                        expectSelection(withRange("bytes=1000-1001"), size, {Outcome::unsatisfiable});
                                        expectSelection(withRange("bytes=99999999999999999999999-"), size, {Outcome::unsatisfiable});
                                    });
-                                   then("an empty suffix is unsatisfiable", [&] {
-                                       expectSelection(withRange("bytes=-0"), size, {Outcome::unsatisfiable});
-                                   });
+                                   then("an empty suffix is unsatisfiable", [&] { expectSelection(withRange("bytes=-0"), size, {Outcome::unsatisfiable}); });
                                    then("any range of an empty representation is unsatisfiable", [&] {
                                        expectSelection(withRange("bytes=0-0"), 0, {Outcome::unsatisfiable});
                                        expectSelection(withRange("bytes=0-"), 0, {Outcome::unsatisfiable});
@@ -238,9 +232,8 @@ const Scenario rangeHeader{"A Range header selects one part of a representation"
                                            {{"Range", "bytes=10-19"}, {"If-Range", std::move(condition)}}
                                        };
                                    };
-                                   then("the range applies when it is the strong tag of the representation", [&] {
-                                       expectSelection(conditioned("\"1000-42\""), size, {Outcome::partial, 10, 10}, tag);
-                                   });
+                                   then("the range applies when it is the strong tag of the representation",
+                                        [&] { expectSelection(conditioned("\"1000-42\""), size, {Outcome::partial, 10, 10}, tag); });
                                    then("the whole representation is answered when the tag differs, is weak, is a date or cannot be compared", [&] {
                                        expectSelection(conditioned("\"1000-43\""), size, {Outcome::whole}, tag);
                                        expectSelection(conditioned("W/\"1000-42\""), size, {Outcome::whole}, tag);
@@ -254,9 +247,8 @@ const Scenario rangeHeader{"A Range header selects one part of a representation"
                                            {Outcome::whole},
                                            tag);
                                    });
-                                   then("an If-Range without Range does nothing", [&] {
-                                       expectSelection({{{"If-Range", "\"1000-42\""}}}, size, {Outcome::whole}, tag);
-                                   });
+                                   then("an If-Range without Range does nothing",
+                                        [&] { expectSelection({{{"If-Range", "\"1000-42\""}}}, size, {Outcome::whole}, tag); });
                                });
                                then("the Content-Range headers spell the bounds and the size", [&] {
                                    require(range::contentRange({Outcome::partial, 10, 10}, 1000) == "bytes 10-19/1000");
@@ -284,9 +276,7 @@ const Scenario fileServed{
                         require(header(response, "Accept-Ranges") == "bytes");
                         require(body(response) == content);
                     });
-                    then("no validator is derived from a pathname, a size or a time", [&] {
-                        require(header(response, "ETag").empty());
-                    });
+                    then("no validator is derived from a pathname, a size or a time", [&] { require(header(response, "ETag").empty()); });
                 });
                 when("a range crosses the emission chunks", [&] {
                     const auto first    = chunk - 5;
@@ -319,9 +309,7 @@ const Scenario fileServed{
                 });
                 when("the range starts at the first byte", [&] {
                     const auto response = fetch(request("GET", "Range: bytes=0-0\r\n"));
-                    then("206 sends it without seeking", [&] {
-                        require(body(response) == content.substr(0, 1));
-                    });
+                    then("206 sends it without seeking", [&] { require(body(response) == content.substr(0, 1)); });
                 });
                 when("the range starts past the end", [&] {
                     const auto response = fetch(request("GET", "Range: bytes=" + std::to_string(content.size()) + "-\r\n"));
@@ -488,11 +476,7 @@ const Scenario dynamicRoute{"A dynamic route serves a file by ranges", [] {
                                             for (const char c : text)
                                                 bytes.push_back(static_cast<std::byte>(c));
                                             InjectableSocket::receive(bytes);
-                                            requireEventually(
-                                                [] {
-                                                    return InjectableSocket::shutdownCount() > 0;
-                                                },
-                                                10s);
+                                            requireEventually([] { return InjectableSocket::shutdownCount() > 0; }, 10s);
                                             auto written = InjectableSocket::writtenText();
                                             InjectableSocket::reset();
                                             return written;
@@ -556,11 +540,7 @@ const Scenario routeServing{"A route serving a stored encoding keeps it and nego
                                     for (const char c : text)
                                         bytes.push_back(static_cast<std::byte>(c));
                                     InjectableSocket::receive(bytes);
-                                    requireEventually(
-                                        [] {
-                                            return InjectableSocket::shutdownCount() > 0;
-                                        },
-                                        10s);
+                                    requireEventually([] { return InjectableSocket::shutdownCount() > 0; }, 10s);
                                     auto written = InjectableSocket::writtenText();
                                     InjectableSocket::reset();
                                     return written;

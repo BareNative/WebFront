@@ -131,9 +131,7 @@ int layer() {
         require(lease.has_value(), "the surface could not be borrowed");
         return std::move(*lease);
     };
-    const auto idle = [&] {
-        loop.runUntilIdle();
-    };
+    const auto idle = [&] { loop.runUntilIdle(); };
     {
         auto             presenter = presenterOf(engine, {.framesInFlight = 1});
         std::atomic<int> chained{0};
@@ -152,11 +150,7 @@ int layer() {
             require(presenter.statistics().dropped == 1, "the drop is not counted");
         } else {
             require(first.has_value(), first ? "" : "the first frame was refused: " + first.error().reason);
-            require(until(idle,
-                          [&] {
-                              return chained == 6;
-                          }),
-                    "the end of a frame cannot present the next one: " + presenter.lastFailure());
+            require(until(idle, [&] { return chained == 6; }), "the end of a frame cannot present the next one: " + presenter.lastFailure());
             require(presenter.statistics().presented == 6 && presenter.statistics().failed == 0, "the frames are not counted as they went");
             const auto size = send<CGSize>(target, "drawableSize");
             require(size.width == 48 && size.height == 40 && send(target, "device") == engine.device, "the layer does not follow the engine");
@@ -181,11 +175,7 @@ int layer() {
         require(!stopped && stopped.error().transient, "a stopped presenter presents");
     }
     require(container->loseSurface(generation), "the surface was not lost");
-    require(until(idle,
-                  [&] {
-                      return container->resources().surfaces == 0;
-                  }),
-            "a lease did not come back");
+    require(until(idle, [&] { return container->resources().surfaces == 0; }), "a lease did not come back");
     require(!gfx::MetalPresenter::create(nullptr), "a presenter was made of nothing");
     send<void>(target, "release");
     return 0;

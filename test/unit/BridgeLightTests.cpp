@@ -84,9 +84,7 @@ const Scenario lightRegistration{"A unit that includes only Bridge.hpp registers
                                      require(registerLightPage(functions));
                                      require(!registerLightPage(functions));
                                      require(!browser.app.cppFunction("light.add", [] { }));
-                                     requireThrows([&] {
-                                         functions.cppFunction("webfront.inspector.x", [] { });
-                                     });
+                                     requireThrows([&] { functions.cppFunction("webfront.inspector.x", [] { }); });
                                      if constexpr (inspect::introspection) {
                                          bool described = false;
                                          for (const auto& function : browser.app.registeredFunctions())
@@ -141,18 +139,14 @@ const Scenario lightCalls{"The light unit calls JavaScript and reads its answer"
                               when("the browser returns the result of the first typed call", [&] {
                                   LightBrowser::send<msg::FunctionReturn<>>(1, std::string("Ada"));
                                   LightBrowser::call("light.answer", 8);
-                                  then("the future of the light unit holds it", [&] {
-                                      require(LightSocket::wrote("answered:Ada"));
-                                  });
+                                  then("the future of the light unit holds it", [&] { require(LightSocket::wrote("answered:Ada")); });
                               });
                           }};
 
 const Scenario lightGone{"A typed call of the light unit fails as disconnected when the browser leaves", {"bridge-light"}, [] {
                              LightBrowser            browser;
                              std::optional<BridgeUI> page;
-                             browser.app.onUIStarted([&](LightApp::UI ui) {
-                                 page.emplace(bridgeUI(ui));
-                             });
+                             browser.app.onUIStarted([&](LightApp::UI ui) { page.emplace(bridgeUI(ui)); });
                              browser.connect();
                              require(page.has_value());
                              auto pending = page->jsFunction<int>("never").timeout(std::chrono::milliseconds::zero())();

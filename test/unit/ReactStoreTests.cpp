@@ -48,9 +48,7 @@ struct UI {
     }
     auto resumeAfter(std::chrono::milliseconds delay) const {
         require(delay == std::chrono::milliseconds(1));
-        return webfront::testing::ManualSender([h = harness](auto completion) {
-            h->timers.push_back(std::move(completion));
-        });
+        return webfront::testing::ManualSender([h = harness](auto completion) { h->timers.push_back(std::move(completion)); });
     }
     auto spawn(webfront::Task task) const {
         return harness->app.spawn(std::move(task));
@@ -91,9 +89,7 @@ const Scenario reactStores{"React stores coalesce a thousand writes into one sna
                                    harness.tick();
                                    require(harness.sent.size() == 1);
                                    require(!store.valid());
-                                   requireThrows([&] {
-                                       store.set(1001);
-                                   });
+                                   requireThrows([&] { store.set(1001); });
                                });
                                when("the application shuts down with a pending cycle", [&] {
                                    store.set(1000);
@@ -106,9 +102,7 @@ const Scenario reactStores{"React stores coalesce a thousand writes into one sna
                                    harness.tick();
                                    require(!copy.valid());
                                    require(harness.sent.size() == 1);
-                                   requireThrows([&] {
-                                       copy.flush();
-                                   });
+                                   requireThrows([&] { copy.flush(); });
                                });
                                when("close releases a self-capturing error handler", [&] {
                                    auto               lifetime = std::make_shared<int>(7);
@@ -152,14 +146,10 @@ const Scenario reactStores{"React stores coalesce a thousand writes into one sna
                                });
                                when("an explicit flush fails before the timer fires", [&] {
                                    unsigned errors{};
-                                   store.onError([&](std::exception_ptr) {
-                                       ++errors;
-                                   });
+                                   store.onError([&](std::exception_ptr) { ++errors; });
                                    store.set(1000);
                                    harness.fail = true;
-                                   requireThrows<std::runtime_error>([&] {
-                                       store.flush();
-                                   });
+                                   requireThrows<std::runtime_error>([&] { store.flush(); });
                                    require(store.valid());
                                    require(errors == 0);
                                    harness.fail = false;
@@ -171,9 +161,7 @@ const Scenario reactStores{"React stores coalesce a thousand writes into one sna
                                    std::vector<std::string> logs;
                                    const auto               enabled = webfront::log::is(webfront::log::Error);
                                    webfront::log::set(webfront::log::Error, true);
-                                   auto               sink     = webfront::log::addSinks([&](std::string_view text) {
-                                       logs.emplace_back(text);
-                                   });
+                                   auto               sink     = webfront::log::addSinks([&](std::string_view text) { logs.emplace_back(text); });
                                    auto               lifetime = std::make_shared<int>(7);
                                    std::weak_ptr<int> observed = lifetime;
                                    store.onError([keep = copy, lifetime](std::exception_ptr) {
@@ -196,18 +184,10 @@ const Scenario reactStores{"React stores coalesce a thousand writes into one sna
                                    store.set(1000);
                                    auto moved = std::move(copy);
                                    require(!copy.valid());
-                                   requireThrows<std::runtime_error>([&] {
-                                       copy.set(1001);
-                                   });
-                                   requireThrows<std::runtime_error>([&] {
-                                       copy.flush();
-                                   });
-                                   requireThrows<std::runtime_error>([&] {
-                                       copy.close();
-                                   });
-                                   requireThrows<std::runtime_error>([&] {
-                                       copy.onError({});
-                                   });
+                                   requireThrows<std::runtime_error>([&] { copy.set(1001); });
+                                   requireThrows<std::runtime_error>([&] { copy.flush(); });
+                                   requireThrows<std::runtime_error>([&] { copy.close(); });
+                                   requireThrows<std::runtime_error>([&] { copy.onError({}); });
                                    require(moved.valid());
                                    require(store.valid());
                                    harness.tick();

@@ -77,19 +77,13 @@ struct Loop {
             if (done())
                 return true;
             std::unique_lock lock(mutex);
-            woken.wait_for(lock, std::min<std::chrono::milliseconds>(sleep, 5ms), [&] {
-                return due;
-            });
+            woken.wait_for(lock, std::min<std::chrono::milliseconds>(sleep, 5ms), [&] { return due; });
             due = false;
         }
         return done();
     }
     void run(std::chrono::milliseconds time) {
-        static_cast<void>(until(
-            [] {
-                return false;
-            },
-            time));
+        static_cast<void>(until([] { return false; }, time));
     }
 };
 
@@ -178,9 +172,7 @@ int run(bool regions) {
         answer = std::move(value);
         loop.wake();
     });
-    std::thread server([&app] {
-        app.run();
-    });
+    std::thread server([&app] { app.run(); });
     struct Stop {
         App&         app;
         std::thread& server;
@@ -190,34 +182,25 @@ int run(bool regions) {
         }
     } stop{app, server};
 
-    loop.runtime.emplace(webfront::cef::OffscreenSettings{.wake =
-                                                              [&loop] {
-                                                                  loop.wake();
-                                                              },
-                                                          .profile = folder.path / "profile"});
+    loop.runtime.emplace(webfront::cef::OffscreenSettings{.wake = [&loop] { loop.wake(); }, .profile = folder.path / "profile"});
     const std::string                         origin = "http://127.0.0.1:" + std::string(app.port());
     std::optional<webfront::cef::CursorShape> cursor;
     std::vector<bool>                         textInput;      // what the page's focus told: a field that takes text, or none
     auto                                      queue = std::make_shared<gfx::SceneInputQueue>();
     gfx::InputRouter                          router{queue};  // before the session: closing the view still uses it
     gfx::UiTextureExchange                    exchange{std::make_shared<Sinks>(), {.composition = gfx::Composition::uiTextureUpload}};
-    auto       container = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime,
-                                                                               exchange,
-                                                                               webfront::detail::BoundContentPolicy{origin + "/", {}},
-                                                                               webfront::cef::OffscreenViewOptions{.cursorChanged =
-                                                                                                                       [&](auto shape) {
-                                                                                                                     cursor = shape;
-                                                                                                                       },
-                                                                                                                   .textInputChanged =
-                                                                                                                       [&](bool editable) {
-                                                                                                                     textInput.push_back(editable);
-                                                                                                                       }});
-    const auto routing   = regions ? gfx::InputRouting::regions : gfx::InputRouting::page;
-    auto       session   = gfx::Session::attach(loop.runtime->executor(),
-                                                container,
-                                                {.capabilities = {.preferred = {gfx::Composition::uiTextureUpload, gfx::Presentation::nativeTarget, routing}},
-                                                 .url          = origin + "/index.html",
-                                                 .proofs       = app.viewProofs()});
+    auto                                      container = std::make_shared<webfront::cef::OffscreenContainer>(
+        *loop.runtime,
+        exchange,
+        webfront::detail::BoundContentPolicy{origin + "/", {}},
+        webfront::cef::OffscreenViewOptions{.cursorChanged    = [&](auto shape) { cursor = shape; },
+                                            .textInputChanged = [&](bool editable) { textInput.push_back(editable); }});
+    const auto routing = regions ? gfx::InputRouting::regions : gfx::InputRouting::page;
+    auto       session = gfx::Session::attach(loop.runtime->executor(),
+                                              container,
+                                              {.capabilities = {.preferred = {gfx::Composition::uiTextureUpload, gfx::Presentation::nativeTarget, routing}},
+                                               .url          = origin + "/index.html",
+                                               .proofs       = app.viewProofs()});
     require(session.has_value(), "no session: " + (session ? std::string{} : session.error().message));
     int                 window = 0;
     const gfx::Geometry geometry{
@@ -254,34 +237,16 @@ int run(bool regions) {
         std::lock_guard lock(mutex);
         return answer;
     };
-    desktop.pump = [&](std::chrono::milliseconds time) {
-        loop.run(time);
-    };
-    desktop.click = [&](double x, double y) {
-        host.click(x, y);
-    };
-    desktop.drag = [&](double x, double y, double toX, double toY) {
-        host.drag(x, y, toX, toY);
-    };
-    desktop.wheelDown = [&](double x, double y) {
-        host.wheelDown(x, y);
-    };
-    desktop.type = [&](char letter) {
-        host.tap(letter - 'a' + 'A', static_cast<char32_t>(letter));
-    };
-    desktop.tab = [&] {
-        host.tap(9, U'\t');
-    };
-    desktop.arrowRight = [&] {
-        host.tap(0x27, 0);
-    };
-    desktop.shortcut = [&] {
-        host.tap('K', U'k', {.control = true});
-    };
-    desktop.press = [&](double x, double y) {
-        host.press(x, y);
-    };
-    desktop.interrupt = [&] {
+    desktop.pump       = [&](std::chrono::milliseconds time) { loop.run(time); };
+    desktop.click      = [&](double x, double y) { host.click(x, y); };
+    desktop.drag       = [&](double x, double y, double toX, double toY) { host.drag(x, y, toX, toY); };
+    desktop.wheelDown  = [&](double x, double y) { host.wheelDown(x, y); };
+    desktop.type       = [&](char letter) { host.tap(letter - 'a' + 'A', static_cast<char32_t>(letter)); };
+    desktop.tab        = [&] { host.tap(9, U'\t'); };
+    desktop.arrowRight = [&] { host.tap(0x27, 0); };
+    desktop.shortcut   = [&] { host.tap('K', U'k', {.control = true}); };
+    desktop.press      = [&](double x, double y) { host.press(x, y); };
+    desktop.interrupt  = [&] {
         container->focus(false);
         static_cast<void>(host.mouse.cancel({0, 0}, now()));
         container->focus(true);
@@ -305,12 +270,7 @@ int run(bool regions) {
         };
         require(router.publish(published) == gfx::RegionsVerdict::accepted, "the regions of the page were refused");
         container->routeInputs({.router = &router, .synchronize = {}});
-        failures = inputregression::runRegions(
-            desktop,
-            [&] {
-                return queue->drain();
-            },
-            "windowless view, regions");
+        failures = inputregression::runRegions(desktop, [&] { return queue->drain(); }, "windowless view, regions");
     }
 
     // Beyond the common page: what a view without a window has to do itself.
@@ -357,12 +317,7 @@ int run(bool regions) {
     loop.run(600ms);
     host.pointer(host.mouse.move({200, 300}, now()));
     host.pointer(host.mouse.move({40, 80}, now()));
-    check("the shape of the pointer is reported",
-          loop.until(
-              [&] {
-                  return cursor == webfront::cef::CursorShape::hand;
-              },
-              3s));
+    check("the shape of the pointer is reported", loop.until([&] { return cursor == webfront::cef::CursorShape::hand; }, 3s));
     host.click(60, 18);
     container->compose("ｱｲ");
     check("text being composed shows in the focused field", is("i.value", "ｱｲ"));
@@ -404,12 +359,7 @@ int run(bool regions) {
     loop.run(200ms);
     textInput.clear();
     static_cast<void>(desktop.evaluate("j.focus();'ok'"));
-    check("the page's focus entering a field is reported to the host as editable",
-          loop.until(
-              [&] {
-                  return !textInput.empty() && textInput.back();
-              },
-              3s));
+    check("the page's focus entering a field is reported to the host as editable", loop.until([&] { return !textInput.empty() && textInput.back(); }, 3s));
     container->commit("x");
     check("nothing of the abandoned composition reaches the field it was not typed in", is("i.value", ""));
     static_cast<void>(desktop.evaluate("i.focus();i.value='漢';'ok'"));
@@ -423,11 +373,7 @@ int run(bool regions) {
         loop.run(600ms);
         host.click(16, 18);
         host.click(16, 18);
-        return loop.until(
-            [&] {
-                return container->selectedText() == "漢";
-            },
-            3s);
+        return loop.until([&] { return container->selectedText() == "漢"; }, 3s);
     }());
     loop.run(600ms);
     host.drag(30, 135, 60, 195);

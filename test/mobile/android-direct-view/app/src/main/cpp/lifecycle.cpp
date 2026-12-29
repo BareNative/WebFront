@@ -76,18 +76,14 @@ std::string joinedEvents() {
 
 std::size_t uiCount() {
     std::size_t count = 0;
-    application->forEachUI([&](App::UI) {
-        ++count;
-    });
+    application->forEachUI([&](App::UI) { ++count; });
     return count;
 }
 
 /// A call of C++ to the page that the page never answers, made on the page that is there now.
 std::future<int> pendingCall() {
     std::future<int> pending;
-    application->forEachUI([&](App::UI ui) {
-        pending = ui.jsFunction<int>("neverAnswers")();
-    });
+    application->forEachUI([&](App::UI ui) { pending = ui.jsFunction<int>("neverAnswers")(); });
     return pending;
 }
 
@@ -108,12 +104,7 @@ void finish() {
 
 /// The first process: the script makes each action when it reads `<phase>=waiting`.
 void scenario() {
-    note("first",
-         waitFor([] {
-             return hellos >= 1;
-         })
-             ? "connected"
-             : "timeout");
+    note("first", waitFor([] { return hellos >= 1; }) ? "connected" : "timeout");
     counter                   = 11;  // what the application holds when the system ends its process
     const std::string firstId = [] {
         const std::scoped_lock lock{mutex};
@@ -124,16 +115,9 @@ void scenario() {
     auto pending = pendingCall();
     note("A", "waiting");
     note("renderLostCall", outcome(pending));
-    note("renderReloaded",
-         waitFor([] {
-             return hellos >= 2;
-         })
-             ? "second-ui"
-             : "timeout");
+    note("renderReloaded", waitFor([] { return hellos >= 2; }) ? "second-ui" : "timeout");
     int answered = 0;
-    application->forEachUI([&](App::UI ui) {
-        answered = ui.jsFunction<int>("echoLoad")(41).get() + 1;
-    });
+    application->forEachUI([&](App::UI ui) { answered = ui.jsFunction<int>("echoLoad")(41).get() + 1; });
     note("renderNewUiAnswers", std::to_string(answered));
     note("renderUis", std::to_string(uiCount()));
 
@@ -153,9 +137,7 @@ void scenario() {
          })
              ? joinedEvents()
              : "timeout:" + joinedEvents());
-    application->forEachUI([&](App::UI ui) {
-        answered = ui.jsFunction<int>("echoLoad")(1).get();
-    });
+    application->forEachUI([&](App::UI ui) { answered = ui.jsFunction<int>("echoLoad")(1).get(); });
     note("afterResume", std::to_string(answered));
     note("hellosAfterResume", std::to_string([] {
              const std::scoped_lock lock{mutex};
@@ -167,12 +149,7 @@ void scenario() {
     auto pendingRotation = pendingCall();
     note("C", "waiting");
     note("rotationCall", outcome(pendingRotation));
-    note("recreated",
-         waitFor([] {
-             return hellos >= 3;
-         })
-             ? "third-ui"
-             : "timeout");
+    note("recreated", waitFor([] { return hellos >= 3; }) ? "third-ui" : "timeout");
     note("rotationUis", std::to_string(uiCount()));
     note("destroyedTold", joinedEvents().find("destroyed") != std::string::npos ? "true" : "false");
     const bool sameId = [&] {
@@ -180,9 +157,7 @@ void scenario() {
         return appIds.size() >= 3 && appIds.back() == firstId;
     }();
     note("sameAppId", sameId ? "true" : "false");
-    application->forEachUI([&](App::UI ui) {
-        answered = ui.jsFunction<int>("echoLoad")(5).get();
-    });
+    application->forEachUI([&](App::UI ui) { answered = ui.jsFunction<int>("echoLoad")(5).get(); });
     note("afterRotation", std::to_string(answered));
     note("counter", std::to_string(counter.load()));
     note("D", "waiting");
@@ -222,12 +197,7 @@ void start(JNIEnv* env, jobject view, const std::string& root, const std::string
         if (restoredRun)
             runner = std::jthread([] {
                 note("restoredCounter", std::to_string(counter.load()));
-                note("restoredUi",
-                     waitFor([] {
-                         return hellos >= 1;
-                     })
-                         ? "connected"
-                         : "timeout");
+                note("restoredUi", waitFor([] { return hellos >= 1; }) ? "connected" : "timeout");
                 finish();
             });
         else

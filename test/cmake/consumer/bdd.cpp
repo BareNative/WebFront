@@ -11,13 +11,7 @@
 
 using namespace webfront::bdd;
 
-const Scenario embedded{"Embedded WebFront", [] {
-                            given("a scenario", [] {
-                                then("it runs", [] {
-                                    require(true);
-                                });
-                            });
-                        }};
+const Scenario embedded{"Embedded WebFront", [] { given("a scenario", [] { then("it runs", [] { require(true); }); }); }};
 
 int main(int argc, char** argv) {
     return run(argc, argv);

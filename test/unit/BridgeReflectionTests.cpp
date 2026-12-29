@@ -100,9 +100,7 @@ const Scenario reflectedStructures{"A structure described by reflection crosses 
                                            auto outside     = shot;
                                            outside.samples  = 65;
                                            const auto bytes = wireOf(outside);
-                                           requireThrows<runtime_error>([&] {
-                                               (readAs<Shot>(bytes));
-                                           });
+                                           requireThrows<runtime_error>([&] { (readAs<Shot>(bytes)); });
                                        });
                                        then("its declaration names its members and its bounds", [&] {
                                            requireEqual(inspect::typescriptDeclaration<Shot>(),

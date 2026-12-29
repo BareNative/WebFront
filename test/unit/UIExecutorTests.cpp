@@ -94,9 +94,7 @@ struct FakeLoop {
             for (;;) {
                 {
                     std::unique_lock lock(mutex);
-                    changed.wait(lock, [&] {
-                        return woken || quit;
-                    });
+                    changed.wait(lock, [&] { return woken || quit; });
                     if (quit)
                         break;
                     woken = false;
@@ -106,9 +104,7 @@ struct FakeLoop {
             host.close();
         });
         std::unique_lock lock(mutex);
-        require(changed.wait_for(lock, 30s, [&] {
-            return attached;
-        }));
+        require(changed.wait_for(lock, 30s, [&] { return attached; }));
     }
     void stop() {
         {
@@ -150,9 +146,7 @@ const Scenario interfaceThread{"The interface thread runs scheduled operations",
                                            auto                    op = ex::connect(executor.schedule(), Receiver{observed, stop.get_token()});
                                            ex::start(op);
                                            then("it completes on the interface thread", [&] {
-                                               requireEventually([&] {
-                                                   return observed.completions == 1;
-                                               });
+                                               requireEventually([&] { return observed.completions == 1; });
                                                check(observed.valueThread == loop.uiThread);
                                                check(!observed.stopped);
                                                check(!observed.errored);
@@ -182,9 +176,7 @@ const Scenario interfaceThread{"The interface thread runs scheduled operations",
                                            for (auto& worker : workers)
                                                worker->join();
                                            then("each one completes exactly once", [&] {
-                                               requireEventually([&] {
-                                                   return observed.completions == threads * each;
-                                               });
+                                               requireEventually([&] { return observed.completions == threads * each; });
                                                check(!observed.stopped);
                                            });
                                        });
@@ -271,9 +263,7 @@ const Scenario executorWithout{"An executor without a running loop is unavailabl
                                        check(!host.executor().available());
                                        auto op = ex::connect(host.executor().schedule(), Receiver{observed, stop.get_token()});
                                        ex::start(op);
-                                       then("the operation fails as unavailable", [&] {
-                                           check(observed.unavailable);
-                                       });
+                                       then("the operation fails as unavailable", [&] { check(observed.unavailable); });
                                    });
                                    given("a host closed", [&] {
                                        UIExecutorHost host;
@@ -296,9 +286,7 @@ const Scenario executorWithout{"An executor without a running loop is unavailabl
                                        check(!executor.available());
                                        auto op = ex::connect(executor.schedule(), Receiver{observed, stop.get_token()});
                                        ex::start(op);
-                                       then("the operation fails as unavailable", [&] {
-                                           check(observed.unavailable);
-                                       });
+                                       then("the operation fails as unavailable", [&] { check(observed.unavailable); });
                                    });
                                }};
 
@@ -306,16 +294,12 @@ const Scenario loopCannot{"The loop cannot be attached twice and a failing wake 
                               given("an attached host", [&] {
                                   UIExecutorHost host;
                                   host.attach([] { });
-                                  checkThrows<std::logic_error>([&] {
-                                      host.attach([] { });
-                                  });
+                                  checkThrows<std::logic_error>([&] { host.attach([] { }); });
                                   host.close();
                               });
                               given("a wake function that throws", [&] {
                                   UIExecutorHost host;
-                                  host.attach([] {
-                                      throw std::runtime_error("wake failed");
-                                  });
+                                  host.attach([] { throw std::runtime_error("wake failed"); });
                                   Observed                observed;
                                   ex::inplace_stop_source stop;
                                   auto                    op = ex::connect(host.executor().schedule(), Receiver{observed, stop.get_token()});
@@ -419,15 +403,11 @@ const Scenario shutdownWhile{"Shutdown while operations are racing stops or runs
                                          std::vector<std::unique_ptr<Op>> ops;
                                          for (int i = 0; i < count; ++i)
                                              ops.push_back(std::make_unique<Op>(executor.schedule(), Receiver{observed, stop.get_token()}));
-                                         std::thread closer([&] {
-                                             loop.stop();
-                                         });
+                                         std::thread closer([&] { loop.stop(); });
                                          for (auto& op : ops)
                                              op->start();
                                          closer.join();
-                                         requireEventually([&] {
-                                             return observed.completions == count;
-                                         });
+                                         requireEventually([&] { return observed.completions == count; });
                                      }
                                  });
                              }};
@@ -558,168 +538,151 @@ void             fakeLaunch(const std::string& url) {
 }
 }  // namespace
 
-const Scenario systemBrowserCan{"The system browser can run an interface-thread loop on the calling thread", [] {
-                                    using Browser = BrowserWithUILoopFrontend;
-                                    given("the browser frontend with its loop", [&] {
-                                        check(!Browser::uiExecutor().available());
-                                        launches = 0;
-                                        LoopOutcome outcome;
-                                        // No assertion off the main thread: the client records its result and always asks the loop to stop,
-                                        // so that a timeout fails the test instead of hanging or terminating the process.
-                                        std::atomic<bool> clientOk{false};
-                                        std::jthread      client([&] {
-                                            const auto executor = Browser::uiExecutor();
-                                            if (waitUntil([&] {
-                                                    return executor.available();
-                                                })) {
-                                                // A function-local receiver type keeps the helper simple: schedule one operation and wait for it.
-                                                struct Holder {
-                                                    decltype(ex::connect(std::declval<decltype(executor.schedule())>(), std::declval<LoopReceiver>())) op;
-                                                    Holder(const UIExecutor& e, LoopOutcome& o) : op(ex::connect(e.schedule(), LoopReceiver{o})) { }
-                                                } holder(executor, outcome);
-                                                ex::start(holder.op);
-                                                clientOk = waitUntil([&] {
-                                                    return outcome.completions == 1;
-                                                });
-                                            }
-                                            Browser::requestStop();
-                                        });
-                                        when("open runs until the stop request", [&] {
-                                            const auto callingThread = std::this_thread::get_id();
-                                            Browser::loop("127.0.0.1", "9002", "index.html", fakeLaunch);
-                                            then("the page was launched, the operation ran on the calling thread and the executor is gone", [&] {
-                                                client.join();
-                                                check(clientOk);
-                                                check(launches == 1);
-                                                check(outcome.valueThread == callingThread);
-                                                check(!outcome.stopped);
-                                                check(!Browser::uiExecutor().available());
-                                            });
-                                        });
-                                    });
-                                    given("a host's close request while no loop runs", [&] {
-                                        // The loop's stop state is process-wide and an earlier test may have left a request pending: spend it.
-                                        Browser::requestStop();
-                                        Browser::loop("127.0.0.1", "9002", "index.html", fakeLaunch);
-                                        then("it reaches nothing and is not remembered for the next loop (#567)", [&] {
-                                            check(!Browser::requestClose());
-                                            std::jthread client([&] {
-                                                const auto executor = Browser::uiExecutor();
-                                                // The loop of this test ends only because the client asks, after it has run: a remembered request would end it
-                                                // first.
-                                                checkEventually([&] {
-                                                    return executor.available();
-                                                });
-                                                Browser::requestStop();
-                                            });
-                                            Browser::loop("127.0.0.1", "9002", "index.html", fakeLaunch);
-                                            client.join();
-                                        });
-                                        then("a request made while it runs ends it, and one made after it is refused again", [&] {
-                                            std::atomic<bool> accepted{false};
-                                            std::jthread      client([&] {
-                                                const auto executor = Browser::uiExecutor();
-                                                // The executor is available slightly before the loop can be stopped: repeat the request until accepted.
-                                                accepted = waitUntil([&] {
-                                                    return executor.available() && Browser::requestClose();
-                                                });
-                                                if (!accepted)
-                                                    Browser::requestStop();  // never leave the loop running if the request was not accepted in time
-                                            });
-                                            Browser::loop("127.0.0.1", "9002", "index.html", fakeLaunch);
-                                            client.join();
-                                            check(accepted);
-                                            check(!Browser::requestClose());
-                                        });
-                                    });
-                                    given("a stop requested before the loop starts", [&] {
-                                        Browser::requestStop();
-                                        then("the loop ends at once", [&] {
-                                            Browser::loop("127.0.0.1", "9002", "index.html", fakeLaunch);
-                                            check(!Browser::uiExecutor().available());
-                                        });
-                                    });
-                                    given("an operation queued just before the stop request", [&] {
-                                        launches = 0;
-                                        LoopOutcome       outcome;
-                                        std::atomic<bool> clientOk{false};
-                                        std::jthread      client([&] {
-                                            const auto executor = Browser::uiExecutor();
-                                            if (waitUntil([&] {
-                                                    return executor.available();
-                                                })) {
-                                                struct Holder {
-                                                    decltype(ex::connect(std::declval<decltype(Browser::uiExecutor().schedule())>(),
-                                                                         std::declval<LoopReceiver>())) op;
-                                                    Holder(const UIExecutor& e, LoopOutcome& o) : op(ex::connect(e.schedule(), LoopReceiver{o})) { }
-                                                } holder(executor, outcome);
-                                                ex::start(holder.op);
-                                                Browser::requestStop();  // the loop may run the job first or close with it still queued
-                                                clientOk = waitUntil([&] {
-                                                    return outcome.completions >= 1;
-                                                });
-                                            } else {
-                                                Browser::requestStop();
-                                            }
-                                        });
-                                        then("it completes exactly once, run or stopped, and is never left waiting", [&] {
-                                            Browser::loop("127.0.0.1", "9002", "index.html", fakeLaunch);
-                                            client.join();
-                                            check(clientOk);
-                                            check(outcome.completions == 1);
-                                            check(!outcome.unavailable);
-                                            check(!Browser::uiExecutor().available());
-                                        });
-                                    });
-                                    given("several stop requests arriving while the loop exits", [&] {
-                                        launches = 0;
-                                        std::atomic<bool> finished{false};
-                                        std::atomic<bool> clientOk{false};
-                                        std::jthread      client([&] {
-                                            const auto executor = Browser::uiExecutor();
-                                            clientOk            = waitUntil([&] {
-                                                return executor.available();
-                                            });
-                                            // Each request may queue a source in the platform loop: none may outlive it or touch what it freed.
-                                            do
-                                                Browser::requestStop();
-                                            while (!finished);
-                                        });
-                                        then("the loop ends", [&] {
-                                            Browser::loop("127.0.0.1", "9002", "index.html", fakeLaunch);
-                                            finished = true;
-                                            client.join();
-                                            check(clientOk);
-                                            check(!Browser::uiExecutor().available());
-                                        });
-                                    });
+const Scenario systemBrowserCan{
+    "The system browser can run an interface-thread loop on the calling thread",
+    [] {
+        using Browser = BrowserWithUILoopFrontend;
+        given("the browser frontend with its loop", [&] {
+            check(!Browser::uiExecutor().available());
+            launches = 0;
+            LoopOutcome outcome;
+            // No assertion off the main thread: the client records its result and always asks the loop to stop,
+            // so that a timeout fails the test instead of hanging or terminating the process.
+            std::atomic<bool> clientOk{false};
+            std::jthread      client([&] {
+                const auto executor = Browser::uiExecutor();
+                if (waitUntil([&] { return executor.available(); })) {
+                    // A function-local receiver type keeps the helper simple: schedule one operation and wait for it.
+                    struct Holder {
+                        decltype(ex::connect(std::declval<decltype(executor.schedule())>(), std::declval<LoopReceiver>())) op;
+                        Holder(const UIExecutor& e, LoopOutcome& o) : op(ex::connect(e.schedule(), LoopReceiver{o})) { }
+                    } holder(executor, outcome);
+                    ex::start(holder.op);
+                    clientOk = waitUntil([&] { return outcome.completions == 1; });
+                }
+                Browser::requestStop();
+            });
+            when("open runs until the stop request", [&] {
+                const auto callingThread = std::this_thread::get_id();
+                Browser::loop("127.0.0.1", "9002", "index.html", fakeLaunch);
+                then("the page was launched, the operation ran on the calling thread and the executor is gone", [&] {
+                    client.join();
+                    check(clientOk);
+                    check(launches == 1);
+                    check(outcome.valueThread == callingThread);
+                    check(!outcome.stopped);
+                    check(!Browser::uiExecutor().available());
+                });
+            });
+        });
+        given("a host's close request while no loop runs", [&] {
+            // The loop's stop state is process-wide and an earlier test may have left a request pending: spend it.
+            Browser::requestStop();
+            Browser::loop("127.0.0.1", "9002", "index.html", fakeLaunch);
+            then("it reaches nothing and is not remembered for the next loop (#567)", [&] {
+                check(!Browser::requestClose());
+                std::jthread client([&] {
+                    const auto executor = Browser::uiExecutor();
+                    // The loop of this test ends only because the client asks, after it has run: a remembered request would end it
+                    // first.
+                    checkEventually([&] { return executor.available(); });
+                    Browser::requestStop();
+                });
+                Browser::loop("127.0.0.1", "9002", "index.html", fakeLaunch);
+                client.join();
+            });
+            then("a request made while it runs ends it, and one made after it is refused again", [&] {
+                std::atomic<bool> accepted{false};
+                std::jthread      client([&] {
+                    const auto executor = Browser::uiExecutor();
+                    // The executor is available slightly before the loop can be stopped: repeat the request until accepted.
+                    accepted = waitUntil([&] { return executor.available() && Browser::requestClose(); });
+                    if (!accepted)
+                        Browser::requestStop();  // never leave the loop running if the request was not accepted in time
+                });
+                Browser::loop("127.0.0.1", "9002", "index.html", fakeLaunch);
+                client.join();
+                check(accepted);
+                check(!Browser::requestClose());
+            });
+        });
+        given("a stop requested before the loop starts", [&] {
+            Browser::requestStop();
+            then("the loop ends at once", [&] {
+                Browser::loop("127.0.0.1", "9002", "index.html", fakeLaunch);
+                check(!Browser::uiExecutor().available());
+            });
+        });
+        given("an operation queued just before the stop request", [&] {
+            launches = 0;
+            LoopOutcome       outcome;
+            std::atomic<bool> clientOk{false};
+            std::jthread      client([&] {
+                const auto executor = Browser::uiExecutor();
+                if (waitUntil([&] { return executor.available(); })) {
+                    struct Holder {
+                        decltype(ex::connect(std::declval<decltype(Browser::uiExecutor().schedule())>(), std::declval<LoopReceiver>())) op;
+                        Holder(const UIExecutor& e, LoopOutcome& o) : op(ex::connect(e.schedule(), LoopReceiver{o})) { }
+                    } holder(executor, outcome);
+                    ex::start(holder.op);
+                    Browser::requestStop();  // the loop may run the job first or close with it still queued
+                    clientOk = waitUntil([&] { return outcome.completions >= 1; });
+                } else {
+                    Browser::requestStop();
+                }
+            });
+            then("it completes exactly once, run or stopped, and is never left waiting", [&] {
+                Browser::loop("127.0.0.1", "9002", "index.html", fakeLaunch);
+                client.join();
+                check(clientOk);
+                check(outcome.completions == 1);
+                check(!outcome.unavailable);
+                check(!Browser::uiExecutor().available());
+            });
+        });
+        given("several stop requests arriving while the loop exits", [&] {
+            launches = 0;
+            std::atomic<bool> finished{false};
+            std::atomic<bool> clientOk{false};
+            std::jthread      client([&] {
+                const auto executor = Browser::uiExecutor();
+                clientOk            = waitUntil([&] { return executor.available(); });
+                // Each request may queue a source in the platform loop: none may outlive it or touch what it freed.
+                do
+                    Browser::requestStop();
+                while (!finished);
+            });
+            then("the loop ends", [&] {
+                Browser::loop("127.0.0.1", "9002", "index.html", fakeLaunch);
+                finished = true;
+                client.join();
+                check(clientOk);
+                check(!Browser::uiExecutor().available());
+            });
+        });
 #if defined(__APPLE__)
-                                    given("a thread that is not the main thread", [&] {
-                                        then("the loop fails before attaching anything", [&] {
-                                            bool threw{false};
-                                            std::thread([&] {
-                                                try {
-                                                    Browser::loop("127.0.0.1", "9002", "index.html", [](const std::string&) { });
-                                                } catch (const std::runtime_error&) {
-                                                    threw = true;
-                                                }
-                                            }).join();
-                                            check(threw);
-                                            check(!Browser::uiExecutor().available());
-                                        });
-                                    });
+        given("a thread that is not the main thread", [&] {
+            then("the loop fails before attaching anything", [&] {
+                bool threw{false};
+                std::thread([&] {
+                    try {
+                        Browser::loop("127.0.0.1", "9002", "index.html", [](const std::string&) { });
+                    } catch (const std::runtime_error&) {
+                        threw = true;
+                    }
+                }).join();
+                check(threw);
+                check(!Browser::uiExecutor().available());
+            });
+        });
 #endif
-                                    given("a launcher that fails", [&] {
-                                        then("no executor is left attached", [&] {
-                                            checkThrows([&] {
-                                                Browser::loop("127.0.0.1", "9002", "index.html", [](const std::string&) {
-                                                    throw std::runtime_error("no browser");
-                                                });
-                                            });
-                                            check(!Browser::uiExecutor().available());
-                                        });
-                                    });
-                                }};
+        given("a launcher that fails", [&] {
+            then("no executor is left attached", [&] {
+                checkThrows([&] { Browser::loop("127.0.0.1", "9002", "index.html", [](const std::string&) { throw std::runtime_error("no browser"); }); });
+                check(!Browser::uiExecutor().available());
+            });
+        });
+    }};
 
 const Scenario closingWaits{"Closing waits for the wake-ups in flight, which may use what the loop frees", [] {
                                 given("a wake function blocked inside an enqueue on another thread", [&] {
@@ -732,22 +695,16 @@ const Scenario closingWaits{"Closing waits for the wake-ups in flight, which may
                                         std::unique_lock lock(gate);
                                         inWake = true;
                                         changed.notify_all();
-                                        changed.wait(lock, [&] {
-                                            return release;
-                                        });
+                                        changed.wait(lock, [&] { return release; });
                                     });
                                     Observed                observed;
                                     ex::inplace_stop_source stop;
                                     using Op       = Connected<decltype(host.executor().schedule())>;
                                     auto        op = std::make_unique<Op>(host.executor().schedule(), Receiver{observed, stop.get_token()});
-                                    std::thread scheduler([&] {
-                                        op->start();
-                                    });
+                                    std::thread scheduler([&] { op->start(); });
                                     {
                                         std::unique_lock lock(gate);
-                                        require(changed.wait_for(lock, 30s, [&] {
-                                            return inWake;
-                                        }));
+                                        require(changed.wait_for(lock, 30s, [&] { return inWake; }));
                                     }
                                     std::atomic<bool> closed{false};
                                     std::thread       closer([&] {
@@ -755,9 +712,7 @@ const Scenario closingWaits{"Closing waits for the wake-ups in flight, which may
                                         closed = true;
                                     });
                                     when("the loop closes meanwhile", [&] {
-                                        checkEventually([&] {
-                                            return !host.executor().available();
-                                        });
+                                        checkEventually([&] { return !host.executor().available(); });
                                         then("close() does not return before the wake-up is over", [&] {
                                             check(!closed);
                                             {
@@ -795,18 +750,12 @@ const Scenario disarmingStop{"Disarming a stop waits for the request in flight",
                                          std::unique_lock lock(gate);
                                          inQuit = true;
                                          changed.notify_all();
-                                         changed.wait(lock, [&] {
-                                             return release;
-                                         });
+                                         changed.wait(lock, [&] { return release; });
                                      });
-                                     std::thread requester([&] {
-                                         stop.request();
-                                     });
+                                     std::thread requester([&] { stop.request(); });
                                      {
                                          std::unique_lock lock(gate);
-                                         require(changed.wait_for(lock, 30s, [&] {
-                                             return inQuit;
-                                         }));
+                                         require(changed.wait_for(lock, 30s, [&] { return inQuit; }));
                                      }
                                      std::atomic<bool> disarmed{false};
                                      std::thread       loop([&] {
@@ -865,9 +814,7 @@ const Scenario passInterface{"A pass of the interface thread runs a bounded batc
                                  given("an operation that keeps rescheduling itself", [&] {
                                      UIExecutorHost host;
                                      std::size_t    wakes{0};
-                                     host.attach([&] {
-                                         ++wakes;
-                                     });  // called on this thread only: the chain starts and runs here
+                                     host.attach([&] { ++wakes; });  // called on this thread only: the chain starts and runs here
                                      Chain chain;
                                      chain.executor = host.executor();
                                      chain.limit    = 10'000;
@@ -903,40 +850,23 @@ const Scenario invokeBlocking{"invokeOnUIThread runs a function on the interface
                                       const auto executor = loop.host.executor();
                                       when("another thread invokes a function", [&] {
                                           std::thread::id ran;
-                                          invokeOnUIThread(executor, [&] {
-                                              ran = std::this_thread::get_id();
-                                          });
-                                          then("it ran on the interface thread, and had finished when the call returned", [&] {
-                                              check(ran == loop.uiThread);
-                                          });
+                                          invokeOnUIThread(executor, [&] { ran = std::this_thread::get_id(); });
+                                          then("it ran on the interface thread, and had finished when the call returned", [&] { check(ran == loop.uiThread); });
                                       });
                                       when("the function throws", [&] {
                                           then("the caller receives the exception", [&] {
-                                              requireThrows<std::logic_error>([&] {
-                                                  invokeOnUIThread(executor, [] {
-                                                      throw std::logic_error("refused");
-                                                  });
-                                              });
+                                              requireThrows<std::logic_error>([&] { invokeOnUIThread(executor, [] { throw std::logic_error("refused"); }); });
                                           });
                                       });
                                       when("the interface thread itself invokes a function", [&] {
                                           bool nested = false;
-                                          invokeOnUIThread(executor, [&] {
-                                              invokeOnUIThread(executor, [&] {
-                                                  nested = true;
-                                              });
-                                          });
-                                          then("it runs at once instead of waiting for itself", [&] {
-                                              check(nested);
-                                          });
+                                          invokeOnUIThread(executor, [&] { invokeOnUIThread(executor, [&] { nested = true; }); });
+                                          then("it runs at once instead of waiting for itself", [&] { check(nested); });
                                       });
                                       when("the loop has closed", [&] {
                                           loop.stop();
-                                          then("the call reports the missing interface thread", [&] {
-                                              requireThrows<UIExecutorUnavailable>([&] {
-                                                  invokeOnUIThread(executor, [] { });
-                                              });
-                                          });
+                                          then("the call reports the missing interface thread",
+                                               [&] { requireThrows<UIExecutorUnavailable>([&] { invokeOnUIThread(executor, [] { }); }); });
                                       });
                                   });
                               }};
@@ -952,9 +882,7 @@ const Scenario delayedWork{"A delayed operation runs on the interface thread, no
                                auto                    quick   = ex::connect(executor.scheduleAfter(20ms), Receiver{soon, stop.get_token()});
                                ex::start(slow);
                                ex::start(quick);
-                               requireEventually([&] {
-                                   return late.completions == 1;
-                               });
+                               requireEventually([&] { return late.completions == 1; });
                                check(std::chrono::steady_clock::now() - started >= 200ms);
                                check(soon.completions == 1);  // due first, though scheduled second
                                check(late.valueThread == loop.uiThread);
@@ -986,15 +914,11 @@ const Scenario delayedCancelled{"A stop request and the end of the loop end a de
 
 const Scenario postedWork{"A posted function runs on the interface thread, and is dropped without a loop", [] {
                               std::atomic<int> ran{0};
-                              postToUIThread(UIExecutor{}, [&ran] {
-                                  ran += 100;
-                              });
+                              postToUIThread(UIExecutor{}, [&ran] { ran += 100; });
                               FakeLoop loop;
                               loop.start();
                               std::promise<std::thread::id> on;
-                              postToUIThread(loop.host.executor(), [&on] {
-                                  on.set_value(std::this_thread::get_id());
-                              });
+                              postToUIThread(loop.host.executor(), [&on] { on.set_value(std::this_thread::get_id()); });
                               auto answer = on.get_future();
                               require(answer.wait_for(10s) == std::future_status::ready);
                               check(answer.get() == loop.uiThread);

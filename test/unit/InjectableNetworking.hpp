@@ -55,9 +55,7 @@ public:
         struct OnStop {
             Operation* operation;
             void       operator()() noexcept {
-                operation->finish([](Receiver& receiver) {
-                    networking::ex::set_stopped(std::move(receiver));
-                });
+                operation->finish([](Receiver& receiver) { networking::ex::set_stopped(std::move(receiver)); });
             }
         };
 
@@ -71,9 +69,7 @@ public:
         void start() noexcept {
             auto token = networking::ex::get_stop_token(networking::ex::get_env(receiver));
             if (token.stop_requested()) {
-                finish([](Receiver& r) {
-                    networking::ex::set_stopped(std::move(r));
-                });
+                finish([](Receiver& r) { networking::ex::set_stopped(std::move(r)); });
                 return;  // completing may destroy this operation: touch no member afterwards
             }
             stopCallback.emplace(std::move(token), OnStop{this});
@@ -89,9 +85,7 @@ public:
                      },
                      [this, done = finished] {
                          if (!*done)
-                             finish([](Receiver& r) {
-                                 networking::ex::set_stopped(std::move(r));
-                             });
+                             finish([](Receiver& r) { networking::ex::set_stopped(std::move(r)); });
                      }});
         }
 
@@ -280,9 +274,7 @@ public:
             {
                 std::lock_guard lock(mutex);
                 if (deferring) {
-                    deferred.push_back([completion, error, transferred] {
-                        completion.complete(error, transferred);
-                    });
+                    deferred.push_back([completion, error, transferred] { completion.complete(error, transferred); });
                     return;
                 }
             }

@@ -255,9 +255,7 @@ int main(int argc, char** argv) {
                 ui.addScript(boing::page);
                 ui.addScript(probe);
             });
-            std::jthread loop([&host](std::stop_token stopping) {
-                host.run(stopping);
-            });
+            std::jthread loop([&host](std::stop_token stopping) { host.run(stopping); });
             app.show();
             loop.request_stop();
             loop.join();
@@ -265,9 +263,7 @@ int main(int argc, char** argv) {
         const bool video = shown.find("sent as H.264") != std::string::npos;
         std::cout << shown << '\n'
                   << "corner " << std::hex << corner << ", top " << sky << std::dec << ", encoders " << encodersMade << ", JPEG images " << jpegsAsked << '\n';
-        const auto red = [](std::uint32_t colour) {
-            return (colour >> 16) > 200 && ((colour >> 8) & 0xff) < 60 && (colour & 0xff) < 60;
-        };
+        const auto red  = [](std::uint32_t colour) { return (colour >> 16) > 200 && ((colour >> 8) & 0xff) < 60 && (colour & 0xff) < 60; };
         const auto blue = [](std::uint32_t colour) {
             return (colour & 0xff) > (colour >> 16) + 10;  // the pale sky of the scene, within what H.264 changes
         };

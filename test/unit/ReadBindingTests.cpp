@@ -86,9 +86,7 @@ struct Fixture {
     std::any           lastContext;
 
     explicit Fixture(RemoteFileTransport transport = RemoteFileTransport::refused, bool secure = false)
-        : binding(ReadBinding::Options{.remote = transport, .secure = secure}, [this] {
-              return time;
-          }) {
+        : binding(ReadBinding::Options{.remote = transport, .secure = secure}, [this] { return time; }) {
         read = binding.readHandler("route-a", std::string(readPrefix), [this](const http::RouteRequest&, const ReadGrant& grant) {
             lastRest    = std::string(grant.rest);
             lastContext = grant.context;
@@ -142,22 +140,16 @@ const Scenario readNeeds{"A read needs the token and the cookie of the client of
                                  });
                                  when("the URL is presented without cookie", [&] {
                                      require(call(fixture.read, url).status == http::Response::forbidden);
-                                     then("the handler did not run", [&] {
-                                         require(fixture.lastRest.empty());
-                                     });
+                                     then("the handler did not run", [&] { require(fixture.lastRest.empty()); });
                                  });
                                  when("the URL is presented with the cookie of another client", [&] {
                                      const auto other = cookiePair(headers(fixture.bind(2, true), "Set-Cookie").front());
                                      require(other != cookie);
-                                     then("it is refused", [&] {
-                                         require(call(fixture.read, url, other).status == http::Response::forbidden);
-                                     });
+                                     then("it is refused", [&] { require(call(fixture.read, url, other).status == http::Response::forbidden); });
                                  });
                                  when("the URL is presented with the right cookie name and a wrong value", [&] {
                                      const auto forged = cookie.substr(0, cookie.size() - 1) + (cookie.back() == '0' ? "1" : "0");
-                                     then("it is refused", [&] {
-                                         require(call(fixture.read, url, forged).status == http::Response::forbidden);
-                                     });
+                                     then("it is refused", [&] { require(call(fixture.read, url, forged).status == http::Response::forbidden); });
                                  });
                                  when("the token is altered or absent", [&] {
                                      auto altered                    = url;
@@ -181,21 +173,16 @@ const Scenario readNeeds{"A read needs the token and the cookie of the client of
                                  });
                                  when("the owning connection closes", [&] {
                                      fixture.binding.close(1);
-                                     then("the URL no longer works, cookie or not", [&] {
-                                         require(call(fixture.read, url, cookie).status == http::Response::forbidden);
-                                     });
+                                     then("the URL no longer works, cookie or not",
+                                          [&] { require(call(fixture.read, url, cookie).status == http::Response::forbidden); });
                                  });
                                  when("the grant is revoked", [&] {
                                      fixture.binding.revoke(url);
-                                     then("the URL no longer works", [&] {
-                                         require(call(fixture.read, url, cookie).status == http::Response::forbidden);
-                                     });
+                                     then("the URL no longer works", [&] { require(call(fixture.read, url, cookie).status == http::Response::forbidden); });
                                  });
                                  when("the server restarts: another binding sees the old cookie and URL", [&] {
                                      Fixture restarted;
-                                     then("neither is known", [&] {
-                                         require(call(restarted.read, url, cookie).status == http::Response::forbidden);
-                                     });
+                                     then("neither is known", [&] { require(call(restarted.read, url, cookie).status == http::Response::forbidden); });
                                      andThen("the old cookie, indistinguishable from another application's, is left alone (it is a session cookie)", [&] {
                                          const auto again = restarted.bind(1, true, cookie);
                                          for (const auto& line : headers(again, "Set-Cookie"))
@@ -210,9 +197,7 @@ const Scenario connectionsOne{"The connections of one browser profile belong to 
                                   given("a first tab that exchanged and a second tab that presents the cookie it already holds", [&] {
                                       const auto cookie = cookiePair(headers(fixture.bind(1, true), "Set-Cookie").front());
                                       const auto second = fixture.bind(2, true, cookie);
-                                      then("the second tab creates no cookie", [&] {
-                                          require(headers(second, "Set-Cookie").empty());
-                                      });
+                                      then("the second tab creates no cookie", [&] { require(headers(second, "Set-Cookie").empty()); });
                                       const auto url1 = fixture.url(1);
                                       const auto url2 = fixture.url(2);
                                       then("each tab's URL is read with the shared cookie, as the same profile does", [&] {
@@ -245,9 +230,8 @@ const Scenario connectionsOne{"The connections of one browser profile belong to 
                                       const auto answerB = call(fixture.exchange, std::string(ReadBinding::bindPath) + secretB);
                                       const auto cookieA = cookiePair(headers(answerA, "Set-Cookie").front());
                                       const auto cookieB = cookiePair(headers(answerB, "Set-Cookie").front());
-                                      then("the cookies have different names, so neither overwrites the other", [&] {
-                                          require(cookieA.substr(0, cookieA.find('=')) != cookieB.substr(0, cookieB.find('=')));
-                                      });
+                                      then("the cookies have different names, so neither overwrites the other",
+                                           [&] { require(cookieA.substr(0, cookieA.find('=')) != cookieB.substr(0, cookieB.find('='))); });
                                       then("the browser sends both, and both tabs read their URLs", [&] {
                                           const auto both = cookieA + "; " + cookieB;
                                           require(call(fixture.read, fixture.url(1), both).status == http::Response::ok);
@@ -322,30 +306,20 @@ const Scenario grantWorks{"A grant works only on the route registration that iss
                                   require(call(other, url, cookie).status == http::Response::forbidden);
                                   require(!otherRan);
                               });
-                              then("the issuing route still accepts it", [&] {
-                                  require(call(fixture.read, url, cookie).status == http::Response::ok);
-                              });
+                              then("the issuing route still accepts it", [&] { require(call(fixture.read, url, cookie).status == http::Response::ok); });
                           }};
 
 const Scenario transferableMode{"The transferable mode makes the token alone a short-lived bearer capability", {"read-binding"}, [] {
                                     Fixture    fixture;
                                     const auto cookie = cookiePair(headers(fixture.bind(1, true), "Set-Cookie").front());
                                     then("it needs an explicit short lifetime", [&] {
-                                        requireThrows<ReadRefused>([&] {
-                                            fixture.url(1, "a", {.transferable = true});
-                                        });
-                                        requireThrows<ReadRefused>([&] {
-                                            fixture.url(1, "a", {.lifetime = 16min, .transferable = true});
-                                        });
-                                        requireThrows<ReadRefused>([&] {
-                                            fixture.url(1, "a", {.lifetime = -1s});
-                                        });
+                                        requireThrows<ReadRefused>([&] { fixture.url(1, "a", {.transferable = true}); });
+                                        requireThrows<ReadRefused>([&] { fixture.url(1, "a", {.lifetime = 16min, .transferable = true}); });
+                                        requireThrows<ReadRefused>([&] { fixture.url(1, "a", {.lifetime = -1s}); });
                                     });
                                     given("a transferable URL", [&] {
                                         const auto url = fixture.url(1, "a", {.lifetime = 60s, .transferable = true});
-                                        then("a client without any cookie reads it", [&] {
-                                            require(call(fixture.read, url).status == http::Response::ok);
-                                        });
+                                        then("a client without any cookie reads it", [&] { require(call(fixture.read, url).status == http::Response::ok); });
                                         then("it stops at its expiry", [&] {
                                             fixture.time += 59s;
                                             require(call(fixture.read, url).status == http::Response::ok);
@@ -368,14 +342,10 @@ const Scenario transferableMode{"The transferable mode makes the token alone a s
                                     });
                                     given("a lifetime the clock cannot represent", [&] {
                                         then("it is refused instead of overflowing the expiry, and a lifetime that fits is accepted", [&] {
-                                            requireThrows<ReadRefused>([&] {
-                                                fixture.url(1, "a", {.lifetime = std::chrono::seconds::max()});
-                                            });
+                                            requireThrows<ReadRefused>([&] { fixture.url(1, "a", {.lifetime = std::chrono::seconds::max()}); });
                                             const auto remaining = std::chrono::duration_cast<std::chrono::seconds>(Fixture::Clock::time_point::max()
                                                                                                                     - fixture.time);
-                                            requireThrows<ReadRefused>([&] {
-                                                fixture.url(1, "a", {.lifetime = remaining + 1s});
-                                            });
+                                            requireThrows<ReadRefused>([&] { fixture.url(1, "a", {.lifetime = remaining + 1s}); });
                                             const auto url = fixture.url(1, "a", {.lifetime = remaining - 1s});
                                             require(call(fixture.read, url, cookie).status == http::Response::ok);
                                         });
@@ -394,16 +364,8 @@ const Scenario connectionNot{
         given("the default declaration", [&] {
             Fixture    fixture;
             const auto cookie = cookiePair(headers(fixture.bind(1, false), "Set-Cookie").front());
-            then("no URL is given to the system browser", [&] {
-                requireThrows<ReadRefused>([&] {
-                    fixture.url(1);
-                });
-            });
-            then("a connection that is closed has none either", [&] {
-                requireThrows<ReadRefused>([&] {
-                    fixture.url(9);
-                });
-            });
+            then("no URL is given to the system browser", [&] { requireThrows<ReadRefused>([&] { fixture.url(1); }); });
+            then("a connection that is closed has none either", [&] { requireThrows<ReadRefused>([&] { fixture.url(9); }); });
             then("the embedded view reads", [&] {
                 const auto viewCookie = cookiePair(headers(fixture.bind(2, true), "Set-Cookie").front());
                 require(call(fixture.read, fixture.url(2), viewCookie).status == http::Response::ok);
@@ -423,9 +385,8 @@ const Scenario connectionNot{
                             == http::Response::ok);
                     require(call(fixture.read, url).status == http::Response::forbidden);
                 });
-                then("the cookie is Secure only when the browser is declared to use https://, not for an encrypted tunnel under http://", [&] {
-                    require(headers(bound, "Set-Cookie").front().contains("; Secure") == (transport == RemoteFileTransport::httpsByDeployment));
-                });
+                then("the cookie is Secure only when the browser is declared to use https://, not for an encrypted tunnel under http://",
+                     [&] { require(headers(bound, "Set-Cookie").front().contains("; Secure") == (transport == RemoteFileTransport::httpsByDeployment)); });
             });
         }
         given("a connection to the integrated TLS listener", [&] {
@@ -433,9 +394,7 @@ const Scenario connectionNot{
             const auto cookies = headers(fixture.bind(1, false), "Set-Cookie");
             then("its binding uses a Secure cookie and the default still refuses reads", [&] {
                 require(cookies.front().contains("; Secure"));
-                requireThrows<ReadRefused>([&] {
-                    fixture.url(1);
-                });
+                requireThrows<ReadRefused>([&] { fixture.url(1); });
             });
             then("an explicit HTTPS declaration authorizes reads with the binding cookie", [&] {
                 Fixture    authorized{RemoteFileTransport::httpsByDeployment, true};
@@ -447,11 +406,8 @@ const Scenario connectionNot{
         given("a request through a local proxy that forges the forwarding headers, with the default declaration", [&] {
             Fixture fixture;
             fixture.bind(1, false);
-            then("nothing makes the connection local: the headers and the address are never consulted", [&] {
-                requireThrows<ReadRefused>([&] {
-                    fixture.url(1);
-                });
-            });
+            then("nothing makes the connection local: the headers and the address are never consulted",
+                 [&] { requireThrows<ReadRefused>([&] { fixture.url(1); }); });
         });
     }};
 
@@ -461,27 +417,20 @@ const Scenario declarationLoopback{
     [] {
         for (const auto* address :
              {"127.0.0.1", "127.1.2.3", "::1", "[::1]", "0:0:0:0:0:0:0:1", "0000:0000:0000:0000:0000:0000:0000:0001", "0::1", "::0001", "[0:0::1]"})
-            then("'", address, "' is a loopback address", [&] {
-                require(detail::isLoopbackName(address));
-            });
+            then("'", address, "' is a loopback address", [&] { require(detail::isLoopbackName(address)); });
         for (const auto* address :
              {"0.0.0.0",     "::",          "",          "192.168.1.5", "10.0.0.1",        "127.0.0",         "127.0.0.1.5",       "127.a.0.1",
               "127..0.1",    "example.com", "localhost", "LocalHost",   "127.0.0.1.",      "127.256.0.1",     "127.0.256.1",       "127.0.0.1000",
               "127.0.0.010", "127.00.0.1",  "127.0.0.",  ":::1",        "0:0:0:0:0:0:0:2", "1:0:0:0:0:0:0:1", "0:0:0:0:0:0:0:0:1", "::1::",
               "::12345",     "::g"})
-            then("'", address, "' is not", [&] {
-                require(!detail::isLoopbackName(address));
-            });
+            then("'", address, "' is not", [&] { require(!detail::isLoopbackName(address)); });
         then("loopbackAttested is refused for a server that listens elsewhere, and accepted on the loopback", [&] {
-            requireThrows<std::invalid_argument>([&] {
-                detail::checkedAddress(WebFrontConfig{.address = "0.0.0.0", .remoteFileTransport = RemoteFileTransport::loopbackAttested});
-            });
-            requireNothrow([&] {
-                detail::checkedAddress(WebFrontConfig{.address = "127.0.0.1", .remoteFileTransport = RemoteFileTransport::loopbackAttested});
-            });
-            requireNothrow([&] {
-                detail::checkedAddress(WebFrontConfig{.address = "0.0.0.0", .remoteFileTransport = RemoteFileTransport::plaintextAccepted});
-            });
+            requireThrows<std::invalid_argument>(
+                [&] { detail::checkedAddress(WebFrontConfig{.address = "0.0.0.0", .remoteFileTransport = RemoteFileTransport::loopbackAttested}); });
+            requireNothrow(
+                [&] { detail::checkedAddress(WebFrontConfig{.address = "127.0.0.1", .remoteFileTransport = RemoteFileTransport::loopbackAttested}); });
+            requireNothrow(
+                [&] { detail::checkedAddress(WebFrontConfig{.address = "0.0.0.0", .remoteFileTransport = RemoteFileTransport::plaintextAccepted}); });
         });
     }};
 
@@ -673,11 +622,7 @@ struct OneRequest : CleanSocket {
         for (const char c : raw)
             bytes.push_back(static_cast<std::byte>(c));
         testing::InjectableSocket::receive(bytes);
-        requireEventually(
-            [] {
-                return testing::InjectableSocket::shutdownCount() > 0;
-            },
-            10s);
+        requireEventually([] { return testing::InjectableSocket::shutdownCount() > 0; }, 10s);
         log.stop();
         return log.text();
     }
@@ -743,14 +688,8 @@ const Scenario noLog{"No log line holds the token of a services target, whatever
                          });
                          then("a secret route lives under the services space, and the query of a request is never logged", [&] {
                              OneRequest<> request;
-                             requireThrows<std::invalid_argument>([&] {
-                                 (void)request.server.addRoute(
-                                     "/files/",
-                                     [](const http::RouteRequest&) {
-                                         return http::RouteReply{};
-                                     },
-                                     true);
-                             });
+                             requireThrows<std::invalid_argument>(
+                                 [&] { (void)request.server.addRoute("/files/", [](const http::RouteRequest&) { return http::RouteReply{}; }, true); });
                              const auto logged = request.answer("GET /viewer?file=%2Fwebfront%2Fservices%2Ffiles%2FQUERYSECRET%2Fdoc");
                              require(logged.contains("Received request GET on /viewer"));
                              require(!logged.contains("QUERYSECRET"));
@@ -762,13 +701,9 @@ const Scenario answersServer{"The answers the server writes for a read route are
                                      OneRequest<> request;
                                      auto         route = request.server.addRoute(
                                          std::string(readPrefix),
-                                         [](const http::RouteRequest&) -> http::RouteReply {
-                                             throw std::runtime_error("boom");
-                                         },
+                                         [](const http::RouteRequest&) -> http::RouteReply { throw std::runtime_error("boom"); },
                                          true,
-                                         [](http::RouteReply& reply) {
-                                             detail::hardenRead(reply, {});
-                                         });
+                                         [](http::RouteReply& reply) { detail::hardenRead(reply, {}); });
                                      request.answer(std::string(method) + " " + std::string(readPrefix) + "0123456789abcdef.SECRET/a.txt");
                                      const auto response = request.response();
                                      then(std::string(method) + " is refused with the hardening headers", [&] {
@@ -797,61 +732,41 @@ using ReadApp = BasicWF<ReadNet, fs::DefaultFS>;
 
 }  // namespace
 
-const Scenario applicationRegisters{"An application registers read routes under the services path only", {"read-binding"}, [] {
-                                        testing::InjectableSocket::reset();
-                                        ReadNet::accepts = 100;
-                                        ReadApp    app{WebFrontConfig{.port = "0"}};
-                                        const auto handler = [](const http::RouteRequest&, const ReadGrant&) {
-                                            return http::RouteReply{};
-                                        };
-                                        then("a readPrefix outside the cookie's path, the path itself and the exchange route are refused", [&] {
-                                            requireThrows<std::invalid_argument>([&] {
-                                                static_cast<void>(app.addReadRoute("/files/", handler));
-                                            });
-                                            requireThrows<std::invalid_argument>([&] {
-                                                static_cast<void>(app.addReadRoute("/webfront/services/", handler));
-                                            });
-                                            requireThrows<std::invalid_argument>([&] {
-                                                static_cast<void>(app.addReadRoute("/webfront/services/bind/", handler));
-                                            });
-                                            requireThrows<std::invalid_argument>([&] {
-                                                static_cast<void>(app.addReadRoute("/webfront/services/bind/more/", handler));
-                                            });
-                                            requireThrows<std::invalid_argument>([&] {
-                                                static_cast<void>(app.addReadRoute("/webfront/services/files/", nullptr));
-                                            });
-                                        });
-                                        then("a readPrefix under it is accepted once, then free again when the route is dropped", [&] {
-                                            {
-                                                auto route = app.addReadRoute("/webfront/services/files/", handler);
-                                                require(route);
-                                                requireThrows<std::invalid_argument>([&] {
-                                                    static_cast<void>(app.addReadRoute("/webfront/services/files/", handler));
-                                                });
-                                            }
-                                            requireNothrow([&] {
-                                                static_cast<void>(app.addReadRoute("/webfront/services/files/", handler));
-                                            });
-                                        });
-                                        then("a route of another application grants nothing to this one's browser", [&] {
-                                            ReadApp     other{WebFrontConfig{.port = "0"}};
-                                            auto        foreign = other.addReadRoute("/webfront/services/files/", handler);
-                                            ReadApp::UI ui{app, 0, 1};
-                                            requireThrows(
-                                                [&] {
-                                                    (void)ui.grantRead(foreign, "a.txt");
-                                                },
-                                                contains("another application"));
-                                        });
-                                        then("a loopback declaration is refused for an application that listens on all interfaces", [&] {
-                                            requireThrows<std::invalid_argument>([&] {
-                                                ReadApp(WebFrontConfig{.address             = "0.0.0.0",
-                                                                       .port                = "0",
-                                                                       .remoteFileTransport = RemoteFileTransport::loopbackAttested});
-                                            });
-                                        });
-                                        testing::InjectableSocket::reset();
-                                    }};
+const Scenario applicationRegisters{
+    "An application registers read routes under the services path only",
+    {"read-binding"},
+    [] {
+        testing::InjectableSocket::reset();
+        ReadNet::accepts = 100;
+        ReadApp    app{WebFrontConfig{.port = "0"}};
+        const auto handler = [](const http::RouteRequest&, const ReadGrant&) { return http::RouteReply{}; };
+        then("a readPrefix outside the cookie's path, the path itself and the exchange route are refused", [&] {
+            requireThrows<std::invalid_argument>([&] { static_cast<void>(app.addReadRoute("/files/", handler)); });
+            requireThrows<std::invalid_argument>([&] { static_cast<void>(app.addReadRoute("/webfront/services/", handler)); });
+            requireThrows<std::invalid_argument>([&] { static_cast<void>(app.addReadRoute("/webfront/services/bind/", handler)); });
+            requireThrows<std::invalid_argument>([&] { static_cast<void>(app.addReadRoute("/webfront/services/bind/more/", handler)); });
+            requireThrows<std::invalid_argument>([&] { static_cast<void>(app.addReadRoute("/webfront/services/files/", nullptr)); });
+        });
+        then("a readPrefix under it is accepted once, then free again when the route is dropped", [&] {
+            {
+                auto route = app.addReadRoute("/webfront/services/files/", handler);
+                require(route);
+                requireThrows<std::invalid_argument>([&] { static_cast<void>(app.addReadRoute("/webfront/services/files/", handler)); });
+            }
+            requireNothrow([&] { static_cast<void>(app.addReadRoute("/webfront/services/files/", handler)); });
+        });
+        then("a route of another application grants nothing to this one's browser", [&] {
+            ReadApp     other{WebFrontConfig{.port = "0"}};
+            auto        foreign = other.addReadRoute("/webfront/services/files/", handler);
+            ReadApp::UI ui{app, 0, 1};
+            requireThrows([&] { (void)ui.grantRead(foreign, "a.txt"); }, contains("another application"));
+        });
+        then("a loopback declaration is refused for an application that listens on all interfaces", [&] {
+            requireThrows<std::invalid_argument>(
+                [&] { ReadApp(WebFrontConfig{.address = "0.0.0.0", .port = "0", .remoteFileTransport = RemoteFileTransport::loopbackAttested}); });
+        });
+        testing::InjectableSocket::reset();
+    }};
 
 const Scenario eachApplication{"Each application names its own cookies, and a namespace named after the port survives a restart", {"read-binding"}, [] {
                                    given("a client bound to each of two applications on one host, whose cookies the browser shares", [&] {
@@ -896,12 +811,8 @@ const Scenario tokenOpens{"A token opens only the path it was issued for, and on
                               require(call(fixture.read, transferable).status == http::Response::ok);
                               require(call(fixture.read, transferable.substr(0, transferable.rfind('/')) + "/private.txt").status == http::Response::forbidden);
                               for (const std::string_view path : {"a//b", "report..txt", "../up.txt", "a/../b", "tab\there.txt", "line\nbreak"})
-                                  requireThrows<ReadRefused>([&] {
-                                      fixture.url(1, path);
-                                  });
-                              requireNothrow([&] {
-                                  fixture.url(1, "dir/report.v2.txt");
-                              });
+                                  requireThrows<ReadRefused>([&] { fixture.url(1, path); });
+                              requireNothrow([&] { fixture.url(1, "dir/report.v2.txt"); });
                           }};
 
 const Scenario grantContext{"A grant's context is released when the grant expires or the binding shuts down", {"read-binding"}, [] {
@@ -915,9 +826,7 @@ const Scenario grantContext{"A grant's context is released when the grant expire
                                     require(!watch.expired());
                                     fixture.time += 61s;
                                     (void)fixture.url(1, "b");  // issuing another grant sweeps the expired ones
-                                    then("its context is released without the grant being requested again", [&] {
-                                        require(watch.expired());
-                                    });
+                                    then("its context is released without the grant being requested again", [&] { require(watch.expired()); });
                                 });
                                 when("the binding shuts down", [&] {
                                     const auto url = fixture.url(1, "a", {.context = held});
@@ -926,9 +835,7 @@ const Scenario grantContext{"A grant's context is released when the grant expire
                                     fixture.binding.shutdown();
                                     then("it holds nothing and grants nothing", [&] {
                                         require(watch.expired());
-                                        requireThrows<ReadRefused>([&] {
-                                            fixture.url(1, "b");
-                                        });
+                                        requireThrows<ReadRefused>([&] { fixture.url(1, "b"); });
                                         require(call(fixture.read, url).status == http::Response::forbidden);
                                     });
                                 });
@@ -947,15 +854,9 @@ const Scenario droppingGrant{"Dropping a grant never runs its context's destruct
                                  when("the grant expires", [&] {
                                      (void)fixture.url(1, "a", {.lifetime = 1s, .context = reentrant()});
                                      fixture.time += 2s;
-                                     then("the next grant sweeps it", [&] {
-                                         requireNothrow([&] {
-                                             fixture.url(1, "b");
-                                         });
-                                     });
+                                     then("the next grant sweeps it", [&] { requireNothrow([&] { fixture.url(1, "b"); }); });
                                  });
-                                 when("the grant is revoked", [&] {
-                                     fixture.binding.revoke(fixture.url(1, "a", {.context = reentrant()}));
-                                 });
+                                 when("the grant is revoked", [&] { fixture.binding.revoke(fixture.url(1, "a", {.context = reentrant()})); });
                                  when("its connection closes", [&] {
                                      (void)fixture.url(1, "a", {.context = reentrant()});
                                      fixture.binding.close(1);

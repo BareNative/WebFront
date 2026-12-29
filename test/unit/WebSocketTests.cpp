@@ -33,9 +33,7 @@ const Scenario stoppedWebSocket{"A stopped WebSocket does not read again", [] {
                                     int                                closeHandlerCalls = 0;
                                     webfront::testing::InlineTaskScope scope;
                                     auto                               ws = websocket::WebSocket<InjectableNetworking>::create(InjectableSocket{}, scope);
-                                    ws->onClose([&](websocket::CloseEvent) {
-                                        ++closeHandlerCalls;
-                                    });
+                                    ws->onClose([&](websocket::CloseEvent) { ++closeHandlerCalls; });
                                     ws->start();
                                     require(InjectableSocket::readCallCount() == 1);
 
@@ -72,17 +70,13 @@ const Scenario secureWriteBeforeStart{"A secure WebSocket queues a frame written
                                               ws->write("before start");
                                               ws->start();
 
-                                              then("it reaches the network", [&] {
-                                                  require(InjectableSocket::wrote("before start"));
-                                              });
+                                              then("it reaches the network", [&] { require(InjectableSocket::wrote("before start")); });
 
                                               when("the WebSocket is stopped", [&] {
                                                   ws->stop();
                                                   ws->write("after stop");
 
-                                                  then("a later frame is dropped", [&] {
-                                                      require(!InjectableSocket::wrote("after stop"));
-                                                  });
+                                                  then("a later frame is dropped", [&] { require(!InjectableSocket::wrote("after stop")); });
                                               });
                                           });
                                           InjectableSocket::reset();
@@ -93,18 +87,14 @@ const Scenario failedWrite{"A failed write closes the WebSocket", [] {
                                int                                closeHandlerCalls = 0;
                                webfront::testing::InlineTaskScope scope;
                                auto                               ws = websocket::WebSocket<InjectableNetworking>::create(InjectableSocket{}, scope);
-                               ws->onClose([&](websocket::CloseEvent) {
-                                   ++closeHandlerCalls;
-                               });
+                               ws->onClose([&](websocket::CloseEvent) { ++closeHandlerCalls; });
                                ws->start();
 
                                given("A pending read and a write which fails", [&] {
                                    InjectableSocket::failWrites(make_error_code(errc::broken_pipe));
                                    ws->write("pending write");
 
-                                   then("The closure is reported once", [&] {
-                                       require(closeHandlerCalls == 1);
-                                   });
+                                   then("The closure is reported once", [&] { require(closeHandlerCalls == 1); });
 
                                    when("The read completes", [&] {
                                        InjectableSocket::fail({});
@@ -123,9 +113,7 @@ const Scenario webSocketKeeps{"A WebSocket keeps only the latest frame of a key 
                                   auto                               ws = websocket::WebSocket<InjectableNetworking>::create(InjectableSocket{}, scope);
                                   ws->start();
                                   InjectableSocket::deferWrites();
-                                  const auto shared = [](std::string_view text) {
-                                      return websocket::Frame<InjectableNetworking>(text).share();
-                                  };
+                                  const auto shared = [](std::string_view text) { return websocket::Frame<InjectableNetworking>(text).share(); };
 
                                   given("another frame being written and a limit of one frame for the key", [&] {
                                       ws->write("other-frame");
@@ -177,19 +165,11 @@ const Scenario webSocketReassembles{"A WebSocket reassembles the messages a brow
                                         int                                closeHandlerCalls = 0;
                                         webfront::testing::InlineTaskScope scope;
                                         auto                               ws = websocket::WebSocket<InjectableNetworking>::create(InjectableSocket{}, scope);
-                                        ws->onMessage([&](span<const byte> data) {
-                                            binaryMessages.emplace_back(data.begin(), data.end());
-                                        });
-                                        ws->onMessage([&](string_view text) {
-                                            textMessages.emplace_back(text);
-                                        });
-                                        ws->onClose([&](websocket::CloseEvent) {
-                                            ++closeHandlerCalls;
-                                        });
+                                        ws->onMessage([&](span<const byte> data) { binaryMessages.emplace_back(data.begin(), data.end()); });
+                                        ws->onMessage([&](string_view text) { textMessages.emplace_back(text); });
+                                        ws->onClose([&](websocket::CloseEvent) { ++closeHandlerCalls; });
                                         ws->start();
-                                        const auto bytes = [](string_view text) {
-                                            return as_bytes(span(text));
-                                        };
+                                        const auto bytes   = [](string_view text) { return as_bytes(span(text)); };
                                         const auto receive = [&](string_view payload, uint8_t finAndOpcode) {
                                             InjectableSocket::receive(webfront::testing::clientFrame(bytes(payload), byte{finAndOpcode}));
                                         };
@@ -235,9 +215,7 @@ const Scenario webSocketReassembles{"A WebSocket reassembles the messages a brow
                                         });
                                         given("A fragmented ping", [&] {
                                             receive("p", 0x09);
-                                            then("The connection fails, since control frames cannot be fragmented", [&] {
-                                                require(closeHandlerCalls == 1);
-                                            });
+                                            then("The connection fails, since control frames cannot be fragmented", [&] { require(closeHandlerCalls == 1); });
                                         });
                                         InjectableSocket::reset();
                                     }};
@@ -249,12 +227,8 @@ const Scenario webSocketLimits{"A WebSocket limits the size of the messages it r
                                    using Limited = http::CustomBuffersPolicy<8192, 8192, 32768, 4>;
                                    webfront::testing::InlineTaskScope scope;
                                    auto ws = websocket::WebSocket<InjectableNetworking, Limited>::create(InjectableSocket{}, scope);
-                                   ws->onMessage([&](span<const byte> data) {
-                                       messages.emplace_back(data.begin(), data.end());
-                                   });
-                                   ws->onClose([&](websocket::CloseEvent event) {
-                                       closeCode = event.status;
-                                   });
+                                   ws->onMessage([&](span<const byte> data) { messages.emplace_back(data.begin(), data.end()); });
+                                   ws->onClose([&](websocket::CloseEvent event) { closeCode = event.status; });
                                    ws->start();
                                    const auto receive = [&](string_view payload, uint8_t finAndOpcode) {
                                        InjectableSocket::receive(webfront::testing::clientFrame(as_bytes(span(payload)), byte{finAndOpcode}));
@@ -288,9 +262,8 @@ const Scenario webSocketLimits{"A WebSocket limits the size of the messages it r
                                        // FIN and ping; masked 16-bit length 126; masking key.
                                        InjectableSocket::receive(
                                            vector<byte>{byte{0x89}, byte{0xfe}, byte{0}, byte{126}, byte{0x12}, byte{0x34}, byte{0x56}, byte{0x78}});
-                                       then("The connection fails with protocol_error", [&] {
-                                           require(closeCode == static_cast<uint16_t>(std::make_error_code(std::errc::protocol_error).value()));
-                                       });
+                                       then("The connection fails with protocol_error",
+                                            [&] { require(closeCode == static_cast<uint16_t>(std::make_error_code(std::errc::protocol_error).value())); });
                                    });
                                    given("A continuation announcing more than what is left of the limit", [&] {
                                        receive("ab", 0x02);
@@ -302,9 +275,8 @@ const Scenario webSocketLimits{"A WebSocket limits the size of the messages it r
                                    });
                                    given("The header of a first fragment announcing more than the limit", [&] {
                                        receiveHeader("abcde", 0x02);
-                                       then("The connection fails with message_size without waiting for the payload", [&] {
-                                           require(closeCode == messageSize);
-                                       });
+                                       then("The connection fails with message_size without waiting for the payload",
+                                            [&] { require(closeCode == messageSize); });
                                    });
                                    given("The header of a message in one frame announcing more than the limit", [&] {
                                        receiveHeader("abcde", 0x82);
@@ -322,9 +294,7 @@ const Scenario webSocketRejects{"A WebSocket rejects a frame announcing gigabyte
                                     webfront::testing::InlineTaskScope scope;
                                     auto                               ws = websocket::WebSocket<InjectableNetworking>::create(InjectableSocket{}, scope);
                                     ws->onMessage([](span<const byte>) { });
-                                    ws->onClose([&](websocket::CloseEvent event) {
-                                        closeCode = event.status;
-                                    });
+                                    ws->onClose([&](websocket::CloseEvent event) { closeCode = event.status; });
                                     ws->start();
 
                                     given("The header of a first fragment announcing 8 GiB, with the default limit", [&] {
@@ -343,9 +313,8 @@ const Scenario webSocketRejects{"A WebSocket rejects a frame announcing gigabyte
                                                                                byte{0x34},
                                                                                byte{0x56},
                                                                                byte{0x78}});
-                                        then("The connection fails with message_size", [&] {
-                                            require(closeCode == static_cast<uint16_t>(std::make_error_code(std::errc::message_size).value()));
-                                        });
+                                        then("The connection fails with message_size",
+                                             [&] { require(closeCode == static_cast<uint16_t>(std::make_error_code(std::errc::message_size).value())); });
                                     });
                                     InjectableSocket::reset();
                                 }};
@@ -652,9 +621,7 @@ const Scenario webSocketStop{"WebSocket stop() is idempotent", [] {
                                  int                                closeHandlerCalls = 0;
                                  webfront::testing::InlineTaskScope scope;
                                  auto                               ws = websocket::WebSocket<InjectableNetworking>::create(InjectableSocket{}, scope);
-                                 ws->onClose([&closeHandlerCalls](websocket::CloseEvent) {
-                                     ++closeHandlerCalls;
-                                 });
+                                 ws->onClose([&closeHandlerCalls](websocket::CloseEvent) { ++closeHandlerCalls; });
 
                                  given("a started WebSocket that is stopped explicitly while a read is pending", [&] {
                                      ws->start();
@@ -663,18 +630,11 @@ const Scenario webSocketStop{"WebSocket stop() is idempotent", [] {
                                      when("the still-pending read then completes with an error", [&] {
                                          InjectableSocket::fail(make_error_code(errc::bad_file_descriptor));
 
-                                         then("the error is treated as harmless: no duplicate close handler call", [&] {
-                                             require(closeHandlerCalls == 0);
-                                         });
+                                         then("the error is treated as harmless: no duplicate close handler call", [&] { require(closeHandlerCalls == 0); });
                                      });
 
-                                     when("stop() is called again", [&] {
-                                         then("the second call has no effect", [&] {
-                                             requireNothrow([&] {
-                                                 ws->stop();
-                                             });
-                                         });
-                                     });
+                                     when("stop() is called again",
+                                          [&] { then("the second call has no effect", [&] { requireNothrow([&] { ws->stop(); }); }); });
                                  });
 
                                  given("a started WebSocket whose pending read fails with no prior explicit stop", [&] {
@@ -683,9 +643,7 @@ const Scenario webSocketStop{"WebSocket stop() is idempotent", [] {
                                      when("the read completes with an error", [&] {
                                          InjectableSocket::fail(make_error_code(errc::bad_file_descriptor));
 
-                                         then("the close handler fires exactly once", [&] {
-                                             require(closeHandlerCalls == 1);
-                                         });
+                                         then("the close handler fires exactly once", [&] { require(closeHandlerCalls == 1); });
                                      });
                                  });
                              }};

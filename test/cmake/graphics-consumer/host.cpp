@@ -82,9 +82,7 @@ int main() {
     // The application's own loop: the thread that attaches it is the interface thread.
     webfront::frontend::UIExecutorHost loop;
     std::atomic<bool>                  woken{false};
-    loop.attach([&] {
-        woken = true;
-    });
+    loop.attach([&] { woken = true; });
     const auto turn = [&] {
         while (woken.exchange(false))
             loop.drain();
@@ -108,10 +106,8 @@ int main() {
     expect(events != nullptr);
     int           target = 0;
     NativeSurface offered;
-    offered.handle  = &target;
-    offered.release = [&] {
-        ++container->counts.released;
-    };
+    offered.handle          = &target;
+    offered.release         = [&] { ++container->counts.released; };
     offered.geometry.bounds = {.x = 0, .y = 0, .width = 640, .height = 360};
     const auto generation   = events->surfaceAvailable(std::move(offered));
     expect(generation.has_value());
@@ -131,9 +127,7 @@ int main() {
     expect(session->awaitIdle(1s) == IdleStatus::idle && container->counts.released == 1);
 
     // Detach asked from another thread: carried out by the loop.
-    std::thread closer([&] {
-        session->requestDetach();
-    });
+    std::thread closer([&] { session->requestDetach(); });
     closer.join();
     turn();
     expect(!session->attached());

@@ -153,9 +153,7 @@ const Scenario everyWay{"Every way a program can end has a structured result", [
                                 }};
                                 const auto        result = runProcess(probeSpec({"hang"}), cancel);
                                 canceller.join();
-                                then("it is killed and reported as cancelled", [&] {
-                                    require(result.status == ProcessStatus::cancelled);
-                                });
+                                then("it is killed and reported as cancelled", [&] { require(result.status == ProcessStatus::cancelled); });
                             });
 #ifndef _WIN32
                             when("a signal ends it", [&] {
@@ -183,14 +181,11 @@ const Scenario capturedOutput{"Captured output is bounded and the excess does no
 const Scenario environmentExplicit{"The environment is explicit", [] {
                                        when("it is not inherited", [&] {
                                            auto spec = probeSpec({"env", "HOME"});
-                                           then("the program sees nothing of the caller's environment", [&] {
-                                               require(run(spec).standardOutput == "<unset>");
-                                           });
+                                           then("the program sees nothing of the caller's environment",
+                                                [&] { require(run(spec).standardOutput == "<unset>"); });
                                            spec                       = probeSpec({"env", "CHOSEN"});
                                            spec.environment["CHOSEN"] = "caf\xC3\xA9 value";
-                                           then("only the entries the caller chose", [&] {
-                                               require(run(spec).standardOutput == "caf\xC3\xA9 value");
-                                           });
+                                           then("only the entries the caller chose", [&] { require(run(spec).standardOutput == "caf\xC3\xA9 value"); });
                                        });
                                        when("it is inherited", [&] {
                                            auto spec               = probeSpec({"envcount"});
@@ -198,9 +193,7 @@ const Scenario environmentExplicit{"The environment is explicit", [] {
                                            const auto inherited    = std::stoi(run(spec).standardOutput);
                                            auto       bare         = probeSpec({"envcount"});
                                            const auto minimal      = std::stoi(run(bare).standardOutput);
-                                           then("the caller's variables are there", [&] {
-                                               require(inherited > minimal);
-                                           });
+                                           then("the caller's variables are there", [&] { require(inherited > minimal); });
                                        });
                                    }};
 
@@ -229,39 +222,27 @@ const Scenario programDescendants{"A program and its descendants end together", 
                                   }};
 
 const Scenario invalidRequests{"Invalid requests are refused before anything starts", [] {
-                                   requireThrows([&] {
-                                       run(ProcessSpec{});
-                                   });
+                                   requireThrows([&] { run(ProcessSpec{}); });
                                    auto nul = probeSpec({"args", std::string("a\0b", 3)});
-                                   requireThrows([&] {
-                                       run(nul);
-                                   });
+                                   requireThrows([&] { run(nul); });
                                    auto timeout    = probeSpec({"exit"});
                                    timeout.timeout = 0ms;
-                                   requireThrows([&] {
-                                       run(timeout);
-                                   });
+                                   requireThrows([&] { run(timeout); });
                                    auto environment               = probeSpec({"exit"});
                                    environment.environment["A=B"] = "x";
-                                   requireThrows([&] {
-                                       run(environment);
-                                   });
+                                   requireThrows([&] { run(environment); });
                                }};
 
 const Scenario hostConfigurationStrict{"The host configuration is strict", [] {
                                            using webfront::testing::detail::hostConfiguration;
                                            const auto absolute = webfront::json::quote((std::filesystem::temp_directory_path() / "x").generic_string());
-                                           requireNothrow([&] {
-                                               hostConfiguration(R"({"programs":[],"temporary":)" + absolute + "}");
-                                           });
+                                           requireNothrow([&] { hostConfiguration(R"({"programs":[],"temporary":)" + absolute + "}"); });
                                            for (const auto* bad : {R"({"programs":["relative"],"temporary":"/tmp/x"})",
                                                                    R"({"programs":[]})",
                                                                    R"({"programs":[],"temporary":"relative"})",
                                                                    R"({"programs":[],"temporary":"/t","shell":true})",
                                                                    R"({"programs":[],"programs":[],"temporary":"/t"})"})
-                                               requireThrows([&] {
-                                                   hostConfiguration(bad);
-                                               });
+                                               requireThrows([&] { hostConfiguration(bad); });
                                        }};
 
 const Scenario onlyOwner{"Only the owner's programs run, whatever the spec writes", [] {
@@ -276,142 +257,92 @@ const Scenario onlyOwner{"Only the owner's programs run, whatever the spec write
                                  host.runRelease(id);
                              });
                              then("another program, a relative name, a shell or a missing program is refused", [&] {
-                                 requireThrows(
-                                     [&] {
-                                         (void)host.runStart(request("/bin/sh"));
-                                     },
-                                     contains("not authorized"));
-                                 requireThrows(
-                                     [&] {
-                                         (void)host.runStart(request("host_probe"));
-                                     },
-                                     contains("not authorized"));
-                                 requireThrows(
-                                     [&] {
-                                         (void)host.runStart(request(""));
-                                     },
-                                     contains("not authorized"));
-                                 requireThrows(
-                                     [&] {
-                                         (void)host.runStart(request((probe.parent_path() / "missing").generic_string()));
-                                     },
-                                     contains("not authorized"));
+                                 requireThrows([&] { (void)host.runStart(request("/bin/sh")); }, contains("not authorized"));
+                                 requireThrows([&] { (void)host.runStart(request("host_probe")); }, contains("not authorized"));
+                                 requireThrows([&] { (void)host.runStart(request("")); }, contains("not authorized"));
+                                 requireThrows([&] { (void)host.runStart(request((probe.parent_path() / "missing").generic_string())); },
+                                               contains("not authorized"));
                              });
                              then("unknown options and out-of-range limits are refused", [&] {
                                  const auto base = webfront::json::quote(probe.generic_string());
-                                 requireThrows([&] {
-                                     (void)host.runStart("{\"program\":" + base + ",\"shell\":true}");
-                                 });
-                                 requireThrows([&] {
-                                     (void)host.runStart("{\"program\":" + base + ",\"timeoutMs\":0}");
-                                 });
-                                 requireThrows([&] {
-                                     (void)host.runStart("{\"program\":" + base + ",\"timeoutMs\":3600001}");
-                                 });
-                                 requireThrows([&] {
-                                     (void)host.runStart("{\"program\":" + base + ",\"maxOutputBytes\":1.5}");
-                                 });
-                                 requireThrows([&] {
-                                     (void)host.runStart("{\"program\":" + base + ",\"cwd\":\"/\"}");
-                                 });
+                                 requireThrows([&] { (void)host.runStart("{\"program\":" + base + ",\"shell\":true}"); });
+                                 requireThrows([&] { (void)host.runStart("{\"program\":" + base + ",\"timeoutMs\":0}"); });
+                                 requireThrows([&] { (void)host.runStart("{\"program\":" + base + ",\"timeoutMs\":3600001}"); });
+                                 requireThrows([&] { (void)host.runStart("{\"program\":" + base + ",\"maxOutputBytes\":1.5}"); });
+                                 requireThrows([&] { (void)host.runStart("{\"program\":" + base + ",\"cwd\":\"/\"}"); });
                              });
                          }};
 
 const Scenario programAuthorized{"A program authorized by no configuration is never reachable", [] {
                                      TempRoot    root{"empty-grant"};
                                      HostSession host{webfront::testing::detail::hostConfiguration(configurationFor(root, {}))};
-                                     requireThrows(
-                                         [&] {
-                                             (void)host.runStart("{\"program\":" + webfront::json::quote(probe.generic_string()) + "}");
-                                         },
-                                         contains("not authorized"));
+                                     requireThrows([&] { (void)host.runStart("{\"program\":" + webfront::json::quote(probe.generic_string()) + "}"); },
+                                                   contains("not authorized"));
                                  }};
 
-const Scenario temporarySpaces{"Temporary spaces are private, confined and removed", [] {
-                                   TempRoot    root{"spaces"};
-                                   std::string first, second;
-                                   {
-                                       HostSession host{webfront::testing::detail::hostConfiguration(configurationFor(root, {probe}))};
-                                       first  = host.makeTemp();
-                                       second = host.makeTemp();
-                                       then("two spaces are distinct directories under the root", [&] {
-                                           require(first != second);
-                                           require(std::filesystem::is_directory(webfront::testing::detail::pathFromUtf8(first)));
-                                           require(std::filesystem::is_directory(webfront::testing::detail::pathFromUtf8(second)));
-                                       });
-                                       then("files are written and read in chunks, including Unicode names and empty files", [&] {
-                                           const auto                file = first + "/caf\xC3\xA9 espace.json";
-                                           std::vector<std::uint8_t> a(HostSession::chunkSize, 'a'), b{'b', 'c'};
-                                           host.writeFile(file, 0, a);
-                                           host.writeFile(file, static_cast<double>(a.size()), b);
-                                           const auto whole = host.readFile(file, 0);
-                                           require(whole.size() == HostSession::chunkSize);
-                                           require(text(host.readFile(file, static_cast<double>(a.size()))) == "bc");
-                                           host.writeFile(first + "/empty", 0, {});
-                                           require(host.readFile(first + "/empty", 0).empty());
-                                           requireThrows([&] {
-                                               host.writeFile(file, 5, b);
-                                           });  // A chunk must continue the file.
-                                       });
-                                       then("paths outside the spaces are refused, however they are spelled", [&] {
-                                           requireThrows([&] {
-                                               host.writeFile(root.path.generic_string() + "/loose", 0, {});
-                                           });
-                                           requireThrows([&] {
-                                               host.writeFile(first + "/../loose", 0, {});
-                                           });
-                                           requireThrows([&] {
-                                               host.writeFile(first + "/../../escape", 0, {});
-                                           });
-                                           requireThrows([&] {
-                                               host.writeFile("relative", 0, {});
-                                           });
-                                           requireThrows([&] {
-                                               (void)host.readFile((std::filesystem::temp_directory_path() / "nothing-here").generic_string(), 0);
-                                           });
-                                           requireThrows([&] {
-                                               host.writeFile(first, 0, {});
-                                           });  // The space itself is not a file.
-                                       });
+const Scenario temporarySpaces{
+    "Temporary spaces are private, confined and removed",
+    [] {
+        TempRoot    root{"spaces"};
+        std::string first, second;
+        {
+            HostSession host{webfront::testing::detail::hostConfiguration(configurationFor(root, {probe}))};
+            first  = host.makeTemp();
+            second = host.makeTemp();
+            then("two spaces are distinct directories under the root", [&] {
+                require(first != second);
+                require(std::filesystem::is_directory(webfront::testing::detail::pathFromUtf8(first)));
+                require(std::filesystem::is_directory(webfront::testing::detail::pathFromUtf8(second)));
+            });
+            then("files are written and read in chunks, including Unicode names and empty files", [&] {
+                const auto                file = first + "/caf\xC3\xA9 espace.json";
+                std::vector<std::uint8_t> a(HostSession::chunkSize, 'a'), b{'b', 'c'};
+                host.writeFile(file, 0, a);
+                host.writeFile(file, static_cast<double>(a.size()), b);
+                const auto whole = host.readFile(file, 0);
+                require(whole.size() == HostSession::chunkSize);
+                require(text(host.readFile(file, static_cast<double>(a.size()))) == "bc");
+                host.writeFile(first + "/empty", 0, {});
+                require(host.readFile(first + "/empty", 0).empty());
+                requireThrows([&] { host.writeFile(file, 5, b); });  // A chunk must continue the file.
+            });
+            then("paths outside the spaces are refused, however they are spelled", [&] {
+                requireThrows([&] { host.writeFile(root.path.generic_string() + "/loose", 0, {}); });
+                requireThrows([&] { host.writeFile(first + "/../loose", 0, {}); });
+                requireThrows([&] { host.writeFile(first + "/../../escape", 0, {}); });
+                requireThrows([&] { host.writeFile("relative", 0, {}); });
+                requireThrows([&] { (void)host.readFile((std::filesystem::temp_directory_path() / "nothing-here").generic_string(), 0); });
+                requireThrows([&] { host.writeFile(first, 0, {}); });  // The space itself is not a file.
+            });
 #ifndef _WIN32
-                                       then("a link to the outside does not open a way out", [&] {
-                                           std::filesystem::create_directory_symlink(std::filesystem::temp_directory_path(),
-                                                                                     webfront::testing::detail::pathFromUtf8(first) / "out");
-                                           requireThrows([&] {
-                                               host.writeFile(first + "/out/webfront-host-escape", 0, {});
-                                           });
-                                           require(!std::filesystem::exists(std::filesystem::temp_directory_path() / "webfront-host-escape"));
-                                       });
+            then("a link to the outside does not open a way out", [&] {
+                std::filesystem::create_directory_symlink(std::filesystem::temp_directory_path(), webfront::testing::detail::pathFromUtf8(first) / "out");
+                requireThrows([&] { host.writeFile(first + "/out/webfront-host-escape", 0, {}); });
+                require(!std::filesystem::exists(std::filesystem::temp_directory_path() / "webfront-host-escape"));
+            });
 #endif
-                                       then("a program works in a space and a working directory outside is refused", [&] {
-                                           host.writeFile(first + "/in.txt", 0, {'h', 'i'});
-                                           const auto id = host.runStart("{\"program\":" + webfront::json::quote(probe.generic_string()) + ",\"args\":[\"cat\","
-                                                                         + webfront::json::quote(first + "/in.txt")
-                                                                         + "],\"cwd\":" + webfront::json::quote(first) + "}");
-                                           const auto summary = waitFor(host, id);
-                                           require(field(summary, "status") == "exited");
-                                           require(text(host.runRead(id, 1, 0)) == "hi");
-                                           host.runRelease(id);
-                                           requireThrows([&] {
-                                               (void)host.runStart("{\"program\":" + webfront::json::quote(probe.generic_string()) + ",\"cwd\":"
-                                                                   + webfront::json::quote(std::filesystem::temp_directory_path().generic_string()) + "}");
-                                           });
-                                       });
-                                       then("removing a space deletes it, and only a space of this run", [&] {
-                                           host.removeTemp(second);
-                                           require(!std::filesystem::exists(webfront::testing::detail::pathFromUtf8(second)));
-                                           requireThrows([&] {
-                                               host.removeTemp(second);
-                                           });
-                                           requireThrows([&] {
-                                               host.removeTemp(root.path.generic_string());
-                                           });
-                                       });
-                                   }
-                                   then("ending the session removes every space left", [&] {
-                                       require(!std::filesystem::exists(webfront::testing::detail::pathFromUtf8(first)));
-                                   });
-                               }};
+            then("a program works in a space and a working directory outside is refused", [&] {
+                host.writeFile(first + "/in.txt", 0, {'h', 'i'});
+                const auto id      = host.runStart("{\"program\":" + webfront::json::quote(probe.generic_string()) + ",\"args\":[\"cat\","
+                                                   + webfront::json::quote(first + "/in.txt") + "],\"cwd\":" + webfront::json::quote(first) + "}");
+                const auto summary = waitFor(host, id);
+                require(field(summary, "status") == "exited");
+                require(text(host.runRead(id, 1, 0)) == "hi");
+                host.runRelease(id);
+                requireThrows([&] {
+                    (void)host.runStart("{\"program\":" + webfront::json::quote(probe.generic_string())
+                                        + ",\"cwd\":" + webfront::json::quote(std::filesystem::temp_directory_path().generic_string()) + "}");
+                });
+            });
+            then("removing a space deletes it, and only a space of this run", [&] {
+                host.removeTemp(second);
+                require(!std::filesystem::exists(webfront::testing::detail::pathFromUtf8(second)));
+                requireThrows([&] { host.removeTemp(second); });
+                requireThrows([&] { host.removeTemp(root.path.generic_string()); });
+            });
+        }
+        then("ending the session removes every space left", [&] { require(!std::filesystem::exists(webfront::testing::detail::pathFromUtf8(first))); });
+    }};
 
 const Scenario twoSessions{"Two sessions on one root keep separate spaces", [] {
                                TempRoot    root{"concurrent"};
@@ -420,9 +351,7 @@ const Scenario twoSessions{"Two sessions on one root keep separate spaces", [] {
                                const auto  a = one.makeTemp();
                                const auto  b = two.makeTemp();
                                require(a != b);
-                               requireThrows([&] {
-                                   one.writeFile(b + "/x", 0, {});
-                               });
+                               requireThrows([&] { one.writeFile(b + "/x", 0, {}); });
                            }};
 
 const Scenario runsBounded{"Runs are bounded, cancellable and released", [] {
@@ -433,23 +362,17 @@ const Scenario runsBounded{"Runs are bounded, cancellable and released", [] {
                                    const auto id = host.runStart(hang);
                                    std::this_thread::sleep_for(100ms);
                                    require(!host.runPoll(id));
-                                   requireThrows([&] {
-                                       (void)host.runRead(id, 1, 0);
-                                   });
+                                   requireThrows([&] { (void)host.runRead(id, 1, 0); });
                                    host.runCancel(id);
                                    require(field(waitFor(host, id), "status") == "cancelled");
                                    host.runRelease(id);
-                                   requireThrows([&] {
-                                       (void)host.runPoll(id);
-                                   });
+                                   requireThrows([&] { (void)host.runPoll(id); });
                                });
                                then("too many simultaneous runs are refused", [&] {
                                    std::vector<double> ids;
                                    for (std::size_t count = 0; count < HostSession::maxActiveRuns; ++count)
                                        ids.push_back(host.runStart(hang));
-                                   requireThrows([&] {
-                                       (void)host.runStart(hang);
-                                   });
+                                   requireThrows([&] { (void)host.runStart(hang); });
                                    for (const auto id : ids)
                                        host.runRelease(id);
                                });
@@ -512,9 +435,7 @@ const Scenario programDoes{"A program does not outlive an application killed wit
                                ::kill(child, SIGKILL);
                                ::waitpid(child, nullptr, 0);
                                std::this_thread::sleep_for(3s);
-                               then("the program was ended with it", [&] {
-                                   require(!std::filesystem::exists(marker));
-                               });
+                               then("the program was ended with it", [&] { require(!std::filesystem::exists(marker)); });
                            }};
 #endif
 
@@ -551,24 +472,22 @@ const Scenario finiteFlood{"A finite flood drains both pipes and truncates each 
                                });
                            }};
 
-const Scenario authorizedProgram{"An authorized program that is missing cannot start, and is not called unauthorized", [] {
-                                     TempRoot    root{"missing-grant"};
-                                     const auto  absent = probe.parent_path() / "not-built-yet";
-                                     HostSession host{webfront::testing::detail::hostConfiguration(configurationFor(root, {absent}))};
-                                     const auto  id      = host.runStart("{\"program\":" + webfront::json::quote(absent.generic_string()) + "}");
-                                     const auto  summary = waitFor(host, id);
-                                     then("it is a launch failure with a reason", [&] {
-                                         require(field(summary, "status") == "launchFailed");
-                                         require(!field(summary, "error").empty());
-                                     });
-                                     host.runRelease(id);
-                                     requireThrows(
-                                         [&] {
-                                             (void)host.runStart("{\"program\":" + webfront::json::quote((absent.parent_path() / "other").generic_string())
-                                                                 + "}");
-                                         },
-                                         contains("not authorized"));
-                                 }};
+const Scenario authorizedProgram{
+    "An authorized program that is missing cannot start, and is not called unauthorized",
+    [] {
+        TempRoot    root{"missing-grant"};
+        const auto  absent = probe.parent_path() / "not-built-yet";
+        HostSession host{webfront::testing::detail::hostConfiguration(configurationFor(root, {absent}))};
+        const auto  id      = host.runStart("{\"program\":" + webfront::json::quote(absent.generic_string()) + "}");
+        const auto  summary = waitFor(host, id);
+        then("it is a launch failure with a reason", [&] {
+            require(field(summary, "status") == "launchFailed");
+            require(!field(summary, "error").empty());
+        });
+        host.runRelease(id);
+        requireThrows([&] { (void)host.runStart("{\"program\":" + webfront::json::quote((absent.parent_path() / "other").generic_string()) + "}"); },
+                      contains("not authorized"));
+    }};
 
 #ifndef _WIN32
 const Scenario temporarySpace{"A temporary space that cannot be removed is reported and stays registered", [] {
@@ -583,16 +502,10 @@ const Scenario temporarySpace{"A temporary space that cannot be removed is repor
                                   std::ofstream{space / "locked" / "file"} << "x";
                                   fs::permissions(space / "locked", fs::perms::owner_read | fs::perms::owner_exec, fs::perm_options::replace);
                                   then("removeTemp fails instead of pretending, and a later attempt can succeed", [&] {
-                                      requireThrows(
-                                          [&] {
-                                              host.removeTemp(name);
-                                          },
-                                          contains("Cannot remove"));
+                                      requireThrows([&] { host.removeTemp(name); }, contains("Cannot remove"));
                                       require(fs::exists(space));
                                       fs::permissions(space / "locked", fs::perms::owner_all, fs::perm_options::replace);
-                                      requireNothrow([&] {
-                                          host.removeTemp(name);
-                                      });
+                                      requireNothrow([&] { host.removeTemp(name); });
                                       require(!fs::exists(space));
                                   });
                               }};
@@ -602,15 +515,9 @@ const Scenario requestProcess{"A request the process runner would refuse is refu
                                   TempRoot    root{"early-validation"};
                                   HostSession host{webfront::testing::detail::hostConfiguration(configurationFor(root, {probe}))};
                                   const auto  base = "{\"program\":" + webfront::json::quote(probe.generic_string());
-                                  requireThrows([&] {
-                                      (void)host.runStart(base + ",\"env\":{\"A=B\":\"x\"}}");
-                                  });
-                                  requireThrows([&] {
-                                      (void)host.runStart(base + ",\"env\":{\"\":\"x\"}}");
-                                  });
-                                  requireThrows([&] {
-                                      (void)host.runStart(base + ",\"args\":[\"a\\u0000b\"]}");
-                                  });
+                                  requireThrows([&] { (void)host.runStart(base + ",\"env\":{\"A=B\":\"x\"}}"); });
+                                  requireThrows([&] { (void)host.runStart(base + ",\"env\":{\"\":\"x\"}}"); });
+                                  requireThrows([&] { (void)host.runStart(base + ",\"args\":[\"a\\u0000b\"]}"); });
                               }};
 
 #ifndef _WIN32
@@ -636,11 +543,7 @@ const Scenario fileLarger{"A file larger than the limit is not read", [] {
                               const auto  file  = webfront::testing::detail::pathFromUtf8(space) / "big.bin";
                               std::ofstream{file, std::ios::binary} << "x";
                               std::filesystem::resize_file(file, HostSession::maxFileBytes + 1);  // Sparse where the system allows it.
-                              requireThrows(
-                                  [&] {
-                                      (void)host.readFile(space + "/big.bin", 0);
-                                  },
-                                  contains("64 MiB"));
+                              requireThrows([&] { (void)host.readFile(space + "/big.bin", 0); }, contains("64 MiB"));
                               std::filesystem::resize_file(file, 10);
                               require(host.readFile(space + "/big.bin", 0).size() == 10);
                           }};

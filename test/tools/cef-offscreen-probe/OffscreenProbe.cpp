@@ -342,11 +342,7 @@ void Probe::beginFrame() {
         firstBegin = Clock::now();
     const auto due = firstBegin + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(double(++ticks) / options.rate));
     const auto in  = std::chrono::ceil<std::chrono::milliseconds>(due - Clock::now()).count();
-    CefPostDelayedTask(TID_UI,
-                       new Task([self = CefRefPtr<Probe>(this)] {
-                           self->beginFrame();
-                       }),
-                       std::max<std::int64_t>(in, 0));
+    CefPostDelayedTask(TID_UI, new Task([self = CefRefPtr<Probe>(this)] { self->beginFrame(); }), std::max<std::int64_t>(in, 0));
 }
 
 class App : public CefApp {
@@ -491,11 +487,7 @@ int main(int argc, char** argv) {
     if (opened) {
         if (options.externalBegin)
             client->beginFrame();
-        CefPostDelayedTask(TID_UI,
-                           new probe::Task([client] {
-                               client->finish();
-                           }),
-                           options.seconds * 1000);
+        CefPostDelayedTask(TID_UI, new probe::Task([client] { client->finish(); }), options.seconds * 1000);
         CefRunMessageLoop();
         client->report();
     } else

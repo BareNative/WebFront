@@ -57,13 +57,9 @@ struct Reply {
             if (colon == std::string::npos)
                 continue;
             std::string key = line.substr(0, colon);
-            std::ranges::transform(key, key.begin(), [](unsigned char c) {
-                return static_cast<char>(std::tolower(c));
-            });
+            std::ranges::transform(key, key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             std::string wanted{name};
-            std::ranges::transform(wanted, wanted.begin(), [](unsigned char c) {
-                return static_cast<char>(std::tolower(c));
-            });
+            std::ranges::transform(wanted, wanted.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             if (key == wanted) {
                 auto value = line.substr(colon + 1);
                 while (!value.empty() && (value.front() == ' '))
@@ -174,9 +170,7 @@ const Scenario mcpHttpScreening{
     [] {
         using namespace mcphttptests;
         constexpr unsigned short port     = 4321;
-        const auto               screened = [&](std::string_view text) {
-            return mcphttp::screen(parsed(text), port, token, true);
-        };
+        const auto               screened = [&](std::string_view text) { return mcphttp::screen(parsed(text), port, token, true); };
         given("a well-formed authenticated POST", [&] {
             then("it is accepted with its announced length", [&] {
                 const auto accepted = screened(post(port, "{}"));
@@ -314,10 +308,8 @@ const Scenario mcpHttpSessions{
         auto controller = std::make_shared<Session>(SessionOptions{root.path() / "project", {"build"}});
         controller->poll();
         mcphttp::Endpoint<Session> endpoint{*controller};
-        constexpr unsigned short   port   = 4321;
-        const auto                 handle = [&](std::string_view body, std::string_view extra = {}) {
-            return endpoint.handle(parsed(post(port, body, extra)), body);
-        };
+        constexpr unsigned short   port = 4321;
+        const auto handle = [&](std::string_view body, std::string_view extra = {}) { return endpoint.handle(parsed(post(port, body, extra)), body); };
         given("a request without a session", [&] {
             then("anything but initialize is refused with 400", [&] {
                 require(handle(listTools).status == 400);
@@ -461,9 +453,8 @@ const Scenario mcpHttpListener{
                 require(refused.header("WWW-Authenticate") == "Bearer");
                 require(refused.header("Connection") == "close");
             });
-            then("a page's request is refused even with the token", [&] {
-                require(roundTrip(port, post(port, initialize, "Origin: http://127.0.0.1:9002\r\n", secret)).status == 403);
-            });
+            then("a page's request is refused even with the token",
+                 [&] { require(roundTrip(port, post(port, initialize, "Origin: http://127.0.0.1:9002\r\n", secret)).status == 403); });
         });
         given("an authenticated client", [&] {
             then("it initializes, lists the tools and starts an operation through its session", [&] {
@@ -722,9 +713,7 @@ const Scenario mcpHttpActivation{"An application that enables automation serves 
                                                                     .mcp           = "http://127.0.0.1:1/mcp",
                                                                     .configuration = distant + "/mcp.json"};
                                              require(entry.json().size() > discovery::recordLimit);
-                                             requireThrows([&] {
-                                                 discovery::Registration refused{sessions, entry};
-                                             });
+                                             requireThrows([&] { discovery::Registration refused{sessions, entry}; });
                                              require(!std::filesystem::exists(sessions / (session + ".json")));
                                          });
                                      });
@@ -767,9 +756,7 @@ const Scenario stableMcp{
                         post(port, R"({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"webfront.session","arguments":{}}})", extra, fixed));
                     require(result.status == 200);
                     require(result.body.find("result") != std::string::npos);
-                    requireThrows([&] {
-                        enableAutomation(app, {.mcpPort = port, .mcpToken = fixed, .discovery = sessions, .announce = false});
-                    });
+                    requireThrows([&] { enableAutomation(app, {.mcpPort = port, .mcpToken = fixed, .discovery = sessions, .announce = false}); });
                     auto side = enableAutomation(app, {.discovery = sessions, .announce = false});
                     require(side->mcpUrl() != instance->mcpUrl());
                     side->close();
@@ -801,29 +788,15 @@ const Scenario stableMcp{
                     throw;
             }
         }
-        requireThrows([&] {
-            enableAutomation(app, {.mcpToken = "", .discovery = sessions, .announce = false});
-        });
-        requireThrows([&] {
-            enableAutomation(app, {.mcpToken = "a", .discovery = sessions, .announce = false});
-        });
-        requireThrows([&] {
-            enableAutomation(app, {.mcpToken = std::string(31, 'a'), .discovery = sessions, .announce = false});
-        });
-        requireThrows([&] {
-            enableAutomation(app, {.mcpToken = std::string(1025, 'a'), .discovery = sessions, .announce = false});
-        });
-        requireThrows([&] {
-            enableAutomation(app, {.mcpToken = std::string(32, 'a') + "\r\nInjected", .discovery = sessions, .announce = false});
-        });
-        requireThrows([&] {
-            enableAutomation(app, {.mcpToken = fixed, .disableMcpAuthentication = true, .discovery = sessions, .announce = false});
-        });
+        requireThrows([&] { enableAutomation(app, {.mcpToken = "", .discovery = sessions, .announce = false}); });
+        requireThrows([&] { enableAutomation(app, {.mcpToken = "a", .discovery = sessions, .announce = false}); });
+        requireThrows([&] { enableAutomation(app, {.mcpToken = std::string(31, 'a'), .discovery = sessions, .announce = false}); });
+        requireThrows([&] { enableAutomation(app, {.mcpToken = std::string(1025, 'a'), .discovery = sessions, .announce = false}); });
+        requireThrows([&] { enableAutomation(app, {.mcpToken = std::string(32, 'a') + "\r\nInjected", .discovery = sessions, .announce = false}); });
+        requireThrows([&] { enableAutomation(app, {.mcpToken = fixed, .disableMcpAuthentication = true, .discovery = sessions, .announce = false}); });
         HttpConsumerApp untouched{.project = root.path() / "project"};
         const auto      absent = root.path() / "never-created";
-        requireThrows([&] {
-            enableAutomation(untouched, {.mcpToken = "short", .discovery = absent, .announce = false});
-        });
+        requireThrows([&] { enableAutomation(untouched, {.mcpToken = "short", .discovery = absent, .announce = false}); });
         require(untouched.projectReads == 0);
         require(untouched.registered.empty());
         require(!std::filesystem::exists(absent));

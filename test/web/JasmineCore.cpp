@@ -54,13 +54,9 @@ void BrowserIntegrationTest::registerSpaces(TestWF& app) {
         if (segment != "alpha" && segment != "beta")
             return http::textReply(http::Response::notFound, "Unknown session\n");
         auto space = std::make_unique<TestWF::Space>(app, "/s/", segment);
-        space->cppFunction("spaceName", [name = std::string(segment)] {
-            return name;
-        });
+        space->cppFunction("spaceName", [name = std::string(segment)] { return name; });
         // The path of the page's bridge within its space (#672): "/sub/" for a page of /s/alpha/sub/.
-        space->cppFunction("bridgePath", [](TestWF::UI ui) {
-            return ui.path();
-        });
+        space->cppFunction("bridgePath", [](TestWF::UI ui) { return ui.path(); });
         spaces.emplace(segment, std::move(space));
         return std::nullopt;
     });

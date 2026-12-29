@@ -69,9 +69,8 @@ const Scenario reflectionProduces{
                 require(r.choices == h.choices);
             }
         });
-        then("the TypeScript declaration is the one wf check verifies", [&] {
-            require(forms::typescriptDeclaration(reflectedDescription) == forms_fixture::settingsDeclaration);
-        });
+        then("the TypeScript declaration is the one wf check verifies",
+             [&] { require(forms::typescriptDeclaration(reflectedDescription) == forms_fixture::settingsDeclaration); });
         then("the accessors format and parse like the hand-written ones", [&] {
             reflected::Settings settings;
             auto&               speed = reflectedDescription.fields[0];
@@ -95,15 +94,11 @@ const Scenario reflectedForm{
         auto                    reflectedSettings = std::make_shared<reflected::Settings>();
         forms::form(byHand.doc, byHand.doc.island(), handSettings, forms_fixture::settingsDescription());
         auto form = forms::form(byReflection.doc, byReflection.doc.island(), reflectedSettings, forms::describe<reflected::Settings>());
-        then("both send the same batch", [&] {
-            require(byReflection.take() == byHand.take());
-        });
+        then("both send the same batch", [&] { require(byReflection.take() == byHand.take()); });
         when("the browser edits the reflected form", [&] {
             byReflection.event(form.control("density"), "input", "0.75");
             byReflection.event(form.control("density"), "input", "2");
-            then("valid values reach the member and refused ones do not", [&] {
-                require(reflectedSettings->density == 0.75);
-            });
+            then("valid values reach the member and refused ones do not", [&] { require(reflectedSettings->density == 0.75); });
         });
       }
 };

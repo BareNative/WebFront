@@ -24,9 +24,7 @@ int main() {
     if (views.size() != 1 || views.front().name != "measure")
         return fail("the view did not register");
     const auto& html     = views.front().html;
-    const auto  contains = [&](std::string_view part) {
-        return html.find(part) != std::string::npos;
-    };
+    const auto  contains = [&](std::string_view part) { return html.find(part) != std::string::npos; };
     if (contains("assets/") || contains("src=\"assets") || contains("<link rel=\"stylesheet\""))
         return fail("the view still names a file");
     if (!contains("<style>body { background: url(\"data:image/svg+xml;base64,PHN2Zy") || !contains("<img src=\"data:image/svg+xml;base64,"))

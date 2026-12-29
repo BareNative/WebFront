@@ -244,9 +244,7 @@ private:
             std::vector<VkExtensionProperties> listed(available);
             vkEnumerateDeviceExtensionProperties(candidate, nullptr, &available, listed.data());
             const bool complete = std::ranges::all_of(extensions, [&](const char* wanted) {
-                return std::ranges::any_of(listed, [&](const auto& item) {
-                    return std::strcmp(item.extensionName, wanted) == 0;
-                });
+                return std::ranges::any_of(listed, [&](const auto& item) { return std::strcmp(item.extensionName, wanted) == 0; });
             });
             if (complete && (!physical || described.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)) {
                 physical = candidate;

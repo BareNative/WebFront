@@ -36,9 +36,8 @@ Bytes traceHello() {
 }
 
 const Scenario tlsPrimitives("TLS cryptographic vectors", {"fast"}, [] {
-    then("SHA-256 matches the standard message digest", [] {
-        require(std::ranges::equal(tls::hash(tls::bytes("abc")), tlsHex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")));
-    });
+    then("SHA-256 matches the standard message digest",
+         [] { require(std::ranges::equal(tls::hash(tls::bytes("abc")), tlsHex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))); });
     then("HKDF extract and expand match RFC 5869 A.1", [] {
         const auto  salt = tlsHex("000102030405060708090a0b0c");
         const auto  info = tlsHex("f0f1f2f3f4f5f6f7f8f9");
@@ -113,21 +112,15 @@ const Scenario tlsRefusals("TLS rejects invalid framing and negotiation", {"fast
     then("every truncated ClientHello is refused", [] {
         const auto hello = traceHello();
         for (std::size_t size = 0; size < hello.size(); ++size)
-            requireThrows<tls::Error>([&] {
-                tls::parseHello(View(hello).first(size), false);
-            });
+            requireThrows<tls::Error>([&] { tls::parseHello(View(hello).first(size), false); });
     });
     then("unsupported versions and cipher suites are refused", [] {
         auto hello = traceHello();
         hello[5]   = 2;
-        requireThrows<tls::Error>([&] {
-            tls::parseHello(hello, false);
-        });
+        requireThrows<tls::Error>([&] { tls::parseHello(hello, false); });
         hello[5]  = 3;
         hello[44] = 2;  // TLS_AES_256_GCM_SHA384 instead of ChaCha20-Poly1305.
-        requireThrows<tls::Error>([&] {
-            tls::parseHello(hello, false);
-        });
+        requireThrows<tls::Error>([&] { tls::parseHello(hello, false); });
     });
     then("a missing signature_algorithms extension elicits missing_extension", [] {
         auto       hello     = traceHello();
@@ -155,24 +148,14 @@ const Scenario tlsRefusals("TLS rejects invalid framing and negotiation", {"fast
             hello[50] = static_cast<tls::Byte>(hello.size() - 51);
         };
         lengths();
-        requireThrows<tls::Error>(
-            [&] {
-                tls::parseHello(hello, false);
-            },
-            contains("missing psk_key_exchange_modes"));
+        requireThrows<tls::Error>([&] { tls::parseHello(hello, false); }, contains("missing psk_key_exchange_modes"));
         hello.insert(hello.begin() + 51, modes.begin(), modes.end());
         lengths();
         require(tls::parseHello(hello, false).earlyData);
-        requireThrows<tls::Error>(
-            [&] {
-                tls::parseHello(hello, true);
-            },
-            contains("unexpected early_data"));
+        requireThrows<tls::Error>([&] { tls::parseHello(hello, true); }, contains("unexpected early_data"));
     });
     then("oversized records and corrupted authentication tags are refused", [] {
-        requireThrows<tls::Error>([] {
-            tls::parseRecord(tlsHex("1703034101"), true);
-        });
+        requireThrows<tls::Error>([] { tls::parseRecord(tlsHex("1703034101"), true); });
         tls::Traffic sender, receiver;
         sender.install(tls::zeros);
         receiver.install(tls::zeros);
@@ -180,9 +163,7 @@ const Scenario tlsRefusals("TLS rejects invalid framing and negotiation", {"fast
         sender.seal(tls::applicationData, record);
         Bytes payload(record.begin() + 5, record.end());
         payload.back() ^= 1;
-        requireThrows<tls::Error>([&] {
-            receiver.open(View(record).first(5), payload);
-        });
+        requireThrows<tls::Error>([&] { receiver.open(View(record).first(5), payload); });
         payload.back() ^= 1;
         require(receiver.open(View(record).first(5), payload) == tls::applicationData);
     });
@@ -208,16 +189,8 @@ const Scenario tlsRefusals("TLS rejects invalid framing and negotiation", {"fast
         require(payload.size() == tls::maxPlaintext);
         require(open(10, 200, payload) == tls::applicationData);
         require(payload.size() == 10);
-        requireThrows<tls::Error>(
-            [&] {
-                open(tls::maxPlaintext + 1, 0, payload);
-            },
-            contains("oversized inner plaintext"));
-        requireThrows<tls::Error>(
-            [&] {
-                open(tls::maxPlaintext + 1, 1, payload);
-            },
-            contains("oversized inner plaintext"));
+        requireThrows<tls::Error>([&] { open(tls::maxPlaintext + 1, 0, payload); }, contains("oversized inner plaintext"));
+        requireThrows<tls::Error>([&] { open(tls::maxPlaintext + 1, 1, payload); }, contains("oversized inner plaintext"));
     });
     then("an exhausted record sequence fails as a transport error before wrapping", [] {
         require(tls::recordNonce({}, UINT64_MAX - 1).back() == 0xfe);
@@ -268,9 +241,7 @@ const Scenario tlsRecordControl("TLS application records coordinate updates and 
             if (batch == 0)
                 require(limit.receive(tls::applicationData, tlsHex("42"), traffic, secret));
         }
-        requireThrows<tls::Error>([&] {
-            limit.receive(tls::applicationData, {}, traffic, secret);
-        });
+        requireThrows<tls::Error>([&] { limit.receive(tls::applicationData, {}, traffic, secret); });
     });
     then("the orderly response is sent once after any in-flight write", [&] {
         for (const bool sending : {false, true}) {
@@ -304,16 +275,12 @@ const Scenario tlsRecordControl("TLS application records coordinate updates and 
     then("close_notify cannot interrupt a fragmented KeyUpdate", [&] {
         tls::RecordControl fragmented;
         require(!fragmented.receive(tls::handshakeRecord, tlsHex("18"), traffic, secret));
-        requireThrows<tls::Error>([&] {
-            fragmented.receive(tls::alert, tlsHex("0100"), traffic, secret);
-        });
+        requireThrows<tls::Error>([&] { fragmented.receive(tls::alert, tlsHex("0100"), traffic, secret); });
         require(!fragmented.peerNotified);
     });
     then("a fatal peer alert closes without a reply", [&] {
         tls::RecordControl fatal;
-        requireThrows<std::system_error>([&] {
-            fatal.receive(tls::alert, tlsHex("0214"), traffic, secret);
-        });
+        requireThrows<std::system_error>([&] { fatal.receive(tls::alert, tlsHex("0214"), traffic, secret); });
         require(fatal.closed);
         require(!fatal.beginClose());
         require(!fatal.takeAlert());
@@ -358,9 +325,7 @@ const Scenario tlsCredentials("TLS loads matching PEM formats and preserves the 
     };
     then("an invalid private key PEM preserves the identity", [&] {
         std::ofstream(invalid) << "-----BEGIN EC PRIVATE KEY-----\nAAAA????\n-----END EC PRIVATE KEY-----\n";
-        requireThrows<tls::Error>([&] {
-            credentials.reload(certificate, invalid);
-        });
+        requireThrows<tls::Error>([&] { credentials.reload(certificate, invalid); });
         require(credentials.snapshot() == expected);
     });
     then("a nonmatching private key preserves the identity", [&] {
@@ -375,11 +340,7 @@ const Scenario tlsCredentials("TLS loads matching PEM formats and preserves the 
         der[static_cast<std::size_t>(scalar.data() - der.data())] ^= 1;
         const auto keyPath                                         = temporary.path() / "other-key.pem";
         writePem(keyPath, "EC PRIVATE KEY", std::move(der));
-        requireThrows<tls::Error>(
-            [&] {
-                credentials.reload(certificate, keyPath);
-            },
-            contains("certificate and private key do not match"));
+        requireThrows<tls::Error>([&] { credentials.reload(certificate, keyPath); }, contains("certificate and private key do not match"));
         require(credentials.snapshot() == expected);
     });
     then("an unsigned leaf or malformed intermediate preserves the identity", [&] {
@@ -390,9 +351,7 @@ const Scenario tlsCredentials("TLS loads matching PEM formats and preserves the 
         const auto       chain = temporary.path() / "chain.pem";
         writePem(chain, "CERTIFICATE", leaf);
         writePem(chain, "CERTIFICATE", Bytes{0});
-        requireThrows<tls::Error>([&] {
-            credentials.reload(chain, sec1);
-        });
+        requireThrows<tls::Error>([&] { credentials.reload(chain, sec1); });
         require(credentials.snapshot() == expected);
 
         require(leaf[1] == 0x82);  // The fixture uses a two-byte DER length.
@@ -405,9 +364,7 @@ const Scenario tlsCredentials("TLS loads matching PEM formats and preserves the 
         leaf[3]                 = static_cast<tls::Byte>(size - 4);
         const auto unsignedLeaf = temporary.path() / "unsigned.pem";
         writePem(unsignedLeaf, "CERTIFICATE", std::move(leaf));
-        requireThrows<tls::Error>([&] {
-            credentials.reload(unsignedLeaf, sec1);
-        });
+        requireThrows<tls::Error>([&] { credentials.reload(unsignedLeaf, sec1); });
         require(credentials.snapshot() == expected);
     });
 });

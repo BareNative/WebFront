@@ -118,9 +118,7 @@ const Scenario functionReturnScenario{
             webfront::testing::InlineTaskScope scope;
             auto                               ws = websocket::WebSocket<Net>::create(socket, scope);
 
-            then("Header command byte is functionReturn", [&] {
-                require(static_cast<msg::Command>(message.header()[0]) == msg::Command::functionReturn);
-            });
+            then("Header command byte is functionReturn", [&] { require(static_cast<msg::Command>(message.header()[0]) == msg::Command::functionReturn); });
 
             when("An exception is encoded", [&] {
                 std::string exceptionText = "Parameter error";
@@ -160,9 +158,7 @@ const Scenario functionReturnScenario{
                     auto                              funcRet = msg::FunctionReturn<>::castFromRawData(decoder.payload());
                     std::tuple<int, std::string, int> tupleValue;
                     auto                              undecodedData = funcRet->payload();
-                    requireThrows<std::runtime_error>([&] {
-                        funcRet->decodeParameter(tupleValue, undecodedData);
-                    });
+                    requireThrows<std::runtime_error>([&] { funcRet->decodeParameter(tupleValue, undecodedData); });
                 });
                 then("A Frame decoded should retrieve the encoded parameters", [&] {
                     websocket::FrameDecoder decoder;
@@ -251,9 +247,7 @@ const Scenario strings65536{"Strings of 65536 bytes or more use a 32-bit length"
                                     string text;
                                     for (int i = 0; i < 40000; ++i)
                                         text += "\xe2\x82\xac";  // the euro sign, 3 bytes
-                                    then("the size counts bytes, not characters", [&] {
-                                        require(roundTrip(text) == text);
-                                    });
+                                    then("the size counts bytes, not characters", [&] { require(roundTrip(text) == text); });
                                 });
                                 given("a longString header whose payload is truncated or inconsistent", [&] {
                                     auto decode = [](span<const byte> bytes) {
@@ -270,17 +264,11 @@ const Scenario strings65536{"Strings of 65536 bytes or more use a 32-bit length"
                                     };
                                     then("a header shorter than five bytes is refused", [&] {
                                         const vector<byte> header{byte{static_cast<uint8_t>(msg::CodedType::longString)}, byte{1}, byte{0}};
-                                        requireThrows<runtime_error>([&] {
-                                            decode(header);
-                                        });
+                                        requireThrows<runtime_error>([&] { decode(header); });
                                     });
                                     then("a length that exceeds the bytes present is refused", [&] {
-                                        requireThrows<runtime_error>([&] {
-                                            decode(long5(70000, 69999));
-                                        });
-                                        requireThrows<runtime_error>([&] {
-                                            decode(long5(0xffffffffu, 10));
-                                        });
+                                        requireThrows<runtime_error>([&] { decode(long5(70000, 69999)); });
+                                        requireThrows<runtime_error>([&] { decode(long5(0xffffffffu, 10)); });
                                     });
                                     then("the exact length decodes and leaves the cursor after it", [&] {
                                         auto             bytes = long5(70000, 70000);
@@ -294,9 +282,7 @@ const Scenario strings65536{"Strings of 65536 bytes or more use a 32-bit length"
                                         auto             bytes = long5(5, 5);
                                         int              number{};
                                         span<const byte> payload{bytes};
-                                        requireThrows<runtime_error>([&] {
-                                            msg::FunctionCall<>::decodeParameter(number, payload);
-                                        });
+                                        requireThrows<runtime_error>([&] { msg::FunctionCall<>::decodeParameter(number, payload); });
                                     });
                                 });
                                 given("a policy whose messages cannot exceed 1 MiB", [&] {
@@ -309,25 +295,20 @@ const Scenario strings65536{"Strings of 65536 bytes or more use a 32-bit length"
                                         require(message.getPayloadSize() == 1024 * 1024 - 12);
                                     });
                                     then("a string one byte too large throws length_error and leaves the message untouched", [&] {
-                                        requireThrows<length_error>([&] {
-                                            message.encodeParameter(string(1024 * 1024 - 12 - 4, 'x'), frame);
-                                        });
+                                        requireThrows<length_error>([&] { message.encodeParameter(string(1024 * 1024 - 12 - 4, 'x'), frame); });
                                         require(message.getPayloadSize() == 0);
                                         require(message.getParametersCount() == 0);
                                         require(frame.size() == message.header().size());
                                     });
                                     then("the bound counts what the message already carries", [&] {
                                         message.encodeParameter(string(600 * 1024, 'x'), frame);
-                                        requireThrows<length_error>([&] {
-                                            message.encodeParameter(string(600 * 1024, 'y'), frame);
-                                        });
+                                        requireThrows<length_error>([&] { message.encodeParameter(string(600 * 1024, 'y'), frame); });
                                     });
                                 });
                                 given("an exception message longer than 65535 bytes, with a two-byte character across the limit", [&] {
                                     const runtime_error error{string(65534, 'x') + "\xc3\xa9" + string(10, 'y')};
-                                    then("the message is cut before the first character that does not fit whole", [&] {
-                                        require(roundTrip(error) == string(65534, 'x'));
-                                    });
+                                    then("the message is cut before the first character that does not fit whole",
+                                         [&] { require(roundTrip(error) == string(65534, 'x')); });
                                 });
                             }};
 
@@ -423,9 +404,7 @@ const Scenario listsStrings{
                 {"b", 0, false, {}},
                 {"c", -1, true, vector<uint8_t>(300, 7)}
             };
-            then("every field of every record crosses the wire", [&] {
-                require(listRoundTrip(entries) == entries);
-            });
+            then("every field of every record crosses the wire", [&] { require(listRoundTrip(entries) == entries); });
         });
         given("a list of typed arrays and a list of bitsets", [&] {
             const vector<vector<uint8_t>> chunks{{1}, vector<uint8_t>(500, 9), {}};
@@ -440,17 +419,14 @@ const Scenario listsStrings{
                 {"x", "y"},
                 "next"
             };
-            then("the list is nested in the tuple, not in a list", [&] {
-                require(listRoundTrip(page) == page);
-            });
+            then("the list is nested in the tuple, not in a list", [&] { require(listRoundTrip(page) == page); });
         });
         given("a list sent by JavaScript as a plain array, hence a tuple", [&] {
             vector<byte> tupleBytes{byte{static_cast<uint8_t>(msg::CodedType::tuple)}, byte{2}};
             for (const auto& element : {wireString("one"), wireString("two")})
                 tupleBytes.insert(tupleBytes.end(), element.begin(), element.end());
-            then("it decodes into a vector of the same elements", [&] {
-                require(decodedParameter<vector<string>>(tupleBytes) == vector<string>{"one", "two"});
-            });
+            then("it decodes into a vector of the same elements",
+                 [&] { require(decodedParameter<vector<string>>(tupleBytes) == vector<string>{"one", "two"}); });
             then("a tuple of other elements is still refused", [&] {
                 requireThrows<runtime_error>([&] {
                     decodedParameter<vector<string>>(
@@ -460,12 +436,9 @@ const Scenario listsStrings{
         });
         given("lists that are heterogeneous, truncated or inconsistent", [&] {
             then("an element of another type than the first is refused", [&] {
-                requireThrows<runtime_error>([&] {
-                    decodedParameter<vector<string>>(listBytes(2, {wireString("a"), wireNumber(1)}));
-                });
-                requireThrows<runtime_error>([&] {
-                    (decodedParameter<vector<tuple<string, int>>>(listBytes(2, {encodedParameter(tuple<string, int>{"a", 1}), wireString("b")})));
-                });
+                requireThrows<runtime_error>([&] { decodedParameter<vector<string>>(listBytes(2, {wireString("a"), wireNumber(1)})); });
+                requireThrows<runtime_error>(
+                    [&] { (decodedParameter<vector<tuple<string, int>>>(listBytes(2, {encodedParameter(tuple<string, int>{"a", 1}), wireString("b")}))); });
             });
             then("a tuple of another arity than the first is refused", [&] {
                 requireThrows<runtime_error>([&] {
@@ -474,63 +447,40 @@ const Scenario listsStrings{
                 });
             });
             then("a list where a string is expected, or an exception inside a list, is refused", [&] {
-                requireThrows<runtime_error>([&] {
-                    decodedParameter<vector<string>>(listBytes(1, {listBytes(0, {})}));
-                });
+                requireThrows<runtime_error>([&] { decodedParameter<vector<string>>(listBytes(1, {listBytes(0, {})})); });
                 const vector<byte> exception{byte{static_cast<uint8_t>(msg::CodedType::exception)}, byte{1}, byte{0}, byte{'x'}};
-                requireThrows<runtime_error>([&] {
-                    decodedParameter<vector<string>>(listBytes(1, {exception}));
-                });
+                requireThrows<runtime_error>([&] { decodedParameter<vector<string>>(listBytes(1, {exception})); });
             });
             then("a count larger than the bytes that follow is refused without allocating for it", [&] {
-                requireThrows<runtime_error>([&] {
-                    decodedParameter<vector<string>>(listBytes(0xffffffffu, {wireString("a")}));
-                });
-                requireThrows<runtime_error>([&] {
-                    decodedParameter<vector<string>>(listBytes(3, {wireString("a"), wireString("b")}));
-                });
+                requireThrows<runtime_error>([&] { decodedParameter<vector<string>>(listBytes(0xffffffffu, {wireString("a")})); });
+                requireThrows<runtime_error>([&] { decodedParameter<vector<string>>(listBytes(3, {wireString("a"), wireString("b")})); });
             });
             then("a header shorter than five bytes, or an element cut short, is refused", [&] {
-                requireThrows<runtime_error>([&] {
-                    decodedParameter<vector<string>>(vector<byte>{byte{static_cast<uint8_t>(msg::CodedType::list)}, byte{1}});
-                });
+                requireThrows<runtime_error>(
+                    [&] { decodedParameter<vector<string>>(vector<byte>{byte{static_cast<uint8_t>(msg::CodedType::list)}, byte{1}}); });
                 auto cut = listBytes(1, {wireString("abcdef")});
                 cut.pop_back();
-                requireThrows<runtime_error>([&] {
-                    decodedParameter<vector<string>>(cut);
-                });
+                requireThrows<runtime_error>([&] { decodedParameter<vector<string>>(cut); });
             });
             then("a list decoded into another kind of destination is refused", [&] {
-                requireThrows<runtime_error>([&] {
-                    decodedParameter<string>(listBytes(0, {}));
-                });
-                requireThrows<runtime_error>([&] {
-                    decodedParameter<int>(listBytes(0, {}));
-                });
-                requireThrows<runtime_error>([&] {
-                    decodedParameter<vector<string>>(encodedParameter(vector<uint8_t>{1}));
-                });
+                requireThrows<runtime_error>([&] { decodedParameter<string>(listBytes(0, {})); });
+                requireThrows<runtime_error>([&] { decodedParameter<int>(listBytes(0, {})); });
+                requireThrows<runtime_error>([&] { decodedParameter<vector<string>>(encodedParameter(vector<uint8_t>{1})); });
             });
         });
         given("elements whose values decode into the destination but whose wire shapes differ", [&] {
             const auto boolTuple   = encodedParameter(tuple<bool>{true});
             const auto numberTuple = encodedParameter(tuple<double>{1});
-            then("a list of [true] and [1] is refused although a number decodes as a bool", [&] {
-                requireThrows<runtime_error>([&] {
-                    decodedParameter<vector<tuple<bool>>>(listBytes(2, {boolTuple, numberTuple}));
-                });
-            });
+            then("a list of [true] and [1] is refused although a number decodes as a bool",
+                 [&] { requireThrows<runtime_error>([&] { decodedParameter<vector<tuple<bool>>>(listBytes(2, {boolTuple, numberTuple})); }); });
             then("the same holds for a plain JavaScript array, which arrives as a tuple", [&] {
                 vector<byte> asTuple{byte{static_cast<uint8_t>(msg::CodedType::tuple)}, byte{2}};
                 for (const auto* element : {&boolTuple, &numberTuple})
                     asTuple.insert(asTuple.end(), element->begin(), element->end());
-                requireThrows<runtime_error>([&] {
-                    decodedParameter<vector<tuple<bool>>>(asTuple);
-                });
+                requireThrows<runtime_error>([&] { decodedParameter<vector<tuple<bool>>>(asTuple); });
             });
-            then("true and false are one shape", [&] {
-                require(decodedParameter<vector<tuple<bool>>>(listBytes(2, {boolTuple, encodedParameter(tuple<bool>{false})})).size() == 2);
-            });
+            then("true and false are one shape",
+                 [&] { require(decodedParameter<vector<tuple<bool>>>(listBytes(2, {boolTuple, encodedParameter(tuple<bool>{false})})).size() == 2); });
             then("different fields at the same position are refused, equal shapes with different string headers are accepted", [&] {
                 requireThrows<runtime_error>([&] {
                     (decodedParameter<vector<tuple<string, double>>>(
@@ -559,11 +509,8 @@ const Scenario listsStrings{
                 bytes.push_back(byte{1});
             }
             bytes.push_back(byte{static_cast<uint8_t>(msg::CodedType::booleanTrue)});
-            then("the shape check refuses them before the stack is at risk", [&] {
-                requireThrows<runtime_error>([&] {
-                    decodedParameter<vector<tuple<bool>>>(bytes);
-                });
-            });
+            then("the shape check refuses them before the stack is at risk",
+                 [&] { requireThrows<runtime_error>([&] { decodedParameter<vector<tuple<bool>>>(bytes); }); });
         });
         given("tuples nested exactly at and just past the shared limit of 32 levels", [&] {
             const auto nested = [](int levels) {
@@ -581,12 +528,8 @@ const Scenario listsStrings{
                 using Level32 = tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<
                     tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<tuple<bool>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>;
                 static_assert(msg::tuple_depth_v<Level32> == 32);
-                requireNothrow([&] {
-                    decodedParameter<vector<Level32>>(nested(32));
-                });
-                requireThrows<runtime_error>([&] {
-                    decodedParameter<vector<Level32>>(nested(33));
-                });
+                requireNothrow([&] { decodedParameter<vector<Level32>>(nested(32)); });
+                requireThrows<runtime_error>([&] { decodedParameter<vector<Level32>>(nested(33)); });
             });
         });
     }};
@@ -600,21 +543,15 @@ const Scenario listsRespect{
             using SmallPolicy = http::CustomBuffersPolicy<8192, 8192, 32768, 1024>;
             msg::FunctionReturn<SmallPolicy>             message;
             websocket::Frame<networking::NetworkingMock> frame{span(reinterpret_cast<const byte*>(message.header().data()), message.header().size())};
-            then("a list that does not fit throws length_error", [&] {
-                requireThrows<length_error>([&] {
-                    message.encodeParameter(vector<string>(200, string(10, 'x')), frame);
-                });
-            });
+            then("a list that does not fit throws length_error",
+                 [&] { requireThrows<length_error>([&] { message.encodeParameter(vector<string>(200, string(10, 'x')), frame); }); });
         });
         given("a policy whose header buffer is small", [&] {
             using TinyPolicy = http::CustomBuffersPolicy<8192, 8192, 64>;
             msg::FunctionReturn<TinyPolicy>              message;
             websocket::Frame<networking::NetworkingMock> frame{span(reinterpret_cast<const byte*>(message.header().data()), message.header().size())};
-            then("a list with more element headers than the buffer holds overflows explicitly", [&] {
-                requireThrows<http::BufferOverflowException>([&] {
-                    message.encodeParameter(vector<string>(100, "x"), frame);
-                });
-            });
+            then("a list with more element headers than the buffer holds overflows explicitly",
+                 [&] { requireThrows<http::BufferOverflowException>([&] { message.encodeParameter(vector<string>(100, "x"), frame); }); });
         });
     }};
 
@@ -625,94 +562,72 @@ const Scenario typedArray{"A typed array that exactly fills the message size is 
                                   span(reinterpret_cast<const byte*>(message.header().data()), message.header().size())};
                               then("its header is counted once", [&] {
                                   const vector<uint8_t> bytes(18, 1);  // 12 header bytes + 2 + 18 = 32
-                                  requireNothrow([&] {
-                                      message.encodeParameter(bytes, frame);
-                                  });
+                                  requireNothrow([&] { message.encodeParameter(bytes, frame); });
                                   require(message.getPayloadSize() == 20);
                               });
-                              then("one more byte is refused", [&] {
-                                  requireThrows<length_error>([&] {
-                                      message.encodeParameter(vector<uint8_t>(19, 1), frame);
-                                  });
-                              });
+                              then("one more byte is refused",
+                                   [&] { requireThrows<length_error>([&] { message.encodeParameter(vector<uint8_t>(19, 1), frame); }); });
                           }};
 
-const Scenario exceptionsCarry{"Exceptions carry a code and a message", [] {
-                                   auto decodeBoth = [](const vector<byte>& bytes) {
-                                       string           code, message;
-                                       span<const byte> payload{bytes};
-                                       msg::FunctionReturn<>::decodeException(code, message, payload);
-                                       require(payload.empty());
-                                       return pair<string, string>{code, message};
-                                   };
-                                   given("an application error", [&] {
-                                       const BridgeError error{"quota:exceeded", "no space left"};
-                                       then("the wire carries the code, then the message", [&] {
-                                           const auto bytes = encodedParameter(error);
-                                           require(bytes.size() == 2 + 14 + 2 + 13);
-                                           require(bytes[0] == byte{static_cast<uint8_t>(msg::CodedType::exception)});
-                                           require(bytes[1] == byte{14});
-                                           require(decodeBoth(bytes) == pair<string, string>{"quota:exceeded", "no space left"});
-                                       });
-                                       then("decoded as a string, the exception is its message", [&] {
-                                           require(roundTrip(error) == "no space left");
-                                       });
-                                   });
-                                   given("an ordinary exception", [&] {
-                                       then("it is sent with the generic code", [&] {
-                                           require(decodeBoth(encodedParameter(runtime_error{"boom"}))
-                                                   == pair<string, string>{string(bridge_code::generic), "boom"});
-                                           require(decodeBoth(encodedParameter(out_of_range{"gone"})).first == bridge_code::generic);
-                                       });
-                                   });
-                                   given("an error of the bridge", [&] {
-                                       then("its reserved code crosses the wire", [&] {
-                                           require(decodeBoth(encodedParameter(detail::makeBridgeError(bridge_code::cancelled, "stopped"))).first
-                                                   == bridge_code::cancelled);
-                                       });
-                                   });
-                                   given("an exception message longer than 65535 bytes", [&] {
-                                       then("the code is kept and the message is cut before a character that does not fit", [&] {
-                                           const BridgeError error{"big", string(65534, 'x') + "\xc3\xa9" + string(10, 'y')};
-                                           require(decodeBoth(encodedParameter(error)) == pair<string, string>{"big", string(65534, 'x')});
-                                       });
-                                   });
-                                   given("a truncated exception", [&] {
-                                       auto bytes = encodedParameter(BridgeError{"code", "message"});
-                                       then("every cut is refused", [&] {
-                                           for (size_t keep = 0; keep < bytes.size(); ++keep) {
-                                               const vector<byte> cut(bytes.begin(), bytes.begin() + static_cast<ptrdiff_t>(keep));
-                                               string             code, message;
-                                               span<const byte>   payload{cut};
-                                               requireThrows<runtime_error>([&] {
-                                                   msg::FunctionReturn<>::decodeException(code, message, payload);
-                                               });
-                                           }
-                                       });
-                                   });
-                                   given("a code that is ill-formed or reserved", [&] {
-                                       then("an application cannot build the error", [&] {
-                                           requireThrows<invalid_argument>([&] {
-                                               BridgeError("", "m");
-                                           });
-                                           requireThrows<invalid_argument>([&] {
-                                               BridgeError(string(65, 'a'), "m");
-                                           });
-                                           requireThrows<invalid_argument>([&] {
-                                               BridgeError("with space", "m");
-                                           });
-                                           requireThrows<invalid_argument>([&] {
-                                               BridgeError("webfront.cancelled", "m");
-                                           });
-                                           requireNothrow([&] {
-                                               BridgeError(string(64, 'a'), "m");
-                                           });
-                                       });
-                                       then("a peer's ill-formed code becomes the generic one", [&] {
-                                           require(detail::makeBridgeError("bad code", "m").code() == bridge_code::generic);
-                                       });
-                                   });
-                               }};
+const Scenario exceptionsCarry{
+    "Exceptions carry a code and a message",
+    [] {
+        auto decodeBoth = [](const vector<byte>& bytes) {
+            string           code, message;
+            span<const byte> payload{bytes};
+            msg::FunctionReturn<>::decodeException(code, message, payload);
+            require(payload.empty());
+            return pair<string, string>{code, message};
+        };
+        given("an application error", [&] {
+            const BridgeError error{"quota:exceeded", "no space left"};
+            then("the wire carries the code, then the message", [&] {
+                const auto bytes = encodedParameter(error);
+                require(bytes.size() == 2 + 14 + 2 + 13);
+                require(bytes[0] == byte{static_cast<uint8_t>(msg::CodedType::exception)});
+                require(bytes[1] == byte{14});
+                require(decodeBoth(bytes) == pair<string, string>{"quota:exceeded", "no space left"});
+            });
+            then("decoded as a string, the exception is its message", [&] { require(roundTrip(error) == "no space left"); });
+        });
+        given("an ordinary exception", [&] {
+            then("it is sent with the generic code", [&] {
+                require(decodeBoth(encodedParameter(runtime_error{"boom"})) == pair<string, string>{string(bridge_code::generic), "boom"});
+                require(decodeBoth(encodedParameter(out_of_range{"gone"})).first == bridge_code::generic);
+            });
+        });
+        given("an error of the bridge", [&] {
+            then("its reserved code crosses the wire",
+                 [&] { require(decodeBoth(encodedParameter(detail::makeBridgeError(bridge_code::cancelled, "stopped"))).first == bridge_code::cancelled); });
+        });
+        given("an exception message longer than 65535 bytes", [&] {
+            then("the code is kept and the message is cut before a character that does not fit", [&] {
+                const BridgeError error{"big", string(65534, 'x') + "\xc3\xa9" + string(10, 'y')};
+                require(decodeBoth(encodedParameter(error)) == pair<string, string>{"big", string(65534, 'x')});
+            });
+        });
+        given("a truncated exception", [&] {
+            auto bytes = encodedParameter(BridgeError{"code", "message"});
+            then("every cut is refused", [&] {
+                for (size_t keep = 0; keep < bytes.size(); ++keep) {
+                    const vector<byte> cut(bytes.begin(), bytes.begin() + static_cast<ptrdiff_t>(keep));
+                    string             code, message;
+                    span<const byte>   payload{cut};
+                    requireThrows<runtime_error>([&] { msg::FunctionReturn<>::decodeException(code, message, payload); });
+                }
+            });
+        });
+        given("a code that is ill-formed or reserved", [&] {
+            then("an application cannot build the error", [&] {
+                requireThrows<invalid_argument>([&] { BridgeError("", "m"); });
+                requireThrows<invalid_argument>([&] { BridgeError(string(65, 'a'), "m"); });
+                requireThrows<invalid_argument>([&] { BridgeError("with space", "m"); });
+                requireThrows<invalid_argument>([&] { BridgeError("webfront.cancelled", "m"); });
+                requireNothrow([&] { BridgeError(string(64, 'a'), "m"); });
+            });
+            then("a peer's ill-formed code becomes the generic one", [&] { require(detail::makeBridgeError("bad code", "m").code() == bridge_code::generic); });
+        });
+    }};
 
 const Scenario functionCallCorrelation{"Function call correlation identifiers", [] {
                                            msg::FunctionCall<> message;
@@ -810,34 +725,26 @@ const Scenario malformedNumeric{"Malformed numeric array payloads are rejected",
                                         vector<uint8_t>  output;
                                         array<byte, 3>   truncated{byte{static_cast<uint8_t>(msg::CodedType::smallArrayU8)}, byte{2}, byte{1}};
                                         span<const byte> payload{truncated};
-                                        requireThrows<runtime_error>([&] {
-                                            msg::FunctionCall<>::decodeParameter(output, payload);
-                                        });
+                                        requireThrows<runtime_error>([&] { msg::FunctionCall<>::decodeParameter(output, payload); });
                                     });
 
                                     given("A fixed-size destination whose length disagrees with the payload", [&] {
                                         array<uint16_t, 2> fixed{};
                                         span<const byte>   payload{threeUint16s};
-                                        requireThrows<runtime_error>([&] {
-                                            msg::FunctionCall<>::decodeParameter(fixed, payload);
-                                        });
+                                        requireThrows<runtime_error>([&] { msg::FunctionCall<>::decodeParameter(fixed, payload); });
                                     });
 
                                     given("A wire type that does not match the destination element type", [&] {
                                         vector<uint32_t> output;
                                         span<const byte> payload{threeUint16s};
-                                        requireThrows<runtime_error>([&] {
-                                            msg::FunctionCall<>::decodeParameter(output, payload);
-                                        });
+                                        requireThrows<runtime_error>([&] { msg::FunctionCall<>::decodeParameter(output, payload); });
                                     });
 
                                     given("An array header truncated before its length field", [&] {
                                         vector<uint16_t> output;
                                         array<byte, 2>   shortHeader{byte{static_cast<uint8_t>(msg::CodedType::arrayU16)}, byte{1}};
                                         span<const byte> payload{shortHeader};
-                                        requireThrows<runtime_error>([&] {
-                                            msg::FunctionCall<>::decodeParameter(output, payload);
-                                        });
+                                        requireThrows<runtime_error>([&] { msg::FunctionCall<>::decodeParameter(output, payload); });
                                     });
                                 }};
 
@@ -846,24 +753,18 @@ const Scenario decodeParameterRejects{"decodeParameter rejects malformed and mis
                                               span<const byte> payload{bytes};
                                               msg::FunctionCall<>::decodeParameter(target, payload);
                                           };
-                                          auto coded = [](msg::CodedType type) {
-                                              return byte{static_cast<uint8_t>(type)};
-                                          };
+                                          auto coded = [](msg::CodedType type) { return byte{static_cast<uint8_t>(type)}; };
 
                                           given("An empty payload", [&] {
                                               string           target;
                                               span<const byte> payload{};
-                                              requireThrows<runtime_error>([&] {
-                                                  msg::FunctionCall<>::decodeParameter(target, payload);
-                                              });
+                                              requireThrows<runtime_error>([&] { msg::FunctionCall<>::decodeParameter(target, payload); });
                                           });
 
                                           given("An unknown coded type", [&] {
                                               string         target;
                                               array<byte, 1> unknown{byte{0xfe}};
-                                              requireThrows<runtime_error>([&] {
-                                                  decodeInto(target, unknown);
-                                              });
+                                              requireThrows<runtime_error>([&] { decodeInto(target, unknown); });
                                           });
 
                                           given("A value decoded into the wrong destination type", [&] {
@@ -880,24 +781,12 @@ const Scenario decodeParameterRejects{"decodeParameter rejects malformed and mis
                                               int             asInt{};
                                               vector<uint8_t> asVector;
 
-                                              requireThrows<runtime_error>([&] {
-                                                  decodeInto(asString, boolean);
-                                              });
-                                              requireThrows<runtime_error>([&] {
-                                                  decodeInto(asBool, smallString);
-                                              });
-                                              requireThrows<runtime_error>([&] {
-                                                  decodeInto(asString, number);
-                                              });
-                                              requireThrows<runtime_error>([&] {
-                                                  decodeInto(asInt, tuple);
-                                              });
-                                              requireThrows<runtime_error>([&] {
-                                                  decodeInto(asInt, array8);
-                                              });
-                                              requireThrows<runtime_error>([&] {
-                                                  decodeInto(asVector, boolean);
-                                              });
+                                              requireThrows<runtime_error>([&] { decodeInto(asString, boolean); });
+                                              requireThrows<runtime_error>([&] { decodeInto(asBool, smallString); });
+                                              requireThrows<runtime_error>([&] { decodeInto(asString, number); });
+                                              requireThrows<runtime_error>([&] { decodeInto(asInt, tuple); });
+                                              requireThrows<runtime_error>([&] { decodeInto(asInt, array8); });
+                                              requireThrows<runtime_error>([&] { decodeInto(asVector, boolean); });
                                           });
 
                                           given("String payloads truncated after their type byte", [&] {
@@ -907,85 +796,60 @@ const Scenario decodeParameterRejects{"decodeParameter rejects malformed and mis
                                               array<byte, 3> smallBody{coded(msg::CodedType::smallString), byte{8}, byte{'a'}};
                                               array<byte, 4> longBody{coded(msg::CodedType::string), byte{8}, byte{0}, byte{'a'}};
 
-                                              requireThrows<runtime_error>([&] {
-                                                  decodeInto(target, smallHeader);
-                                              });
-                                              requireThrows<runtime_error>([&] {
-                                                  decodeInto(target, longHeader);
-                                              });
-                                              requireThrows<runtime_error>([&] {
-                                                  decodeInto(target, smallBody);
-                                              });
-                                              requireThrows<runtime_error>([&] {
-                                                  decodeInto(target, longBody);
-                                              });
+                                              requireThrows<runtime_error>([&] { decodeInto(target, smallHeader); });
+                                              requireThrows<runtime_error>([&] { decodeInto(target, longHeader); });
+                                              requireThrows<runtime_error>([&] { decodeInto(target, smallBody); });
+                                              requireThrows<runtime_error>([&] { decodeInto(target, longBody); });
                                           });
 
                                           given("A number payload shorter than a double", [&] {
                                               double         target{};
                                               array<byte, 4> shortNumber{coded(msg::CodedType::number), byte{0}, byte{0}, byte{0}};
-                                              requireThrows<runtime_error>([&] {
-                                                  decodeInto(target, shortNumber);
-                                              });
+                                              requireThrows<runtime_error>([&] { decodeInto(target, shortNumber); });
                                           });
 
                                           given("A tuple whose declared arity differs from the destination", [&] {
                                               tuple<int, string> target;
                                               array<byte, 2>     wrongArity{coded(msg::CodedType::tuple), byte{3}};
                                               array<byte, 1>     truncatedHeader{coded(msg::CodedType::tuple)};
-                                              requireThrows<runtime_error>([&] {
-                                                  decodeInto(target, wrongArity);
-                                              });
-                                              requireThrows<runtime_error>([&] {
-                                                  decodeInto(target, truncatedHeader);
-                                              });
+                                              requireThrows<runtime_error>([&] { decodeInto(target, wrongArity); });
+                                              requireThrows<runtime_error>([&] { decodeInto(target, truncatedHeader); });
                                           });
                                       }};
 
-const Scenario bufferOverflow{"BufferOverflow", [] {
-                                  using Net        = networking::NetworkingMock;
-                                  using TinyPolicy = http::CustomBuffersPolicy<8192, 8192, 12>;
+const Scenario bufferOverflow{
+    "BufferOverflow",
+    [] {
+        using Net        = networking::NetworkingMock;
+        using TinyPolicy = http::CustomBuffersPolicy<8192, 8192, 12>;
 
-                                  given("A FunctionCall with a tiny buffer", [&] {
-                                      msg::FunctionCall<TinyPolicy> message;
-                                      websocket::Frame<Net>         frame{
-                                          std::span(reinterpret_cast<const std::byte*>(message.header().data()), message.header().size())};
+        given("A FunctionCall with a tiny buffer", [&] {
+            msg::FunctionCall<TinyPolicy> message;
+            websocket::Frame<Net>         frame{std::span(reinterpret_cast<const std::byte*>(message.header().data()), message.header().size())};
 
-                                      when("Number overflows the buffer", [&] {
-                                          message.encodeParameter("fn", frame);  // 2 bytes in buffer (type + uint8 size)
-                                          message.encodeParameter(1, frame);     // 9 bytes in buffer (type + double) → total 11
+            when("Number overflows the buffer", [&] {
+                message.encodeParameter("fn", frame);  // 2 bytes in buffer (type + uint8 size)
+                message.encodeParameter(1, frame);     // 9 bytes in buffer (type + double) → total 11
 
-                                          then("Next number overflows", [&] {
-                                              requireThrows<http::BufferOverflowException>([&] {
-                                                  message.encodeParameter(2, frame);
-                                              });
-                                          });
-                                      });
+                then("Next number overflows", [&] { requireThrows<http::BufferOverflowException>([&] { message.encodeParameter(2, frame); }); });
+            });
 
-                                      when("Boolean overflows the buffer", [&] {
-                                          message.encodeParameter("fn", frame);  // 2 bytes → total 2
-                                          message.encodeParameter(1, frame);     // 9 bytes → total 11
-                                          message.encodeParameter(true, frame);  // 1 byte  → total 12 (exactly full)
+            when("Boolean overflows the buffer", [&] {
+                message.encodeParameter("fn", frame);  // 2 bytes → total 2
+                message.encodeParameter(1, frame);     // 9 bytes → total 11
+                message.encodeParameter(true, frame);  // 1 byte  → total 12 (exactly full)
 
-                                          then("Next boolean overflows", [&] {
-                                              requireThrows<http::BufferOverflowException>([&] {
-                                                  message.encodeParameter(false, frame);
-                                              });
-                                          });
-                                      });
+                then("Next boolean overflows", [&] { requireThrows<http::BufferOverflowException>([&] { message.encodeParameter(false, frame); }); });
+            });
 
-                                      when("String header overflows the buffer", [&] {
-                                          message.encodeParameter("fn", frame);  // 2 bytes → total 2
-                                          message.encodeParameter(1, frame);     // 9 bytes → total 11
+            when("String header overflows the buffer", [&] {
+                message.encodeParameter("fn", frame);  // 2 bytes → total 2
+                message.encodeParameter(1, frame);     // 9 bytes → total 11
 
-                                          then("Next string header overflows", [&] {
-                                              requireThrows<http::BufferOverflowException>([&] {
-                                                  message.encodeParameter("x", frame);
-                                              });
-                                          });
-                                      });
-                                  });
-                              }};
+                then("Next string header overflows", [&] { requireThrows<http::BufferOverflowException>([&] { message.encodeParameter("x", frame); }); });
+            });
+        });
+    }};
 
 const Scenario emptyWire{"Empty wire strings are decoded without indexing past the input", [] {
                              for (auto bytes : {
@@ -1007,9 +871,7 @@ const Scenario wireNumbers{"Wire numbers outside an integer result range are rej
                                    std::memcpy(bytes.data() + 1, &number, sizeof(number));
                                    std::span<const std::byte> input(bytes);
                                    int                        value{};
-                                   requireThrows<std::runtime_error>([&] {
-                                       msg::FunctionCall<>::decodeParameter(value, input);
-                                   });
+                                   requireThrows<std::runtime_error>([&] { msg::FunctionCall<>::decodeParameter(value, input); });
                                }
                            }};
 
@@ -1030,18 +892,12 @@ const Scenario wireInteger{"Wire integer conversion keeps truncation and handles
                                require(value == std::numeric_limits<int>::max());
 
                                std::uint64_t unsignedValue{};
-                               requireThrows<std::runtime_error>([&] {
-                                   decode(18446744073709551616.0, unsignedValue);
-                               });
-                               requireThrows<std::runtime_error>([&] {
-                                   decode(-1.0, unsignedValue);
-                               });
+                               requireThrows<std::runtime_error>([&] { decode(18446744073709551616.0, unsignedValue); });
+                               requireThrows<std::runtime_error>([&] { decode(-1.0, unsignedValue); });
                                decode(9223372036854775808.0, unsignedValue);
                                require(unsignedValue == (std::uint64_t{1} << 63));
                                std::int64_t signedValue{};
-                               requireThrows<std::runtime_error>([&] {
-                                   decode(9223372036854775808.0, signedValue);
-                               });
+                               requireThrows<std::runtime_error>([&] { decode(9223372036854775808.0, signedValue); });
                                decode(-9223372036854775808.0, signedValue);
                                require(signedValue == std::numeric_limits<std::int64_t>::min());
                            }};
@@ -1155,9 +1011,7 @@ const Scenario bitsetDecoding{"Bitset decoding rejects wrong types, lengths, pad
                                   auto       reject = [](const vector<byte>& bytes) {
                                       span<const byte> data{bytes};
                                       bitset<9>        output{7};
-                                      requireThrows<runtime_error>([&] {
-                                          msg::FunctionReturn<>::decodeParameter(output, data);
-                                      });
+                                      requireThrows<runtime_error>([&] { msg::FunctionReturn<>::decodeParameter(output, data); });
                                       require(output.to_ulong() == 7);
                                       require(data.size() == bytes.size());
                                   };
@@ -1219,8 +1073,6 @@ const Scenario encodingBridge{
                 throw;
             }
             cout.rdbuf(previous);
-            then("the encoder printed nothing (the HTML bridge paid for console output on every message)", [&] {
-                require(captured.str().empty());
-            });
+            then("the encoder printed nothing (the HTML bridge paid for console output on every message)", [&] { require(captured.str().empty()); });
         });
     }};

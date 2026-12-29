@@ -41,16 +41,12 @@ struct Gate {
         std::unique_lock lock(mutex);
         ++waiting;
         changed.notify_all();
-        changed.wait(lock, [this] {
-            return !closed;
-        });
+        changed.wait(lock, [this] { return !closed; });
         --waiting;
     }
     void awaitWaiter() {
         std::unique_lock lock(mutex);
-        require(changed.wait_for(lock, 10s, [this] {
-            return waiting > 0;
-        }));
+        require(changed.wait_for(lock, 10s, [this] { return waiting > 0; }));
     }
     void open() {
         std::lock_guard lock(mutex);
@@ -115,9 +111,7 @@ using Server = http::Server<networking::TCPStdnet, Files>;
 
 struct Running {
     Server      server{"127.0.0.1", "0", std::filesystem::path{}, ContentPolicy{}, {}, {}, http::ServerAccess{.listen = false}};
-    std::thread thread{[this] {
-        server.run();
-    }};
+    std::thread thread{[this] { server.run(); }};
 
     Running() {
         gate.reset();
@@ -131,9 +125,8 @@ struct Running {
     }
 
     std::future<http::InternalResponse> get(std::string target) {
-        return std::async(std::launch::async, [this, target = std::move(target)] {
-            return http::exchange(server.openInternalConnection(), {.target = target});
-        });
+        return std::async(std::launch::async,
+                          [this, target = std::move(target)] { return http::exchange(server.openInternalConnection(), {.target = target}); });
     }
 
     /// The status line of a WebSocket upgrade: the first message of the bridge.
@@ -216,9 +209,7 @@ const Scenario shutdownWhileOpening{"A server is not destroyed before a blocked 
 
                                         running.server.stop();
                                         running.thread.join();
-                                        auto drained = std::async(std::launch::async, [&running] {
-                                            running.server.drain();
-                                        });
+                                        auto drained = std::async(std::launch::async, [&running] { running.server.drain(); });
                                         require(drained.wait_for(200ms) == std::future_status::timeout);
                                         gate.open();
                                         require(drained.wait_for(10s) == std::future_status::ready);
@@ -254,9 +245,7 @@ const Scenario threadOfProviders{"A provider is called off the server's thread o
                                      using Mixed = fs::Multi<fs::Multi<PlainFS, SlowFS>, fs::IndexFS>;  // nested: each keeps its thread
                                      http::Server<networking::TCPStdnet, Mixed>
                                          server{"127.0.0.1", "0", std::filesystem::path{}, ContentPolicy{}, {}, {}, http::ServerAccess{.listen = false}};
-                                     std::thread thread{[&server] {
-                                         server.run();
-                                     }};
+                                     std::thread thread{[&server] { server.run(); }};
                                      const auto  serverThread = thread.get_id();
                                      const auto  response     = http::exchange(server.openInternalConnection(), {.target = "/absent.txt"});
                                      server.stop();

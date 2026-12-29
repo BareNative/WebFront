@@ -155,13 +155,7 @@ const Scenario pagesBesideAWindow{
         const auto                             shown  = std::make_shared<HostedPages>();
         FakeWindow                             first{journal, loop, "first"};
         std::optional<PageWindows<FakeWindow>> pages{std::in_place, first, first.hosted};
-        first.hosted->opensPages(
-            [&](HostedPage wanted) {
-                pages->open(std::move(wanted));
-            },
-            [&](const std::string& page) {
-                return pages->close(page);
-            });
+        first.hosted->opensPages([&](HostedPage wanted) { pages->open(std::move(wanted)); }, [&](const std::string& page) { return pages->close(page); });
         std::vector<std::string> told;
         const auto               watching = shown->whenClosed([&](const std::string& page) {
             told.push_back(page);
@@ -223,18 +217,14 @@ const Scenario pagesBesideAWindow{
             open("two.html");
             pages->closeAll();
             requireEqual(told.size(), std::size_t{2});
-            requireThrows<std::logic_error>([&] {
-                open("three.html");
-            });
+            requireThrows<std::logic_error>([&] { open("three.html"); });
             pages.reset();
             requireEqual(journal.alive, 1);
             loop.runUntilIdle();  // what was posted for them finds nothing
         });
         then("once the first window has closed, its handle refuses instead of reaching it", [&] {
             first.hosted->retract();
-            requireThrows<std::logic_error>([&] {
-                open("three.html");
-            });
+            requireThrows<std::logic_error>([&] { open("three.html"); });
             require(!first.hosted->closePage("panel.html"));
             require(first.hosted->control().get().error() == WindowFailure::closed);
         });
@@ -251,14 +241,10 @@ const Scenario pagesBesideAWindow{
         });
         then("a window that shows nothing leaves nothing", [&] {
             FakeWindow::failsToMount = true;
-            requireThrows<std::runtime_error>([&] {
-                open("broken.html");
-            });
+            requireThrows<std::runtime_error>([&] { open("broken.html"); });
             FakeWindow::failsToMount    = false;
             FakeWindow::closesWhenShown = true;
-            requireThrows<std::runtime_error>([&] {
-                open("broken.html");
-            });
+            requireThrows<std::runtime_error>([&] { open("broken.html"); });
             FakeWindow::closesWhenShown = false;
             requireEqual(proofs->windows().size(), std::size_t{1});
             loop.runUntilIdle();
@@ -289,9 +275,7 @@ const Scenario keptPlacementOfAPage{
             .options = {.width = 320, .height = 200, .rememberAs = "panel", .stateDirectory = folder.path()},
             .proofs  = proofs,
             .windows = shown};
-        const auto placement = [&] {
-            return shown->control("panel.html").get().value()->placement().value();
-        };
+        const auto placement = [&] { return shown->control("panel.html").get().value()->placement().value(); };
         pages.open(wanted);
         require(!placement().x);
         shown->control("panel.html").get().value()->move(40, 50).value();

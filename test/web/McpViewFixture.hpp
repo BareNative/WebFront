@@ -82,55 +82,23 @@ public:
     void declare(App& application) {
         app                = &application;
         const auto anyone  = webfront::callers::anyone;
-        const auto exposed = [](const char* description) {
-            return webfront::mcp::expose{.app = true, .description = description};
-        };
-        app->cppFunction(
-            "view.echo",
-            [](const Probe& probe) {
-                return probe;
-            },
-            anyone,
-            exposed("Echo a probe"));
-        app->cppFunction(
-            "view.bag",
-            [](const Bag& bag) {
-                return bag;
-            },
-            anyone,
-            exposed("Echo a dictionary and a variant"));
-        app->cppFunction(
-            "view.no",
-            [] {
-                return false;
-            },
-            anyone,
-            exposed("False"));
-        app->cppFunction(
-            "view.word",
-            [] {
-                return std::string("false");
-            },
-            anyone,
-            exposed("The word false"));
+        const auto exposed = [](const char* description) { return webfront::mcp::expose{.app = true, .description = description}; };
+        app->cppFunction("view.echo", [](const Probe& probe) { return probe; }, anyone, exposed("Echo a probe"));
+        app->cppFunction("view.bag", [](const Bag& bag) { return bag; }, anyone, exposed("Echo a dictionary and a variant"));
+        app->cppFunction("view.no", [] { return false; }, anyone, exposed("False"));
+        app->cppFunction("view.word", [] { return std::string("false"); }, anyone, exposed("The word false"));
         app->cppFunction("view.nothing", [] { }, anyone, exposed("Nothing"));
         app->cppFunction(
             "view.maybe",
-            [](const Request& request) {
-                return request.give ? std::optional<double>(0.5) : std::nullopt;
-            },
+            [](const Request& request) { return request.give ? std::optional<double>(0.5) : std::nullopt; },
             anyone,
             exposed("Maybe"));
         app->cppFunction(
             "view.fail",
-            [](const Request&) -> bool {
-                throw webfront::BridgeError("probe:shorted", "the probe is shorted");
-            },
+            [](const Request&) -> bool { throw webfront::BridgeError("probe:shorted", "the probe is shorted"); },
             anyone,
             exposed("Fail"));
-        app->cppFunction("mcpView.send", [this](std::string line) {
-            return send(std::move(line));
-        });
+        app->cppFunction("mcpView.send", [this](std::string line) { return send(std::move(line)); });
     }
 
 private:
@@ -140,9 +108,7 @@ private:
             auto host     = std::make_shared<webfront::mcp::detail::Host>();
             host->tools   = app->mcpCatalog().seal();
             host->options = {.name = "webtest"};
-            host->post    = [application = app](webfront::Task task) {
-                return application->spawn(std::move(task));
-            };
+            host->post    = [application = app](webfront::Task task) { return application->spawn(std::move(task)); };
             for (const auto& view : webfront::mcp::detail::registeredViews())
                 host->resources.push_back(
                     webfront::mcp::detail::makeResource(view, "webtest", host->options.resourceLimit, webfront::mcp::detail::viewTable(*host->tools)));
@@ -152,9 +118,7 @@ private:
         if (!reply.wait)
             co_return reply.answer.value_or("");
         // The call runs on this context: another thread waits for its answer.
-        auto answer = std::async(std::launch::async, [wait = reply.wait] {
-            return wait(std::chrono::steady_clock::now() + std::chrono::seconds(10));
-        });
+        auto answer = std::async(std::launch::async, [wait = reply.wait] { return wait(std::chrono::steady_clock::now() + std::chrono::seconds(10)); });
         while (answer.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
             co_await app->resumeAfter(std::chrono::milliseconds(5));
         co_return answer.get();
