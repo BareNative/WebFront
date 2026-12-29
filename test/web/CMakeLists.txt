@@ -1073,7 +1073,10 @@ foreach(_case IN LISTS _web_cases)
         OR _case MATCHES "^(React|Store|Services|Pty)[A-Za-z]*Package(Contents)?$"
         OR _case MATCHES "^(ReactAdapterCheck|ProvidedPackages[A-Za-z]*|DeveloperSpecs|SelfBuildOutsidePermissions)$"
         OR _case MATCHES "^WfDriver(Install|TestFails|TestStage|RenamedEntry|ManifestDirectory.*|UnknownCommand|ScriptOutput|WrongIntegrity|MissingArchive|Incompatible.*)$"
-        OR _case MATCHES "^ConsumerJasmine(-(pending|broken|report-bounds|async-diagnostics|host-denied|host-unauthorized|host-timeout|host-launch)|ReportShapes)$")
+        OR _case MATCHES "^ConsumerJasmine(-(pending|broken|report-bounds|async-diagnostics|host-denied|host-unauthorized|host-timeout|host-launch)|ReportShapes)$"
+        # The session an agent holds with the application is the same protocol and the same scripts everywhere; the watchdog, which
+        # ends a window of the system, stays on the three.
+        OR _case MATCHES "^Automation(McpWindow|StableMcp|ConsumerWindow|SdkWindow)$")
         set_property(TEST ${_case} APPEND PROPERTY LABELS one-system)
     endif()
 endforeach()
