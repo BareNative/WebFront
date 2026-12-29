@@ -186,6 +186,12 @@ window the mode is about. Grouping them could not take back more than a part of 
 that fails, a watchdog and a native close apart. The same job spent 155 s in 32 `WebView2Surface` cases and 109 s in five
 `Automation*` cases: the worker time is there.
 
+Coverage of the Linux job, which runs every case of a pull request (`lcov --list` of the push to `develop`): 91.6 % of 90,859
+lines before the cases above were removed or moved (run 52415703812) and 91.7 % of 90,820 after (run 52488090700);
+`test/driver/WfDriver.hpp`, whose four cases went to a unit scenario, stays at 82.2 % of 398 lines. No workflow and no CTest
+case of the project repeats a failed test: the only retries are those of downloads (`curl`, `apt-get`, Gradle), and no commit
+of #966 lengthened a timeout.
+
 ## Persistent HTTP connections (#765)
 
 Ninety 4 KiB responses of one route, fetched one after another by one `curl` 8.18.0 invocation over the loopback, median of
