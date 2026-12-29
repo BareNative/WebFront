@@ -103,9 +103,10 @@ inline void makeDiscreet(id window) {
 }
 
 /// Keeps a discreet window above the windows of the person at the machine and on every Space, full-screen ones included: covered
-/// by them, it would no longer be drawn. Not for a panel, which follows its window.
+/// by them, it would no longer be drawn. A floating window is not above them all: a video played in full screen may be a window at the
+/// level of the pop-up menus (101). Not for a panel, which follows its window.
 inline void keepUncovered(id window) {
-    msg<void>(window, "setLevel:", 3L);                                    // NSFloatingWindowLevel
+    msg<void>(window, "setLevel:", 1000L);                                 // NSScreenSaverWindowLevel
     msg<void>(window, "setCollectionBehavior:", (1UL << 0) | (1UL << 8));  // can join all Spaces, full screen auxiliary
 }
 

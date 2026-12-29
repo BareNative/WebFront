@@ -239,7 +239,8 @@ connection after its window closed. The first visible window keeps WebKit's defa
 `discreet` (default `false`) is for automated tests on a machine someone is using. The window is on screen and drawn at
 full rate, unlike a hidden one, but transparent to the eye (one per cent of opacity), as are the file and script dialogs
 opened over it. It takes neither the keyboard, the mouse nor the front, and has no Dock tile; its page finds itself
-visible and focused. It stays above the other windows and on every Space, since a covered window is no longer drawn.
+visible and focused. It stays above the other windows, a video in full screen included, and on every Space, since a covered
+window is no longer drawn.
 A native context menu still shows. Several discreet windows of one process all report the keyboard, so the option does
 not suit a test of the focus passing between windows. The other frontends ignore it. WebFront's own tests ask for it with
 `WEBFRONT_TEST_DISCREET_WINDOWS=1` ([TEST_PERFORMANCE](TEST_PERFORMANCE.md#visible-windows-and-retained-lifecycle-contracts)).
