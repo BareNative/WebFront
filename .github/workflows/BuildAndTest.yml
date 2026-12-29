@@ -525,7 +525,7 @@ jobs:
         run: |
           python="$(command -v python3 || command -v python)"
           "$python" test/tools/CiTimings.py --junit build/fast-results.xml build/test-results-1.xml \
-            --budget test/tools/case-budgets.json --platform "${{ runner.os }}"
+            --budget test/tools/case-budgets.json --platform "${{ runner.os }}${{ env.WEBFRONT_PART != 'all' && format('-{0}', env.WEBFRONT_PART) || '' }}"
       # What the engine's network did during the browser suite only helps to explain a failure.
       - name: Drop the network log of a suite that passed
         if: success() && runner.os == 'Windows'

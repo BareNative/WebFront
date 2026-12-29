@@ -71,6 +71,9 @@ class CiTimingsTests(unittest.TestCase):
         self.assertEqual(run("--junit", report, "--budget", budget, "--platform", "Linux"), (0, "4 executions within their budget\n"))
         status, text = run("--junit", report, "--budget", budget, "--platform", "macOS")
         self.assertEqual((status, text), (1, "All the cases: 78 s of worker time, for a budget of 20 s on macOS\n"))
+        # A system without a budget is a mistake of the caller, not a pass.
+        status, text = run("--junit", report, "--budget", budget, "--platform", "Windows")
+        self.assertEqual((status, text), (1, "No worker time budget for Windows: Linux, macOS\n"))
         # The name is matched whole, and a case that failed is not reported a second time.
         limits["cases"][0]["name"], limits["default"] = "Slow", 1
         status, text = run("--junit", report, "--budget", self.write("budget.json", json.dumps(limits)))
@@ -79,7 +82,7 @@ class CiTimingsTests(unittest.TestCase):
 
     def test_the_budgets_of_the_repository(self):
         budget = json.loads(pathlib.Path(__file__).with_name("case-budgets.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(budget["worker"]), {"Linux", "Windows", "macOS"})
+        self.assertEqual(set(budget["worker"]), {"Linux", "Windows-unit", "Windows-web", "macOS"})
         for case in budget["cases"]:
             re.compile(case["name"])
             self.assertGreater(case["seconds"], budget["default"], case["name"])

@@ -121,7 +121,7 @@ checks always run them. They are off by default: `-DWEBFRONT_TEST_REPRODUCIBILIT
 ## Time budgets
 
 `test/tools/case-budgets.json` gives the longest time a case may take: 45 s, except for the cases it lists with the reason
-that makes them long, and a total worker time per system. Each limit is about 1.5 times the longest duration seen in 84
+that makes them long, and a total worker time per system, and per job on Windows. Each limit is about 1.5 times the longest duration seen in 84
 desktop jobs of December 2026 (32 on Linux, 30 on Windows, 22 on macOS), so that a slow runner passes and a case that grew does
 not. A pull request into `develop` fails when it goes over (`CiTimings.py --budget`). Make the case shorter before raising its
 limit; a new exception says why it cannot be. The summary of each job lists its ten slowest cases.
