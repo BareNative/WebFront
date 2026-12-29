@@ -224,6 +224,12 @@ lines before the cases above were removed or moved (run 52415703812) and 91.7 % 
 case of the project repeats a failed test: the only retries are those of downloads (`curl`, `apt-get`, Gradle), and no commit
 of #966 lengthened a timeout.
 
+The error paths of the driver that need no browser are a unit scenario (`test/unit/WfDriverTests.cpp`). Those of the consumers'
+Jasmine runner stay cases: the verdict of a suite that is empty, broken or too long for its report is computed by the script
+of the page (`jasmineScriptBody` in `include/webfront/testing/Jasmine.hpp`), so it needs a JavaScript engine, which the project
+has only in a browser. Their C++ side is already at the unit level on every system: the configuration and the session in
+`test/unit/JasmineConsumerTests.cpp`, the programs a spec may run, their refusals and their limits in `test/unit/HostTests.cpp`.
+
 ## Persistent HTTP connections (#765)
 
 Ninety 4 KiB responses of one route, fetched one after another by one `curl` 8.18.0 invocation over the loopback, median of
