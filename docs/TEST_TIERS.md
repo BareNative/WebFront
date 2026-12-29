@@ -99,7 +99,7 @@ reports, or an example that no longer compiles, is found by the weekly run, by t
 dispatch with `repeat_desktop_tests`, not by a pull request into `develop`. One exception, since a C6387 of the PTY reached
 the release pull request unseen (#628): a pull request into `develop` that changes Windows code (`components/pty/`, the
 WebView2 frontend, a file whose path contains `windows` or `win32`, the warning options or the workflow; never a document)
-runs the analysis too, after its build and on the units concerned alone (#1273): those that include a changed file of that
+runs the analysis too, in the job `msvc-analysis` and on the units concerned alone (#1273, #966): those that include a changed file of that
 Windows code, or, when what asked for it is not C++, every unit that includes Windows code.
 The compiler cache is not a cause: sccache replays the diagnostics of a cached object, so a cached build reports what a clean
 one does.

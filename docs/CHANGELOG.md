@@ -27,6 +27,7 @@ these entries stays in the GitHub releases and the Git history.
 - A pull request into `develop` runs the iOS and Android CI jobs only when it changes what they compile or run; a push to `develop` runs them all ([test tiers](TEST_TIERS.md#mobile-jobs), #966)
 - A pull request into `develop` that changes the bridge or the CEF frontend runs the CEF browser integration by itself, and the sanitizers when it changes the bridge, the server or the network, with no manual dispatch ([test tiers](TEST_TIERS.md#advanced-checks), #966)
 - A pull request into `develop` runs the automation session cases (`AutomationMcpWindow`, `AutomationStableMcp`, `AutomationConsumerWindow`, `AutomationSdkWindow`) on Linux only, unless it changes the automation, MCP or frontend headers; `AutomationMcpWatchdog` stays on the three systems ([test tiers](TEST_TIERS.md#what-one-system-is-enough-for), #966)
+- The MSVC code analysis of a pull request into `develop` runs in its own CI job, beside the Windows one, whose tests no longer wait 11 to 21 minutes for it ([study](BUILD_TIME_STUDY.md#windows-the-analysis-of-a-pull-request-1273), #966)
 - `webfront-wf` and `webfront_embed_project()` run developer environment 1.7.1 by default instead of 1.5.1: every page-side package is provided by name without `--environment sources`, and `wf embed --check` works ([packages](DEVELOPER_ENVIRONMENT.md#the-packages-wf-provides), #1222)
 
 ### Fixed

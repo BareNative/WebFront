@@ -121,6 +121,7 @@ jobs:
       units: ${{ steps.mobile.outputs.units }}
       cef: ${{ steps.mobile.outputs.cef }}
       sanitizers: ${{ steps.mobile.outputs.sanitizers }}
+      analysis: ${{ steps.mobile.outputs.analysis }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -133,8 +134,11 @@ jobs:
           if [ "$FULL_TIER" != true ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
             cmake -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -P .github/scripts/pull-request-jobs.cmake | tee -a "$GITHUB_OUTPUT"
+            analysis=$(cmake -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -P .github/scripts/msvc-analysis.cmake)
+            echo "analysis=$analysis" | tee -a "$GITHUB_OUTPUT"
           else
-            printf 'ios=true\nandroid=true\nunits=true\ncef=true\nsanitizers=true\n' | tee -a "$GITHUB_OUTPUT"
+            # A push does not analyze, and the full tier compiles with /analyze.
+            printf 'ios=true\nandroid=true\nunits=true\ncef=true\nsanitizers=true\nanalysis=false\n' | tee -a "$GITHUB_OUTPUT"
           fi
 
   # The Linux toolchain image is tagged with the hash of its Dockerfile and built only when that tag is missing from ghcr.io,
@@ -249,21 +253,6 @@ jobs:
       - uses: ./.github/actions/setup-cmake
         with:
           version: '4.4.4'
-      # The MSVC code analysis (/analyze, about 22 % of a Windows build) belongs to the full tier, so a warning of the analyzer
-      # in Windows-only code went unseen in pull requests into develop until the release pull request (#628). A pull request into
-      # develop that changes Windows code (.github/scripts/msvc-analysis.cmake says which paths) has it too, after its build and
-      # on the units concerned alone: an /analyze build shares no object with the compiler cache of develop (#1273). The full tier
-      # compiles with /analyze. A cached build replays the compiler's diagnostics, so the cache never hides a warning; the tier did.
-      - name: Decide whether the MSVC analysis runs
-        shell: bash
-        run: |
-          analysis=$FULL_TIER
-          if [ "$FULL_TIER" != true ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
-            analysis=$(cmake -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -P .github/scripts/msvc-analysis.cmake | tr -d '\r')
-          fi
-          echo "MSVC analysis: $analysis"
-          echo "WEBFRONT_MSVC_ANALYSIS=$analysis" >> "$GITHUB_ENV"
       # In the container the workspace is mounted elsewhere than the host path that `github.workspace` expands to.
       - name: Point the CPM cache at the workspace
         if: matrix.use_image
@@ -325,10 +314,6 @@ jobs:
         if: ${{ !cancelled() && env.WEBFRONT_BUILD_START != '' }}
         shell: bash
         run: echo "WEBFRONT_BUILD_SECONDS=$(( $(date +%s) - WEBFRONT_BUILD_START ))" >> "$GITHUB_ENV"
-      - name: MSVC analysis of the units concerned
-        if: runner.os == 'Windows' && env.FULL_TIER != 'true' && env.WEBFRONT_MSVC_ANALYSIS == 'true'
-        shell: bash
-        run: cmake -DBUILD_DIR=build -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -P .github/scripts/msvc-analysis-units.cmake
       - name: Ensure WebView2 Evergreen runtime
         if: runner.os == 'Windows'
         shell: pwsh
@@ -619,6 +604,60 @@ jobs:
     # for one run (.github/macos-runner, .github/CONTRIBUTING.md). Without it, every job goes to the hosted runners.
     runs-on: ${{ matrix.os == 'macos-26' && fromJSON(vars.WEBFRONT_MACOS_RUNNER || '{}')[github.run_id] || matrix.os }}
     steps: *desktop-steps
+
+  # The MSVC code analysis (/analyze, about 22 % of a Windows build) belongs to the full tier, so a warning of the analyzer
+  # in Windows-only code went unseen in pull requests into develop until the release pull request (#628). A pull request into
+  # develop that changes Windows code (.github/scripts/msvc-analysis.cmake says which paths) has it too, on the units concerned
+  # alone. It took 15 minutes in the middle of the Windows job (#966): it has its own job, which reads what the units include in the
+  # sources and compiles nothing, in two parts. The full tier compiles with /analyze.
+  msvc-analysis:
+    needs: changes
+    if: needs.changes.outputs.analysis == 'true'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A pull request is checked out as a merge commit: its first parent is the base, so the changed files are one diff away.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      # The caches of the Windows job, only read here: it writes them.
+      - uses: actions/cache/restore@v4
+        with:
+          path: .cache/CPM
+          key: cpm-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake', 'test/unit/CMakeLists.txt') }}
+          restore-keys: cpm-${{ runner.os }}-
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/bootstrap
+            build/registry-archives
+          key: inputs-desktop-${{ runner.os }}-${{ hashFiles('cmake/WebFrontBootstrap.cmake', 'test/web/registry-packages.json', 'test/web/reference-host-sources.json') }}
+      - name: Initialize MSVC environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      # The units and the options of the Windows job of a pull request, without its compiler cache.
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DWEBFRONT_EMBED_CEF=OFF -DWEBFRONT_ENABLE_TESTING=ON -DENABLE_CACHE=OFF
+          -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DWEBFRONT_TEST_UNITY_BATCH=4 -DWEBFRONT_BUILD_EXAMPLES=OFF
+          -DWEBFRONT_MSVC_ANALYZE=OFF "-DCMAKE_CXX_FLAGS_RELEASE=/Od /Ob0 /DNDEBUG /wd4702" -DWEBFRONT_WEBTEST_OPTIMIZE=ON
+          -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WebView2 -DWEBFRONT_VIDEO_NVENC=ON
+      - name: Analyze the units concerned
+        shell: bash
+        run: |
+          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
+          cmake -DBUILD_DIR=build -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -DSHARD=${{ matrix.part }} -DSHARDS=2 -P .github/scripts/msvc-analysis-units.cmake
 
   # iOS and iPadOS on the simulator (#1098, docs/IOS.md): the unit scenarios that need nothing of a desktop, and real applications
   # that load their page and bridge without any socket, lose their web content process and go to the background. Standard tier;
