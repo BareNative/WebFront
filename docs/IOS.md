@@ -173,7 +173,7 @@ them by itself: a view over the page answers to `hitTest:` for the points of the
 gives its pressure, a pointer its buttons and the keys held. The hover and the scroll of a pointer reach the page over its regions and nobody
 elsewhere. The keyboard and VoiceOver are the page's.
 
-**What ran:** the page over the scene and beside it, on the simulator, on every pull request (`test/mobile/RunUIKitScene.sh`): the pixels on the
+**What ran:** the page over the scene and beside it, on the simulator, on every pull request that changes iOS code (`test/mobile/RunUIKitScene.sh`): the pixels on the
 screen against those of the engine, another application that takes the screen then gives it back, a view resized while the engine draws, a
 controller replaced, and the notification of a disconnected scene, which the test posts. For the regions, the views that UIKit finds at a point of
 the scene and at one of the page, then touches made by the test: `simctl` sends none, so **no touch of the system was tried**. No physical
@@ -215,7 +215,7 @@ Inspector and the console. Turn it off for a distributed application.
 
 ## Tests
 
-CI runs them: `ios-simulator` on every pull request (unit scenarios, one process each through `RunUnitScenarios.sh` as CTest does on a desktop, since several scenarios assume they are alone with the static state of the mock sockets; `RunUIKitDirectView.sh`, `RunUIKitLifecycle.sh`, `RunUIKitScene.sh`, `RunIosSwiftUI.sh`, on the simulator of the macOS runner), `ios-life` on every pull request (the examples and the shared Jasmine suite, below) and `ios-consumer` weekly and into `master` (`RunIosConsumer.sh`). `test/mobile/BootSimulator.sh` boots a simulator for them. A failing job fails the check; nothing is skipped silently.
+CI runs them: `ios-simulator` on every pull request that changes iOS code and on every push to `develop` ([test tiers](TEST_TIERS.md#mobile-jobs); unit scenarios, one process each through `RunUnitScenarios.sh` as CTest does on a desktop, since several scenarios assume they are alone with the static state of the mock sockets; `RunUIKitDirectView.sh`, `RunUIKitLifecycle.sh`, `RunUIKitScene.sh`, `RunIosSwiftUI.sh`, on the simulator of the macOS runner), `ios-life` likewise (the examples and the shared Jasmine suite, below) and `ios-consumer` weekly and into `master` (`RunIosConsumer.sh`). `test/mobile/BootSimulator.sh` boots a simulator for them. A failing job fails the check; nothing is skipped silently.
 
 `test/mobile/` builds the unit scenarios that need nothing of a desktop and `webfront_uikit_direct_view`, a real application that
 `test/mobile/RunUIKitDirectView.sh` installs on a booted simulator: it checks the handshake over the channel, calls in both directions,

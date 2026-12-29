@@ -128,7 +128,7 @@ scene->routeInputs({&router, [&] { return regions.synchronize(); }});   // graph
 - Without valid regions (a page that loads, a rotation until the page published again) the page receives everything, as before.
 - The keys and the screen reader are the page's. While touch exploration is on, the hover it makes goes to the page only.
 
-**What ran:** the four combinations, on every pull request, on an API 35 emulator whose GPU is software (`test/mobile/RunAndroidScene.sh`):
+**What ran:** the four combinations, on every pull request that changes Android code ([test tiers](TEST_TIERS.md#mobile-jobs)), on an API 35 emulator whose GPU is software (`test/mobile/RunAndroidScene.sh`):
 the pixels on the screen against those of the engine, a touch in the page, a view hidden three times while the engine draws, the background,
 a rotation, and the end of the activity followed by another in the same process. For the regions, upright then turned: a finger, a pen, a mouse
 and a wheel injected by the system on each side, then the hover of a mouse and two fingers of one gesture, given to the window by the test because nothing injects them
@@ -276,8 +276,8 @@ the engine of each device and each OEM.
 ## Tests
 
 The session is tested on a desktop host over a double of the Java host (`test/unit/AndroidSessionTests.cpp`: origin rules, message order, sends
-from any thread, shutdown during a send) and on the emulator by `test/mobile/RunAndroidDirectView.sh` (CI job `android-direct-view`, every pull
-request): a real application whose page calls C++ and is called back, with a second connection, a framed document that gets no channel,
+from any thread, shutdown during a send) and on the emulator by `test/mobile/RunAndroidDirectView.sh` (CI job `android-direct-view`, every pull request that changes Android code;
+[test tiers](TEST_TIERS.md#mobile-jobs)): a real application whose page calls C++ and is called back, with a second connection, a framed document that gets no channel,
 a range, a missing resource, no `INTERNET` permission and no socket in `LISTEN` for its uid. The same job runs `RunAndroidLifecycle.sh` on the
 application it just built (see above), and `RunAndroidBehaviours.sh`, which drives the web behaviours from outside as a person would
 (`uiautomator` finds the buttons of the boxes): `alert`, `confirm` and `prompt` answered by OK and by Cancel, the history of the page and then the

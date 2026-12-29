@@ -6,7 +6,7 @@ to the standard tier.
 | Tier | Label | Content | When it runs |
 | --- | --- | --- | --- |
 | Fast | `fast` | C++ unit tests (`include/webfront/testing/Bdd.hpp`) and the Python tool tests; no browser, no nested build | Locally on demand, and as the first test step of every Linux/Windows/macOS desktop job |
-| Standard | none, or `web-integration` | Everything but the portability tests: unit tests, real-browser integration, `wf` commands, embedded builds, the iOS simulator jobs `ios-simulator` (`test/mobile/`, docs/IOS.md) and `ios-life` (the iOS examples, Game of Life included) and the Android emulator jobs `android-emulator` (`test/mobile/`, docs/CROSS_COMPILING.md), `android-direct-view` (a real application, docs/ANDROID.md) and `android-life` (the Game of Life example, then the shared Jasmine specs over the direct view) | Every pull request and every push to `develop` or `master` |
+| Standard | none, or `web-integration` | Everything but the portability tests: unit tests, real-browser integration, `wf` commands, embedded builds, the iOS simulator jobs `ios-simulator` (`test/mobile/`, docs/IOS.md) and `ios-life` (the iOS examples, Game of Life included) and the Android emulator jobs `android-emulator` (`test/mobile/`, docs/CROSS_COMPILING.md), `android-direct-view` (a real application, docs/ANDROID.md) and `android-life` (the Game of Life example, then the shared Jasmine specs over the direct view) | Every pull request and every push to `develop` or `master`; the mobile jobs on a pull request into `develop` that changes [what they compile](#mobile-jobs) |
 | Portability | `portability` | The library consumed from another project: `AddSubdirectoryConsumer`, `BddConsumer`, `InstalledPackageConsumer`, the iOS consumer `ios-consumer`, the Android consumer `android-consumer` and the riscv64 scenarios `riscv64-qemu` | Weekly, and on every pull request into `master` |
 
 ```sh
@@ -160,6 +160,23 @@ fault that only Windows shows in a journey, from a change outside these inputs, 
 
 Windows and macOS always keep the unit tests, the shared Jasmine suite in the native engine, the lifecycle and the surfaces of the
 frontend, the first part of the developer journey and its terminal, and the driver cases that end a window.
+
+## Mobile jobs
+
+The five mobile jobs take 40 to 90 minutes of runner time, two of them on macOS runners that a run often waits for. A pull
+request into `develop` runs them according to what it changes (`.github/scripts/mobile-jobs.cmake`, checked by the case
+`MobileJobsDecision`):
+
+| Jobs | When the pull request changes |
+| --- | --- |
+| `ios-simulator`, `ios-life` | iOS code: a file named for it (UIKit, Swift, the simulator), code that only iOS compiles, a header that the UIKit frontend includes directly, the example's Metal engine of its scene test |
+| `android-direct-view`, `android-life` | Android code, by the same rules (Android, Gradle, the emulator; the example's Vulkan engine) |
+| both systems | An input of both: the root `CMakeLists.txt`, the toolchains, the files that pin the dependencies, `js/core/`, `js/regions/`, `examples/life/`, the shared specs, `test/mobile/`, the sources and CMake scripts that a file of `test/mobile/` names, the headers of the unit tests, `Platform.hpp`, the transport of the direct views (`weblink/ChannelTransport.hpp`, `Transport.hpp`), the workflow |
+| `android-emulator` | Any of the above for Android, or any other header of the library that is not named for a desktop engine: the unit scenarios on the emulator are the cheapest proof that the library still compiles and runs on a phone |
+
+A document never counts. A pull request that changes only desktop code, tests or tools runs no mobile job. A push to `develop`,
+the weekly run and the full tier run the five jobs, so what only a phone shows in a change outside these inputs appears after
+the merge; the macOS desktop job has compiled the common headers with the compiler and the standard library of iOS before it.
 
 ## Coverage and installer
 
