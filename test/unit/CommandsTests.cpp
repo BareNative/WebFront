@@ -184,12 +184,8 @@ struct Fixture {
 
     Fixture() {
         commands.add("greet", "Greet someone", greet);
-        commands.add("wait", "Wait until stopped", [unwound = unwound](Context context) {
-            return waitUntilStopped(std::move(context), unwound);
-        });
-        commands.add("fail", "Throw", [](Context) -> Task {
-            throw runtime_error("boom");
-        });
+        commands.add("wait", "Wait until stopped", [unwound = unwound](Context context) { return waitUntilStopped(std::move(context), unwound); });
+        commands.add("fail", "Throw", [](Context) -> Task { throw runtime_error("boom"); });
         commands.add("code", "Exit with 3", [](Context context) -> Task {
             context.exit(3);
             co_return;
@@ -210,23 +206,15 @@ const Scenario commandsRegister{
                       == R"([{"name":"code","help":"Exit with 3"},)"
                          R"({"name":"fail","help":"Throw"},{"name":"greet","help":"Greet someone"},{"name":"wait","help":"Wait until stopped"}])");
             });
-            then("a second Commands object on the application is refused", [&] {
-                checkThrows<logic_error>([&] {
-                    Commands<FakeApp>{fixture.app};
-                });
-            });
+            then("a second Commands object on the application is refused", [&] { checkThrows<logic_error>([&] { Commands<FakeApp>{fixture.app}; }); });
 
             then("invalid, reserved and duplicate names are refused", [&] {
                 for (const auto* name : {"", "two words", "quo'te", "back\\slash", "tab\t", "wf", "clear", "exit", "help", "history", "greet"})
-                    checkThrows<invalid_argument>([&] {
-                        fixture.commands.add(name, "", greet);
-                    });
+                    checkThrows<invalid_argument>([&] { fixture.commands.add(name, "", greet); });
             });
             then("every name the terminal keeps for itself is refused, the file commands it does not provide included", [&] {
                 for (const auto name : webfront::commands::reservedNames)
-                    checkThrows<invalid_argument>([&] {
-                        fixture.commands.add(std::string(name), "", greet);
-                    });
+                    checkThrows<invalid_argument>([&] { fixture.commands.add(std::string(name), "", greet); });
                 for (const auto* name : {"ls", "cat", "tree", "mounts", "rm", "cd", "edit"})
                     check(std::ranges::find(webfront::commands::reservedNames, std::string_view{name}) != webfront::commands::reservedNames.end());
             });
@@ -235,9 +223,7 @@ const Scenario commandsRegister{
             FakeApp app;
             app.cppFunction<void, FakeUI, uint32_t>("webfront.commands.cancel", [](FakeUI, uint32_t) { });
             then("Commands is refused and registers nothing", [&] {
-                checkThrows<logic_error>([&] {
-                    Commands<FakeApp>{app};
-                });
+                checkThrows<logic_error>([&] { Commands<FakeApp>{app}; });
                 check(app.registered == vector<string>{"webfront.commands.cancel"});
             });
         });
@@ -262,27 +248,18 @@ const Scenario commandStreams{"A command streams its output and reports its exit
                                       });
                                       when("a command throws", [&] {
                                           app.start(app.ui(1), 1, "fail", "[]");
-                                          then("its message is reported with exit code 1", [&] {
-                                              check(app.callsOf(1).back().values == vector<string>{"1", "boom"});
-                                          });
+                                          then("its message is reported with exit code 1",
+                                               [&] { check(app.callsOf(1).back().values == vector<string>{"1", "boom"}); });
                                       });
                                       when("a command sets its exit code", [&] {
                                           app.start(app.ui(1), 1, "code", "[]");
-                                          then("it is reported", [&] {
-                                              check(app.callsOf(1).back().values == vector<string>{"3", ""});
-                                          });
+                                          then("it is reported", [&] { check(app.callsOf(1).back().values == vector<string>{"3", ""}); });
                                       });
                                       when("the browser names an unknown command or sends malformed arguments", [&] {
                                           then("its call is rejected and nothing runs", [&] {
-                                              checkThrows<invalid_argument>([&] {
-                                                  app.start(app.ui(1), 1, "absent", "[]");
-                                              });
-                                              checkThrows<runtime_error>([&] {
-                                                  app.start(app.ui(1), 1, "greet", R"(["unterminated)");
-                                              });
-                                              checkThrows<runtime_error>([&] {
-                                                  app.start(app.ui(1), 1, "greet", R"({"not":"an array"})");
-                                              });
+                                              checkThrows<invalid_argument>([&] { app.start(app.ui(1), 1, "absent", "[]"); });
+                                              checkThrows<runtime_error>([&] { app.start(app.ui(1), 1, "greet", R"(["unterminated)"); });
+                                              checkThrows<runtime_error>([&] { app.start(app.ui(1), 1, "greet", R"({"not":"an array"})"); });
                                               check(app.calls.empty());
                                               check(fixture.commands.running() == 0);
                                           });
@@ -345,9 +322,7 @@ const Scenario printingWaits{"Printing waits while the browser has not read the 
                                  given("a browser that has more frames to read than allowed", [&] {
                                      FakeApp           app;
                                      Commands<FakeApp> commands{app};
-                                     commands.add("print", "", [](Context context) -> Task {
-                                         co_await context.print("line\n");
-                                     });
+                                     commands.add("print", "", [](Context context) -> Task { co_await context.print("line\n"); });
                                      app.backlog = 55;
                                      when("a command prints", [&] {
                                          app.start(app.ui(1), 1, "print", "[]");
@@ -371,9 +346,8 @@ const Scenario printingLong{"Printing a long text waits between its pieces", [] 
                                     app.queueing = true;
                                     when("a command prints a text of three pieces", [&] {
                                         app.start(app.ui(1), 1, "print", "[]");
-                                        then("it waits after the piece that overfills the queue, before sending the next", [&] {
-                                            check(app.paced == vector<string>{"send", "pause", "send", "send", "send"});
-                                        });
+                                        then("it waits after the piece that overfills the queue, before sending the next",
+                                             [&] { check(app.paced == vector<string>{"send", "pause", "send", "send", "send"}); });
                                     });
                                 });
                             }};
@@ -408,23 +382,16 @@ const Scenario ctrlC{"An interruption stops a running command and the next one r
                              app.start(app.ui(1), 1, "wait", "[]");
                              require(fixture.commands.running() == 1);
                              require(!(*fixture.unwound));
-                             then("its number cannot start another command", [&] {
-                                 checkThrows<invalid_argument>([&] {
-                                     app.start(app.ui(1), 1, "greet", "[]");
-                                 });
-                             });
+                             then("its number cannot start another command",
+                                  [&] { checkThrows<invalid_argument>([&] { app.start(app.ui(1), 1, "greet", "[]"); }); });
                              when("a command that returns once asked to stop is cancelled", [&] {
                                  fixture.commands.add("polite", "", [](Context context) -> Task {
-                                     co_await (testing::ManualSender([](auto) { }) | networking::ex::upon_stopped([] {
-                                                   return size_t{};
-                                               }));
+                                     co_await (testing::ManualSender([](auto) { }) | networking::ex::upon_stopped([] { return size_t{}; }));
                                      context.exit(0);
                                  });
                                  app.start(app.ui(1), 9, "polite", "[]");
                                  app.cancel(app.ui(1), 9);
-                                 then("it reports exit code 130, not success", [&] {
-                                     check(app.callsOf(1).back().values == vector<string>{"130", ""});
-                                 });
+                                 then("it reports exit code 130, not success", [&] { check(app.callsOf(1).back().values == vector<string>{"130", ""}); });
                              });
                              when("the browser cancels it", [&] {
                                  app.cancel(app.ui(1), 1);
@@ -453,9 +420,7 @@ const Scenario eachBrowser{"Each browser has its own commands", [] {
                                    Fixture fixture;
                                    auto&   app    = fixture.app;
                                    auto    second = make_shared<bool>(false);
-                                   fixture.commands.add("wait2", "", [second](Context context) {
-                                       return waitUntilStopped(std::move(context), second);
-                                   });
+                                   fixture.commands.add("wait2", "", [second](Context context) { return waitUntilStopped(std::move(context), second); });
                                    app.start(app.ui(1), 1, "wait", "[]");
                                    app.start(app.ui(2), 1, "wait2", "[]");
                                    require(fixture.commands.running() == 2);
@@ -487,9 +452,7 @@ const Scenario browserGiven{"A browser given the identifier of a disconnected on
                                     auto    finish = make_shared<testing::ManualSender::Completion>();
                                     fixture.commands.add("deaf", "", [finish](Context) -> Task {
                                         co_await networking::ex::write_env(
-                                            testing::ManualSender([finish](auto completion) {
-                                                *finish = std::move(completion);
-                                            }),
+                                            testing::ManualSender([finish](auto completion) { *finish = std::move(completion); }),
                                             networking::ex::prop{networking::ex::get_stop_token, networking::ex::never_stop_token{}});
                                     });
                                     app.start(app.ui(2), 1, "deaf", "[]");
@@ -504,9 +467,7 @@ const Scenario browserGiven{"A browser given the identifier of a disconnected on
                                         });
                                         andWhen("the deaf command ends at last", [&] {
                                             finish->complete({}, 0);
-                                            then("its exit report does not reach the new browser either", [&] {
-                                                check(app.callsOf(2).size() == 2);
-                                            });
+                                            then("its exit report does not reach the new browser either", [&] { check(app.callsOf(2).size() == 2); });
                                         });
                                     });
                                     if (finish->complete)
@@ -527,9 +488,7 @@ const Scenario shutdownDrains{"Shutdown drains running commands", [] {
                                           });
                                           andWhen("a browser starts another command", [&] {
                                               then("its call is rejected and nothing is left running", [&] {
-                                                  checkThrows<runtime_error>([&] {
-                                                      app.start(app.ui(1), 2, "greet", "[]");
-                                                  });
+                                                  checkThrows<runtime_error>([&] { app.start(app.ui(1), 2, "greet", "[]"); });
                                                   check(fixture.commands.running() == 0);
                                               });
                                           });
@@ -547,9 +506,8 @@ const Scenario commandMay{"A command may take its context by reference", [] {
                                   });
                                   when("it runs", [&] {
                                       app.start(app.ui(1), 1, "late", "[]");
-                                      then("its context is still valid after the suspension", [&] {
-                                          check(app.callsOf(1).front().values == vector<string>{"after the pause\n"});
-                                      });
+                                      then("its context is still valid after the suspension",
+                                           [&] { check(app.callsOf(1).front().values == vector<string>{"after the pause\n"}); });
                                   });
                               });
                           }};
@@ -601,31 +559,17 @@ const Scenario basicWFProvides{"BasicWF provides the application facilities of c
                                        });
                                        then("a second Commands object is refused, and cppFunction tells a taken name", [&] {
                                            Commands<RealApp> commands{app};
-                                           checkThrows<logic_error>([&] {
-                                               Commands<RealApp>{app};
-                                           });
-                                           check(!app.cppFunction("webfront.commands.list", [] {
-                                               return 0;
-                                           }));
-                                           check(app.cppFunction("another", [] {
-                                               return 0;
-                                           }));
+                                           checkThrows<logic_error>([&] { Commands<RealApp>{app}; });
+                                           check(!app.cppFunction("webfront.commands.list", [] { return 0; }));
+                                           check(app.cppFunction("another", [] { return 0; }));
                                        });
                                        then("calls to a browser that is gone are dropped, and typed calls fail", [&] {
                                            const RealApp::UI gone(app, 42, 1);
                                            check(app.connectedBrowsers() == 0);
-                                           checkNothrow([&] {
-                                               gone.jsFunction("console.log")("dropped");
-                                           });
+                                           checkNothrow([&] { gone.jsFunction("console.log")("dropped"); });
                                            auto result = gone.jsFunction<int>("Math.abs")(-1);
-                                           checkThrows(
-                                               [&] {
-                                                   (void)result.get();
-                                               },
-                                               equals("Browser connection closed"));
-                                           checkNothrow([&] {
-                                               gone.jsFunctionSender<int>("Math.abs")(-1);
-                                           });
+                                           checkThrows([&] { (void)result.get(); }, equals("Browser connection closed"));
+                                           checkNothrow([&] { gone.jsFunctionSender<int>("Math.abs")(-1); });
                                        });
                                    });
                                }};

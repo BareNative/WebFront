@@ -53,21 +53,11 @@ public:
         webFront    = &app;
         streamRoute = jasmine_fixture::addStreamRoute(app);
         readRoute   = jasmine_fixture::addReadFixtureRoute(app);
-        app.cppFunction("readUrl", [this](TlsApp::UI ui, const string& name) {
-            return ui.grantRead(readRoute, name);
-        });
-        app.cppFunction<string, string>("returnFromCpp", [](const string& value) {
-            return "cpp-result:" + value;
-        });
-        app.cppFunction<string, string>("echoString", [](const string& value) {
-            return value;
-        });
-        app.cppFunction<string, size_t>("longStringFromCpp", [](size_t size) {
-            return string(size, 'x');
-        });
-        app.cppFunction("bytesEcho", [](const vector<uint8_t>& bytes) {
-            return bytes;
-        });
+        app.cppFunction("readUrl", [this](TlsApp::UI ui, const string& name) { return ui.grantRead(readRoute, name); });
+        app.cppFunction<string, string>("returnFromCpp", [](const string& value) { return "cpp-result:" + value; });
+        app.cppFunction<string, string>("echoString", [](const string& value) { return value; });
+        app.cppFunction<string, size_t>("longStringFromCpp", [](size_t size) { return string(size, 'x'); });
+        app.cppFunction("bytesEcho", [](const vector<uint8_t>& bytes) { return bytes; });
         // Two frames written back to back, then one from a thread that is not the server's: the TLS write queue.
         app.cppFunction("callBackCaller", [](TlsApp::UI caller, const string& token) {
             caller.jsFunction("tlsTests.receiveFromCaller")(token);
@@ -75,14 +65,10 @@ public:
         });
         app.cppFunction("broadcastFromThread", [this](const string& token) {
             auto   onState = webFront->broadcast("tlsTests.receiveBroadcast", {.maxPendingWrites = 1});
-            thread caller([&] {
-                onState(token);
-            });
+            thread caller([&] { onState(token); });
             caller.join();
         });
-        app.cppFunction("browserReady", [this](TlsApp::UI ui) {
-            cppResult = ui.jsFunction<string>("tlsTests.returnToCpp")("from-cpp");
-        });
+        app.cppFunction("browserReady", [this](TlsApp::UI ui) { cppResult = ui.jsFunction<string>("tlsTests.returnToCpp")("from-cpp"); });
         app.cppFunction("specsFinished", [this] {
             cppResultObserved = cppResultMatches();
             specsFinished     = true;

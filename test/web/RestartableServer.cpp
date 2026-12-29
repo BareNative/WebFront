@@ -20,12 +20,8 @@ struct RestartableServer::Instance {
     WebFront    app;
     std::thread server;
     explicit Instance(WebFrontConfig config) : app(std::move(config)) {
-        app.cppFunction("pageId", [](WebFront::UI ui) {
-            return ui.pageId();
-        });
-        server = std::thread{[this] {
-            app.run();
-        }};
+        app.cppFunction("pageId", [](WebFront::UI ui) { return ui.pageId(); });
+        server = std::thread{[this] { app.run(); }};
     }
     ~Instance() {
         app.stop();

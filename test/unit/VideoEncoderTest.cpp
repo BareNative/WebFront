@@ -130,9 +130,7 @@ void decodes(const std::vector<std::uint8_t>& bytes, int width, int height, cons
              std::pair{100, 200}
     }) {
         const auto at   = static_cast<std::size_t>(y) * rowBytes + static_cast<std::size_t>(x) * 3;
-        const auto near = [&](std::size_t channel, int expected) {
-            return std::abs(int{pixels[at + channel]} - expected) <= 12;
-        };
+        const auto near = [&](std::size_t channel, int expected) { return std::abs(int{pixels[at + channel]} - expected) <= 12; };
         check(near(0, x) && near(1, y) && near(2, 96), size + "the colour at " + std::to_string(x) + "," + std::to_string(y));
     }
 }
@@ -252,13 +250,9 @@ struct Counting final : video::Encoder {
 
 void streamsFollowConnections() {
     Connections         app{{{1, 1}}};
-    video::BrowserVideo videos{app, [](int, int) -> std::unique_ptr<video::Encoder> {
-                                   return std::make_unique<Counting>();
-                               }};
+    video::BrowserVideo videos{app, [](int, int) -> std::unique_ptr<video::Encoder> { return std::make_unique<Counting>(); }};
     const auto          pixels = image(4, 4, 0);
-    const auto          next   = [&](Connections::UI ui) {
-        return videos.encode(ui, pixels, 4, 4).value().packet.keyframe;
-    };
+    const auto          next   = [&](Connections::UI ui) { return videos.encode(ui, pixels, 4, 4).value().packet.keyframe; };
     check(next({1, 1}) && !next({1, 1}), "a browser keeps its stream");
     app.open = {
         {1, 2}

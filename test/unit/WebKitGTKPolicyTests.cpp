@@ -297,61 +297,58 @@ const Scenario webKitGTKScrubsSnap{"WebKitGTK repairs an environment inherited f
                                    }};
 #endif
 
-const Scenario webKitGTKApplies{"WebKitGTK applies navigation policy without toolkit objects", [] {
-                                    const detail::BoundContentPolicy policy;
-                                    struct Case {
-                                        PolicyEvent    event;
-                                        const char*    uri;
-                                        bool           mainResource;
-                                        unsigned       status;
-                                        bool           initial;
-                                        PolicyDecision expected;
-                                    };
-                                    const auto cases = std::to_array<Case>({
-                                        {     PolicyEvent::navigation,    "http://127.0.0.1:9002/page", false,   0, false,                 PolicyDecision::allow},
-                                        {     PolicyEvent::navigation,    "https://other.example/page", false,   0, false,                 PolicyDecision::allow},
-                                        {     PolicyEvent::navigation,                   "about:blank", false,   0, false,                 PolicyDecision::allow},
-                                        {     PolicyEvent::navigation,                  "about:srcdoc", false,   0, false,                 PolicyDecision::allow},
-                                        {     PolicyEvent::navigation,          "data:text/html,hello", false,   0, false,                PolicyDecision::cancel},
-                                        {     PolicyEvent::navigation, "blob:http://127.0.0.1:9002/id", false,   0, false,                 PolicyDecision::allow},
-                                        {     PolicyEvent::navigation,                  "blob:null/id", false,   0, false,                PolicyDecision::cancel},
-                                        {     PolicyEvent::navigation,            "file:///etc/passwd", false,   0, false,                PolicyDecision::cancel},
-                                        {     PolicyEvent::navigation,                         nullptr, false,   0, false,                PolicyDecision::cancel},
-                                        {       PolicyEvent::response,    "https://other.example/page", false, 403,  true,                 PolicyDecision::allow},
-                                        {       PolicyEvent::response,                         nullptr, false,   0,  true,                 PolicyDecision::allow},
-                                        {       PolicyEvent::response,    "https://other.example/page",  true, 200, false,                PolicyDecision::cancel},
-                                        {       PolicyEvent::response,                         nullptr,  true, 200, false,                PolicyDecision::cancel},
-                                        {       PolicyEvent::response,    "http://127.0.0.1:9002/page",  true, 200,  true,                 PolicyDecision::allow},
-                                        {       PolicyEvent::response,    "http://127.0.0.1:9002/page",  true, 399,  true,                 PolicyDecision::allow},
-                                        {       PolicyEvent::response,    "http://127.0.0.1:9002/page",  true, 400,  true, PolicyDecision::failInitialNavigation},
-                                        {       PolicyEvent::response,    "http://127.0.0.1:9002/page",  true, 500, false,                 PolicyDecision::allow},
-                                        {      PolicyEvent::newWindow,    "https://other.example/page", false,   0, false,                 PolicyDecision::popup},
-                                        {      PolicyEvent::newWindow,                         nullptr, false,   0, false,                 PolicyDecision::popup},
-                                        {static_cast<PolicyEvent>(99),                         nullptr, false,   0, false,                PolicyDecision::cancel},
-                                    });
-                                    then("responses enforce main-document origins and initial HTTP failures while actions reject opaque schemes", [&] {
-                                        for (const auto& entry : cases) {
-                                            auto scope = info(entry.uri ? entry.uri : "null URI");
-                                            check(decidePolicy(policy, {entry.event, entry.uri, entry.mainResource, entry.status, entry.initial})
-                                                  == entry.expected);
-                                        }
-                                    });
-                                    given("an explicitly allowed destination", [&] {
-                                        ContentPolicy options;
-                                        options.navigationAllowedOrigins = {"https://other.example"};
-                                        const detail::BoundContentPolicy allowed("http://127.0.0.1:9002", options);
-                                        then("its redirected response may commit", [&] {
-                                            check(decidePolicy(allowed, {PolicyEvent::response, "https://other.example/redirect", true, 200, true})
-                                                  == PolicyDecision::allow);
-                                        });
-                                    });
-                                }};
+const Scenario webKitGTKApplies{
+    "WebKitGTK applies navigation policy without toolkit objects",
+    [] {
+        const detail::BoundContentPolicy policy;
+        struct Case {
+            PolicyEvent    event;
+            const char*    uri;
+            bool           mainResource;
+            unsigned       status;
+            bool           initial;
+            PolicyDecision expected;
+        };
+        const auto cases = std::to_array<Case>({
+            {     PolicyEvent::navigation,    "http://127.0.0.1:9002/page", false,   0, false,                 PolicyDecision::allow},
+            {     PolicyEvent::navigation,    "https://other.example/page", false,   0, false,                 PolicyDecision::allow},
+            {     PolicyEvent::navigation,                   "about:blank", false,   0, false,                 PolicyDecision::allow},
+            {     PolicyEvent::navigation,                  "about:srcdoc", false,   0, false,                 PolicyDecision::allow},
+            {     PolicyEvent::navigation,          "data:text/html,hello", false,   0, false,                PolicyDecision::cancel},
+            {     PolicyEvent::navigation, "blob:http://127.0.0.1:9002/id", false,   0, false,                 PolicyDecision::allow},
+            {     PolicyEvent::navigation,                  "blob:null/id", false,   0, false,                PolicyDecision::cancel},
+            {     PolicyEvent::navigation,            "file:///etc/passwd", false,   0, false,                PolicyDecision::cancel},
+            {     PolicyEvent::navigation,                         nullptr, false,   0, false,                PolicyDecision::cancel},
+            {       PolicyEvent::response,    "https://other.example/page", false, 403,  true,                 PolicyDecision::allow},
+            {       PolicyEvent::response,                         nullptr, false,   0,  true,                 PolicyDecision::allow},
+            {       PolicyEvent::response,    "https://other.example/page",  true, 200, false,                PolicyDecision::cancel},
+            {       PolicyEvent::response,                         nullptr,  true, 200, false,                PolicyDecision::cancel},
+            {       PolicyEvent::response,    "http://127.0.0.1:9002/page",  true, 200,  true,                 PolicyDecision::allow},
+            {       PolicyEvent::response,    "http://127.0.0.1:9002/page",  true, 399,  true,                 PolicyDecision::allow},
+            {       PolicyEvent::response,    "http://127.0.0.1:9002/page",  true, 400,  true, PolicyDecision::failInitialNavigation},
+            {       PolicyEvent::response,    "http://127.0.0.1:9002/page",  true, 500, false,                 PolicyDecision::allow},
+            {      PolicyEvent::newWindow,    "https://other.example/page", false,   0, false,                 PolicyDecision::popup},
+            {      PolicyEvent::newWindow,                         nullptr, false,   0, false,                 PolicyDecision::popup},
+            {static_cast<PolicyEvent>(99),                         nullptr, false,   0, false,                PolicyDecision::cancel},
+        });
+        then("responses enforce main-document origins and initial HTTP failures while actions reject opaque schemes", [&] {
+            for (const auto& entry : cases) {
+                auto scope = info(entry.uri ? entry.uri : "null URI");
+                check(decidePolicy(policy, {entry.event, entry.uri, entry.mainResource, entry.status, entry.initial}) == entry.expected);
+            }
+        });
+        given("an explicitly allowed destination", [&] {
+            ContentPolicy options;
+            options.navigationAllowedOrigins = {"https://other.example"};
+            const detail::BoundContentPolicy allowed("http://127.0.0.1:9002", options);
+            then("its redirected response may commit",
+                 [&] { check(decidePolicy(allowed, {PolicyEvent::response, "https://other.example/redirect", true, 200, true}) == PolicyDecision::allow); });
+        });
+    }};
 
 const Scenario webKitGTKRetains{"WebKitGTK retains the first session failure", [] {
                                     FailureState state;
-                                    checkNothrow([&] {
-                                        state.rethrowIfFailed();
-                                    });
+                                    checkNothrow([&] { state.rethrowIfFailed(); });
                                     when("a navigation error is followed by a queued timeout and callback exception", [&] {
                                         state.fail("original navigation error");
                                         const auto original = state.failure;
@@ -363,11 +360,7 @@ const Scenario webKitGTKRetains{"WebKitGTK retains the first session failure", [
                                         }
                                         then("the original exception remains observable", [&] {
                                             require(state.failure == original);
-                                            requireThrows(
-                                                [&] {
-                                                    state.rethrowIfFailed();
-                                                },
-                                                equals("WebKitGTK: original navigation error"));
+                                            requireThrows([&] { state.rethrowIfFailed(); }, equals("WebKitGTK: original navigation error"));
                                         });
                                     });
                                     when("the first failure came from a callback", [&] {
@@ -378,14 +371,8 @@ const Scenario webKitGTKRetains{"WebKitGTK retains the first session failure", [
                                         }
                                         state.fail("late timeout");
                                         then("a later native failure preserves the exception type and message", [&] {
-                                            requireThrows<std::logic_error>([&] {
-                                                state.rethrowIfFailed();
-                                            });
-                                            requireThrows(
-                                                [&] {
-                                                    state.rethrowIfFailed();
-                                                },
-                                                equals("original callback failure"));
+                                            requireThrows<std::logic_error>([&] { state.rethrowIfFailed(); });
+                                            requireThrows([&] { state.rethrowIfFailed(); }, equals("original callback failure"));
                                         });
                                     });
                                 }};
@@ -469,17 +456,13 @@ const Scenario webKitGTKDistributionConflict{"WebKitGTK distribution refuses an 
                                                  then("the distribution build cannot be weakened by its environment", [&] {
                                                      setenv(sandboxOptOut, "1", 1);
                                                      setenv("WEBFRONT_REQUIRE_WEBKIT_SANDBOX", "0", 1);
-                                                     requireThrows([&] {
-                                                         prepareSandboxLaunch(folder.path() / "missing", SandboxMode::distribution);
-                                                     });
+                                                     requireThrows([&] { prepareSandboxLaunch(folder.path() / "missing", SandboxMode::distribution); });
                                                      check(std::string(std::getenv(sandboxOptOut)) == "1");
                                                  });
                                                  then("the legacy requirement also rejects the contradictory environment in development", [&] {
                                                      setenv(sandboxOptOut, "1", 1);
                                                      setenv("WEBFRONT_REQUIRE_WEBKIT_SANDBOX", "1", 1);
-                                                     requireThrows([&] {
-                                                         prepareSandboxLaunch(folder.path() / "missing", SandboxMode::development);
-                                                     });
+                                                     requireThrows([&] { prepareSandboxLaunch(folder.path() / "missing", SandboxMode::development); });
                                                  });
                                              }};
 
@@ -498,14 +481,10 @@ const Scenario webKitGTKLauncher{"WebKitGTK distribution diagnoses a refused nam
                                          // Flatpak and Snap delegate isolation to their package sandbox.
                                          if (!sandboxLauncherApplies())
                                              return;
-                                         requireThrows([&] {
-                                             prepareSandboxLaunch(refused, SandboxMode::distribution);
-                                         });
+                                         requireThrows([&] { prepareSandboxLaunch(refused, SandboxMode::distribution); });
                                          check(std::string(std::getenv(sandboxOptOut)) == "0");
                                          setenv("WEBFRONT_REQUIRE_WEBKIT_SANDBOX", "1", 1);
-                                         requireThrows([&] {
-                                             prepareSandboxLaunch(refused, SandboxMode::development);
-                                         });
+                                         requireThrows([&] { prepareSandboxLaunch(refused, SandboxMode::development); });
                                          check(std::string(std::getenv(sandboxOptOut)) == "0");
                                      });
                                  }};
@@ -521,9 +500,7 @@ const Scenario webKitGTKWorkingLauncher{
             check(std::getenv(sandboxOptOut) == nullptr);
             check(!sandboxLauncherFailure(working));
             setenv(sandboxOptOut, "1", 1);
-            requireThrows([] {
-                requireSandboxEnvironment(SandboxMode::distribution);
-            });
+            requireThrows([] { requireSandboxEnvironment(SandboxMode::distribution); });
             unsetenv(sandboxOptOut);
             check(!sandboxLauncherFailure(fakeLauncher(folder.path(), "noisy", "warning: namespace already shared", 0)));
         });
@@ -583,9 +560,7 @@ const Scenario webKitGTKParallelProbe{"WebKitGTK starts the sandbox probe before
                                               if (!sandboxLauncherApplies())
                                                   return;
                                               SandboxLaunch launch(refused, SandboxMode::distribution);  // starting the probe does not refuse yet
-                                              requireThrows([&] {
-                                                  launch.finish();
-                                              });
+                                              requireThrows([&] { launch.finish(); });
                                           });
                                           then("a probe abandoned when the toolkit fails is killed at once", [&] {
                                               const auto path = folder.path() / "abandoned";
@@ -600,14 +575,10 @@ const Scenario webKitGTKParallelProbe{"WebKitGTK starts the sandbox probe before
 const Scenario webKitGTKContainerFallback{"WebKitGTK distribution rejects WebKit container fallback", [] {
                                               const SandboxEnvironment environment;
                                               then("a successful preflight cannot authorize a later unsandboxed fallback", [] {
-                                                  requireThrows([] {
-                                                      requireSandboxEnvironment(SandboxMode::distribution, true);
-                                                  });
+                                                  requireThrows([] { requireSandboxEnvironment(SandboxMode::distribution, true); });
                                                   requireSandboxEnvironment(SandboxMode::development, true);
                                                   setenv("WEBFRONT_REQUIRE_WEBKIT_SANDBOX", "1", 1);
-                                                  requireThrows([] {
-                                                      requireSandboxEnvironment(SandboxMode::development, true);
-                                                  });
+                                                  requireThrows([] { requireSandboxEnvironment(SandboxMode::development, true); });
                                               });
                                           }};
 
@@ -622,9 +593,7 @@ const Scenario webKitGTKUnverifiedSnap{"WebKitGTK distribution rejects inherited
                                            }
                                            then("environment alone cannot delegate the sandbox", [] {
                                                check(!snapConfinementVerified());
-                                               requireThrows([] {
-                                                   requireSandboxEnvironment(SandboxMode::distribution);
-                                               });
+                                               requireThrows([] { requireSandboxEnvironment(SandboxMode::distribution); });
                                            });
                                            for (int i = 0; i < 3; ++i) {
                                                if (previous[i])

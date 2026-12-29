@@ -330,9 +330,8 @@ private:
     template <typename Actual, typename Expected>
     static bool matchesAll(const Actual& actual, const Expected& expected) {
         static_assert(tuple_size_v<Actual> == tuple_size_v<Expected>, "Echoed arrays and fixtures must correspond");
-        return [&]<size_t... I>(index_sequence<I...>) {
-            return (matches(get<I>(actual), get<I>(expected)) && ...);
-        }(make_index_sequence<tuple_size_v<Actual>>{});
+        return
+            [&]<size_t... I>(index_sequence<I...>) { return (matches(get<I>(actual), get<I>(expected)) && ...); }(make_index_sequence<tuple_size_v<Actual>>{});
     }
 
     /// Arity follows the bridge signature under test: ten typed arrays as ten top-level parameters.

@@ -111,9 +111,7 @@ std::pair<int, int> mismatches(const gtk::Rendered& drawn, const boing::Scene& s
     int wrong = 0, total = 0;
     for (int y = 4; y < scene.height - 4; y += 13)
         for (int x = 4; x < scene.width - 4; x += 11) {
-            if (std::ranges::any_of(covered, [&](const Area& area) {
-                    return area.contains(x, y);
-                }))
+            if (std::ranges::any_of(covered, [&](const Area& area) { return area.contains(x, y); }))
                 continue;
             ++total;
             if (differ(drawn.at(x + 0.5, y + 0.5), reference(scene, x, y), 12))
@@ -178,17 +176,13 @@ int scene(bool copy) {
         const auto first = stage.window.pictureSize();
         // The window shrinks: the frames follow the picture and the panel keeps answering.
         stage.window.resize(520, 420);
-        if (!pumpUntil(stage.window, [&] {
-                return stage.window.pictureSize() == std::pair{520, 420};
-            }))
+        if (!pumpUntil(stage.window, [&] { return stage.window.pictureSize() == std::pair{520, 420}; }))
             return "the picture did not take the new size (" + std::to_string(stage.window.pictureSize().first) + "x"
                    + std::to_string(stage.window.pictureSize().second) + " from " + std::to_string(first.first) + ")";
         if (auto why = shownMatches(stage); !why.empty())
             return "after a resize: " + why;
         stage.window.resize(800, 560);
-        if (!pumpUntil(stage.window, [&] {
-                return stage.window.pictureSize() == std::pair{800, 560};
-            }))
+        if (!pumpUntil(stage.window, [&] { return stage.window.pictureSize() == std::pair{800, 560}; }))
             return "the picture did not grow again";
         if (auto why = shownMatches(stage); !why.empty())
             return "after growing: " + why;
@@ -223,29 +217,19 @@ int fullscreen() {
             }
             return true;
         };
-        const auto press = [&] {
-            static_cast<void>(stage.window.evaluate("document.querySelector('#native-scene [name=fullscreen]').click(); 'ok'", 1s));
-        };
-        if (!pumpWhile([&] {
-                return stage.window.evaluate("String(Boolean(document.querySelector('#native-scene [name=fullscreen]')))", 1s) == "true";
-            }))
+        const auto press = [&] { static_cast<void>(stage.window.evaluate("document.querySelector('#native-scene [name=fullscreen]').click(); 'ok'", 1s)); };
+        if (!pumpWhile([&] { return stage.window.evaluate("String(Boolean(document.querySelector('#native-scene [name=fullscreen]')))", 1s) == "true"; }))
             return "the page has no full screen button";
         // The monitor of a headless compositor may be smaller than the window: full screen changes the size, either way.
         const auto before = stage.window.pictureSize();
         press();
-        if (!pumpWhile([&] {
-                return stage.window.isFullscreen() && stage.window.pictureSize() != before;
-            }))
+        if (!pumpWhile([&] { return stage.window.isFullscreen() && stage.window.pictureSize() != before; }))
             return "the button did not put the window in full screen";
         const auto shown = stage.window.images()->shownFrames();
-        if (!pumpWhile([&] {
-                return stage.window.images()->shownFrames() > shown + 3;
-            }))
+        if (!pumpWhile([&] { return stage.window.images()->shownFrames() > shown + 3; }))
             return "the engine stopped presenting in full screen";
         press();
-        if (!pumpWhile([&] {
-                return !stage.window.isFullscreen() && stage.window.pictureSize() == before;
-            }))
+        if (!pumpWhile([&] { return !stage.window.isFullscreen() && stage.window.pictureSize() == before; }))
             return "the button did not give the window its size back";
         return "";
     });
@@ -280,20 +264,14 @@ int changeScreen() {
 
 int loss() {
     return nativerender::runGtkWindow({}, [](Stage& stage) -> std::string {
-        if (!pumpUntil(stage.window, [&] {
-                return stage.engine.presentedFrames() > 10;
-            }))
+        if (!pumpUntil(stage.window, [&] { return stage.engine.presentedFrames() > 10; }))
             return "no frame was presented: " + stage.engine.lastFailure();
         const auto generation = stage.session.surface().snapshot().generation;
         stage.window.dropTarget("the test destroyed the target");
-        if (!pumpUntil(stage.window, [&] {
-                return stage.session.surface().snapshot().generation > generation;
-            }))
+        if (!pumpUntil(stage.window, [&] { return stage.session.surface().snapshot().generation > generation; }))
             return "no new surface was made after the loss";
         const auto resumed = stage.engine.presentedFrames();
-        if (!pumpUntil(stage.window, [&] {
-                return stage.engine.presentedFrames() > resumed + 10;
-            }))
+        if (!pumpUntil(stage.window, [&] { return stage.engine.presentedFrames() > resumed + 10; }))
             return "the frames did not resume on the new surface: " + stage.engine.lastFailure();
         if (stage.engine.failedFrames() != 0)
             return "frames failed: " + stage.engine.lastFailure();
@@ -304,14 +282,10 @@ int loss() {
 /// The user closes the window while the engine draws: everything is given back.
 int close() {
     return nativerender::runGtkWindow({}, [](Stage& stage) -> std::string {
-        if (!pumpUntil(stage.window, [&] {
-                return stage.engine.presentedFrames() > 10;
-            }))
+        if (!pumpUntil(stage.window, [&] { return stage.engine.presentedFrames() > 10; }))
             return "no frame was presented: " + stage.engine.lastFailure();
         stage.window.close();
-        if (!pumpUntil(stage.window, [&] {
-                return stage.window.closed();
-            }))
+        if (!pumpUntil(stage.window, [&] { return stage.window.closed(); }))
             return "the window did not close";
         if (stage.session.surface().borrow())
             return "a closed window still lends a surface";
@@ -418,9 +392,7 @@ int hud(nativerender::Mode mode) {
         if (!waitFor(stage.window, telemetryArrived, "true"))
             return "the page of the example never received the telemetry of the engine";
         static_cast<void>(stage.controls.post(nativerender::SetPaused{true}));
-        const auto covered = [&] {
-            return hudAreas(stage.window);
-        };
+        const auto covered = [&] { return hudAreas(stage.window); };
         if (auto why = shownMatches(stage, covered); !why.empty())
             return "under the page: " + why;
         if (auto why = panelBlended(stage); !why.empty())
@@ -430,9 +402,7 @@ int hud(nativerender::Mode mode) {
                  std::pair{1000, 660}
         }) {
             stage.window.resize(width, height);
-            if (!pumpUntil(stage.window, [&] {
-                    return stage.window.pictureSize() == std::pair{width, height};
-                }))
+            if (!pumpUntil(stage.window, [&] { return stage.window.pictureSize() == std::pair{width, height}; }))
                 return "the picture did not take the new size";
             if (auto why = shownMatches(stage, covered); !why.empty())
                 return "after a resize under the page: " + why;
@@ -483,12 +453,8 @@ int input() {
         auto& window = stage.window;
         if (!waitFor(window, telemetryArrived, "true"))
             return "the page of the example never received the telemetry of the engine";
-        xinject::Pointer pointer{[&window](std::chrono::milliseconds time) {
-                                     nativerender::gtkstage::pumpFor(window, time);
-                                 },
-                                 [&window](const std::string& script) {
-                                     return window.evaluate(script);
-                                 }};
+        xinject::Pointer pointer{[&window](std::chrono::milliseconds time) { nativerender::gtkstage::pumpFor(window, time); },
+                                 [&window](const std::string& script) { return window.evaluate(script); }};
         if (auto why = pointer.calibrate(); !why.empty())
             return why;
 
@@ -497,9 +463,7 @@ int input() {
         if (!pause)
             return "no pause control";
         pointer.click(*pause);
-        if (!pumpUntil(window, [&] {
-                return stage.controls.snapshot().first.paused;
-            }))
+        if (!pumpUntil(window, [&] { return stage.controls.snapshot().first.paused; }))
             return "a click on the pause control did not pause the engine";
 
         // Keys on the focused control: a click puts the slider somewhere, each arrow moves it by one. The load is what a frame
@@ -511,16 +475,12 @@ int input() {
         if (!load)
             return "no load control";
         pointer.click(*load);
-        if (!pumpUntil(window, [&] {
-                return stage.controls.snapshot().first.load > 1;
-            }))
+        if (!pumpUntil(window, [&] { return stage.controls.snapshot().first.load > 1; }))
             return "a click on the slider did not reach the engine";
         const auto before = stage.controls.snapshot().first.load;
         for (int press = 0; press < 3; ++press)
             pointer.tap(0xff53);  // XK_Right
-        if (!pumpUntil(window, [&] {
-                return stage.controls.snapshot().first.load == before + 3;
-            }))
+        if (!pumpUntil(window, [&] { return stage.controls.snapshot().first.load == before + 3; }))
             return "three arrow keys moved the load from " + std::to_string(before) + " to " + std::to_string(stage.controls.snapshot().first.load);
         if (const auto reached = stage.controls.snapshot().first.load; reached > lightLoad)
             return "the test left the scene at a load of " + std::to_string(reached) + ", too heavy for a software driver to close";
@@ -584,9 +544,7 @@ int input() {
         if (!(stage.controls.snapshot().first.camera == nativerender::Camera{}))
             return "a control of the page moved the camera";
         pointer.drag(800, 450, 900, 450);
-        if (!pumpUntil(window, [&] {
-                return stage.controls.snapshot().first.camera.azimuth < nativerender::Camera{}.azimuth - 0.9;
-            }))
+        if (!pumpUntil(window, [&] { return stage.controls.snapshot().first.camera.azimuth < nativerender::Camera{}.azimuth - 0.9; }))
             return "a drag over the scene did not orbit the camera";
         const bool paused = stage.controls.snapshot().first.paused;
         pointer.drag(900, 500, (pause->left + pause->right) / 2, (pause->top + pause->bottom) / 2);
@@ -605,17 +563,13 @@ int overlayRefused(bool fallback) {
     options.panelFallback = fallback;
     options.probePage     = "<!doctype html><html style='background:#000'><body style='background:#000'></body></html>";
     bool refused          = false;
-    options.refused       = [&](const std::string&) {
-        refused = true;
-    };
-    bool       drove = false;
-    const auto code  = nativerender::runGtkWindow(options, [&](Stage& stage) -> std::string {
+    options.refused       = [&](const std::string&) { refused = true; };
+    bool       drove      = false;
+    const auto code       = nativerender::runGtkWindow(options, [&](Stage& stage) -> std::string {
         drove = true;
         if (stage.session.selection().configuration.composition != gfx::Composition::adjacentViewport)
             return "the fallback is not the panel";
-        if (!pumpUntil(stage.window, [&] {
-                return stage.engine.presentedFrames() > 10;
-            }))
+        if (!pumpUntil(stage.window, [&] { return stage.engine.presentedFrames() > 10; }))
             return "no frame was presented beside the panel";
         return {};
     });

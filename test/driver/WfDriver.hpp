@@ -368,9 +368,7 @@ public:
     }
     bool wait(std::chrono::seconds limit) {
         std::unique_lock lock{mutex};
-        return changed.wait_for(lock, limit, [this] {
-            return done;
-        });
+        return changed.wait_for(lock, limit, [this] { return done; });
     }
 
 private:
@@ -497,9 +495,7 @@ bool closeUntilShown(std::stop_token shown, RequestClose requestClose, std::chro
     const auto                  limit = std::chrono::steady_clock::now() + patience;
     do {
         requestClose();
-        wake.wait_for(lock, shown, 10ms, [] {
-            return false;
-        });
+        wake.wait_for(lock, shown, 10ms, [] { return false; });
         if (shown.stop_requested())
             return true;
     } while (std::chrono::steady_clock::now() < limit);
@@ -547,9 +543,7 @@ inline bool endedWithin(std::stop_token done, std::chrono::steady_clock::duratio
     std::mutex                  mutex;
     std::condition_variable_any wake;
     std::unique_lock            lock{mutex};
-    wake.wait_for(lock, done, patience, [] {
-        return false;
-    });
+    wake.wait_for(lock, done, patience, [] { return false; });
     return done.stop_requested();
 }
 
@@ -697,12 +691,8 @@ int run(const Options& options, Setup&& setup = {}) {
             deadlines.beginCase(*options.commandTimeout);
         phase("begin command " + name);
     });
-    app.cppFunction("wf.arguments", [arguments = jsonArrays(commands)] {
-        return arguments;
-    });
-    app.cppFunction("wf.buildOptions", [chosen = std::tuple{options.inputs.has_value(), options.outputDirectory.has_value()}] {
-        return chosen;
-    });
+    app.cppFunction("wf.arguments", [arguments = jsonArrays(commands)] { return arguments; });
+    app.cppFunction("wf.buildOptions", [chosen = std::tuple{options.inputs.has_value(), options.outputDirectory.has_value()}] { return chosen; });
     // What the commands generate, when it goes to a directory of the build instead of the project.
     if (options.outputDirectory) {
         std::filesystem::create_directories(*options.outputDirectory);
@@ -733,26 +723,14 @@ int run(const Options& options, Setup&& setup = {}) {
             throw std::runtime_error("Cannot write the list of inputs " + options.inputs->string());
     });
     // The output of a command that another follows; the last one's is printed once the window closed.
-    app.cppFunction("wf.step", [](std::string json) {
-        printOutput(json);
-    });
-    app.cppFunction("wf.result", [&outcome](double exitCode, std::string json) {
-        outcome.result(static_cast<int>(exitCode), std::move(json));
-    });
-    app.cppFunction("wf.bootstrapFailed", [&outcome](std::string message) {
-        outcome.bootstrapFailed(std::move(message));
-    });
+    app.cppFunction("wf.step", [](std::string json) { printOutput(json); });
+    app.cppFunction("wf.result", [&outcome](double exitCode, std::string json) { outcome.result(static_cast<int>(exitCode), std::move(json)); });
+    app.cppFunction("wf.bootstrapFailed", [&outcome](std::string message) { outcome.bootstrapFailed(std::move(message)); });
     // A JavaScript function the bindings journey declares as expected of the page (#774); never called.
     app.template expectJsFunction<double(std::string)>("wfExpected.report");
-    app.cppFunction("wf.progress", [](std::string message) {
-        std::cout << "wf spec: " << message << std::endl;
-    });
-    app.cppFunction("wf.stage", [&outcome](std::string text) {
-        outcome.stage(std::move(text));
-    });
-    app.cppFunction("wf.finished", [&deadlines] {
-        deadlines.finish();
-    });
+    app.cppFunction("wf.progress", [](std::string message) { std::cout << "wf spec: " << message << std::endl; });
+    app.cppFunction("wf.stage", [&outcome](std::string text) { outcome.stage(std::move(text)); });
+    app.cppFunction("wf.finished", [&deadlines] { deadlines.finish(); });
     setup.configure(app);
     app.bootstrap("developer",
                   {.environment       = "/driver/environment.tgz",
@@ -800,12 +778,7 @@ int run(const Options& options, Setup&& setup = {}) {
             return;  // the window closed by itself
         CloseAttempts attempts;
         const auto    asked = std::chrono::steady_clock::now();
-        if (closeUntilShown(
-                shown,
-                [&] {
-                    return attempts.note(app.requestClose());
-                },
-                10s))
+        if (closeUntilShown(shown, [&] { return attempts.note(app.requestClose()); }, 10s))
             return;
         abandon(windowStatus, [&](bool hasResult, int status, const std::string& failure) {
             return closeFailureReport(hasResult, status, failure, attempts, 10s, webfront::frontend::detail::closeTrace().describe(asked));

@@ -117,9 +117,7 @@ struct Application {
             .capabilities = {.preferred = {Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit}, .fallbacks = {}},
             .url          = "app://scene",
             .proofs       = std::move(proofs),
-            .listener     = [this](const SurfaceSnapshot& state) {
-                trace.push_back(describe(state));
-                             }
+            .listener     = [this](const SurfaceSnapshot& state) { trace.push_back(describe(state)); }
         };
         auto attached = Session::attach(loop.executor(), host.container, std::move(options));
         require(attached.has_value());
@@ -162,9 +160,7 @@ const Scenario androidSameView{"An Activity loses its surface while rendering, r
                                    require(engine.begin());
 
                                    given("the surface destroyed during a frame", [&] {
-                                       const int repeated = surfaceDestroyed(session, activity, [&] {
-                                           engine.end();
-                                       });
+                                       const int repeated = surfaceDestroyed(session, activity, [&] { engine.end(); });
                                        then("the callback returns only once the frame ended, which presents nothing", [&] {
                                            require(repeated == 1);
                                            require(engine.presented == 0);
@@ -216,9 +212,7 @@ const Scenario androidRecreated{"An Activity recreated replaces the view and kee
 
                                     given("onPause, surfaceDestroyed, onDestroy, then onCreate and onResume", [&] {
                                         require(before.events->suspend().has_value());
-                                        surfaceDestroyed(session, before, [&] {
-                                            engine.end();
-                                        });
+                                        surfaceDestroyed(session, before, [&] { engine.end(); });
                                         require(before.events->containerLost().has_value());
                                         require(session.remount(after.container).has_value());
                                         after.listen();
@@ -278,9 +272,7 @@ const Scenario androidRecreatedKeepingView{"An Activity recreated around a view 
 
                                                given("onPause, surfaceDestroyed and onDestroy, without losing the container", [&] {
                                                    require(holder.events->suspend().has_value());
-                                                   surfaceDestroyed(session, holder, [&] {
-                                                       engine.end();
-                                                   });
+                                                   surfaceDestroyed(session, holder, [&] { engine.end(); });
                                                    then("the next Activity receives the same view, and only a new surface", [&] {
                                                        holder.surfaceCreated(screen(400, 900, 2.625));
                                                        require(holder.events->resume().has_value());
@@ -392,9 +384,7 @@ const Scenario waitsForItsOwnSurface{"The wait of a host is for the surface it l
                                          given("a surface still lent out", [&] {
                                              require(first.events->awaitRelease(first.generation, 1s) == IdleStatus::presenting);
                                              std::optional<std::expected<IdleStatus, SessionError>> abroad;
-                                             onEngineThread([&] {
-                                                 abroad = first.events->awaitRelease(first.generation, 1s);
-                                             });
+                                             onEngineThread([&] { abroad = first.events->awaitRelease(first.generation, 1s); });
                                              require(abroad.has_value() && !abroad->has_value());
                                              require(abroad->error() == SessionError::wrongThread);
                                          });

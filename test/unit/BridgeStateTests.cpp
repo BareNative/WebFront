@@ -32,16 +32,7 @@ struct Page {
     bool alive = true;
 
     bool announce(States& states, const std::string& host, States::Clock::time_point now) {
-        return states.announce(
-            host,
-            this,
-            [this] {
-                ++asked;
-            },
-            [this] {
-                return alive;
-            },
-            now);
+        return states.announce(host, this, [this] { ++asked; }, [this] { return alive; }, now);
     }
 };
 
@@ -82,21 +73,15 @@ const Scenario bridgeStateLease{
                 });
                 andWhen("it reads again at once, before the page answered", [&] {
                     const auto again = states.read("host-1", 0, 200, 32768, start + 1s + 100ms);
-                    then("the page is not asked twice within a second", [&] {
-                        require(!static_cast<bool>(again.ask));
-                    });
+                    then("the page is not asked twice within a second", [&] { require(!static_cast<bool>(again.ask)); });
                 });
                 andWhen("the page still has not published a second later", [&] {
                     const auto later = states.read("host-1", 0, 200, 32768, start + 2s + 100ms);
-                    then("it is asked again", [&] {
-                        require(static_cast<bool>(later.ask));
-                    });
+                    then("it is asked again", [&] { require(static_cast<bool>(later.ask)); });
                 });
                 andWhen("the page publishes", [&] {
                     const bool goOn = states.publish("host-1", &page, someRows(3), start + 1s + 200ms);
-                    then("it is told to go on: a reader read less than the lease ago", [&] {
-                        require(goOn);
-                    });
+                    then("it is told to go on: a reader read less than the lease ago", [&] { require(goOn); });
                     then("the next read gives the rows, their publication and its age, and asks nothing", [&] {
                         const auto next = states.read("host-1", 0, 200, 32768, start + 1s + 500ms);
                         require(std::get<0>(next.page) == someRows(3));
@@ -129,15 +114,11 @@ const Scenario bridgeStateLease{
             });
             when("the page announces itself within the lease", [&] {
                 Page page;
-                then("it is told that a reader waits", [&] {
-                    require(page.announce(states, "host-2", start + 2s));
-                });
+                then("it is told that a reader waits", [&] { require(page.announce(states, "host-2", start + 2s)); });
             });
             when("the page announces itself after the lease", [&] {
                 Page page;
-                then("it is told that no reader waits", [&] {
-                    require(!page.announce(states, "host-2", start + inspect::bridgeLease + 1s));
-                });
+                then("it is told that no reader waits", [&] { require(!page.announce(states, "host-2", start + inspect::bridgeLease + 1s)); });
             });
         });
         given("a page that published and then disconnected", [&] {
@@ -183,9 +164,7 @@ const Scenario bridgeStateLease{
                 require(std::get<0>(fresh).empty());
                 requireEqual(flagsOf(fresh), double{inspect::bridge_flag::source});
             });
-            then("after the lease, it is told that no reader waits", [&] {
-                require(!page.announce(states, "host-4", start + 1s + inspect::bridgeLease));
-            });
+            then("after the lease, it is told that no reader waits", [&] { require(!page.announce(states, "host-4", start + 1s + inspect::bridgeLease)); });
         });
         given("two connections that announce themselves under one identifier", [&] {
             States                          states;
@@ -212,9 +191,8 @@ const Scenario bridgeStateLease{
             page.announce(states, "host-8", start);
             static_cast<void>(states.read("host-8", 0, 0, 32768, start + 10s));
             static_cast<void>(states.read("host-8", 0, 0, 32768, start));
-            then("the later lease is kept: a publication within it is told to go on", [&] {
-                require(states.publish("host-8", &page, someRows(1), start + inspect::bridgeLease + 5s));
-            });
+            then("the later lease is kept: a publication within it is told to go on",
+                 [&] { require(states.publish("host-8", &page, someRows(1), start + inspect::bridgeLease + 5s)); });
         });
         given("a read whose time was taken just before a publication", [&] {
             States                          states;
@@ -222,9 +200,7 @@ const Scenario bridgeStateLease{
             const States::Clock::time_point start{1000s};
             page.announce(states, "host-6", start);
             states.publish("host-6", &page, someRows(1), start + 5ms);
-            then("the age it gives is zero, never negative", [&] {
-                requireEqual(std::get<3>(states.read("host-6", 0, 200, 32768, start).page), 0.0);
-            });
+            then("the age it gives is zero, never negative", [&] { requireEqual(std::get<3>(states.read("host-6", 0, 200, 32768, start).page), 0.0); });
         });
         given("a reader of a state of several pages while the page publishes again", [&] {
             States                          states;
@@ -286,9 +262,7 @@ const Scenario bridgeStateBounds{
             when("it publishes more rows than a state holds", [&] {
                 states.publish("host", &page, someRows(2), start);
                 then("the publication is refused and the earlier state is kept", [&] {
-                    checkThrows<std::invalid_argument>([&] {
-                        states.publish("host", &page, someRows(inspect::maxBridgeRows + 1), start);
-                    });
+                    checkThrows<std::invalid_argument>([&] { states.publish("host", &page, someRows(inspect::maxBridgeRows + 1), start); });
                     require(std::get<0>(states.read("host", 0, 200, 32768, start).page) == someRows(2));
                 });
             });
@@ -343,12 +317,8 @@ const Scenario bridgeStateBounds{
                     const auto past = states.read("host", 5000, 200, 32768, start).page;
                     require(std::get<0>(past).empty());
                     requireEqual(std::get<1>(past), 0.0);
-                    checkThrows<std::invalid_argument>([&] {
-                        static_cast<void>(states.read("host", 1.5, 200, 32768, start));
-                    });
-                    checkThrows<std::invalid_argument>([&] {
-                        static_cast<void>(states.read("host", 0, -1, 32768, start));
-                    });
+                    checkThrows<std::invalid_argument>([&] { static_cast<void>(states.read("host", 1.5, 200, 32768, start)); });
+                    checkThrows<std::invalid_argument>([&] { static_cast<void>(states.read("host", 0, -1, 32768, start)); });
                 });
             });
         });
@@ -356,9 +326,7 @@ const Scenario bridgeStateBounds{
             States                          states;
             std::vector<Page>               pages(inspect::maxBridgeSources + 1);
             const States::Clock::time_point start{1000s};
-            const auto                      name = [](std::size_t index) {
-                return "host" + std::to_string(index);
-            };
+            const auto                      name = [](std::size_t index) { return "host" + std::to_string(index); };
             for (std::size_t index = 0; index < pages.size(); ++index) {
                 pages[index].announce(states, name(index), start);
                 // Each page is read, later than the one before, then publishes.

@@ -96,9 +96,7 @@ public:
             context->GetGlobal()->SetValue("wfcef", CefV8Value::CreateFunction("wfcef", new CallHandler(calls)), V8_PROPERTY_ATTRIBUTE_NONE);
     }
     void OnContextReleased(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefV8Context> context) override {
-        std::erase_if(calls.waiting, [&](const auto& call) {
-            return call.second.context->IsSame(context);
-        });
+        std::erase_if(calls.waiting, [&](const auto& call) { return call.second.context->IsSame(context); });
     }
     bool OnProcessMessageReceived(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefProcessId, Message message) override {
         const auto name = message->GetName().ToString();

@@ -23,12 +23,8 @@ std::future<std::string> askedName;  // the server thread only
 }  // namespace
 
 bool registerLightPage(webfront::BridgeFunctions& functions) {
-    bool added = functions.cppFunction("light.add", [](int a, int b) {
-        return a + b;
-    });
-    added     &= functions.cppFunction("light.echo", [](const std::string& text) {
-        return "echo:" + text;
-    });
+    bool added = functions.cppFunction("light.add", [](int a, int b) { return a + b; });
+    added     &= functions.cppFunction("light.echo", [](const std::string& text) { return "echo:" + text; });
     added     &= functions.cppFunction<std::vector<double>, std::vector<double>>("light.doubles", [](std::vector<double> values) {
         for (auto& value : values)
             value *= 2;
@@ -39,12 +35,9 @@ bool registerLightPage(webfront::BridgeFunctions& functions) {
             throw webfront::BridgeError("light:refused", "the light function refused");
         return refuse;
     });
-    added     &= functions.cppFunction("light.notify", [](webfront::BridgeUI browser, const std::string& text) {
-        browser.jsFunction("lightPrint")(text, browser.id());
-    });
-    added     &= functions.cppFunction("light.ask", [](const webfront::BridgeUI& browser) {
-        askedName = browser.jsFunction<std::string>("lightName")("who");
-    });
+    added     &= functions.cppFunction("light.notify",
+                                       [](webfront::BridgeUI browser, const std::string& text) { browser.jsFunction("lightPrint")(text, browser.id()); });
+    added     &= functions.cppFunction("light.ask", [](const webfront::BridgeUI& browser) { askedName = browser.jsFunction<std::string>("lightName")("who"); });
     added     &= functions.cppFunction("light.answer", []() -> std::string {
         if (!askedName.valid())
             return "nothing asked";
@@ -56,11 +49,6 @@ bool registerLightPage(webfront::BridgeFunctions& functions) {
             return "failed:" + error.code();
         }
     });
-    added     &= functions.cppFunction(
-        "light.local",
-        [] {
-            return std::string("local only");
-        },
-        webfront::callers::localView);
+    added     &= functions.cppFunction("light.local", [] { return std::string("local only"); }, webfront::callers::localView);
     return added;
 }

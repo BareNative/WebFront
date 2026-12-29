@@ -94,9 +94,7 @@ class DirectChannel : public std::enable_shared_from_this<DirectChannel> {
     }
 
     bool region(const BYTE* begin, std::size_t size) const {
-        return std::all_of(begin, begin + size, [](BYTE value) {
-            return value == 'x';
-        });
+        return std::all_of(begin, begin + size, [](BYTE value) { return value == 'x'; });
     }
 
     void createSharedBuffer(std::wstring_view id, std::wstring_view total) {

@@ -116,9 +116,7 @@ const Scenario defaultLife{"The default Life project is created once and then re
                                const auto                         project = work.path() / "life-project";
                                given("a missing project directory", [&] {
                                    prepareLifeProject(project);
-                                   then("it exists", [&] {
-                                       require(std::filesystem::is_directory(project));
-                                   });
+                                   then("it exists", [&] { require(std::filesystem::is_directory(project)); });
                                    when("the user has edited a file and the example starts again", [&] {
                                        std::ofstream{project / "webfront.project.json"} << "edited";
                                        prepareLifeProject(project);
@@ -132,10 +130,7 @@ const Scenario defaultLife{"The default Life project is created once and then re
                                });
                                given("a path occupied by a regular file", [&] {
                                    std::ofstream{work.path() / "occupied"} << "x";
-                                   then("preparation fails so that the example exits with an error", [&] {
-                                       requireThrows<std::filesystem::filesystem_error>([&] {
-                                           prepareLifeProject(work.path() / "occupied");
-                                       });
-                                   });
+                                   then("preparation fails so that the example exits with an error",
+                                        [&] { requireThrows<std::filesystem::filesystem_error>([&] { prepareLifeProject(work.path() / "occupied"); }); });
                                });
                            }};

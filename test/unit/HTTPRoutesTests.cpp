@@ -76,11 +76,7 @@ std::string post(std::string_view target, std::string_view headers, std::string_
 
 /// Waits until the server asks for the read after `count` others: the bytes sent so far have been taken.
 void awaitRead(int count) {
-    requireEventually(
-        [count] {
-            return InjectableSocket::readCallCount() > count;
-        },
-        10s);
+    requireEventually([count] { return InjectableSocket::readCallCount() > count; }, 10s);
 }
 
 struct Fixture {
@@ -95,11 +91,7 @@ struct Fixture {
     /// Sends the request and waits for the end of the connection; returns what the server wrote.
     std::string answer(std::string_view request) {
         send(request);
-        requireEventually(
-            [] {
-                return InjectableSocket::shutdownCount() > 0;
-            },
-            10s);
+        requireEventually([] { return InjectableSocket::shutdownCount() > 0; }, 10s);
         return InjectableSocket::writtenText();
     }
 };
@@ -124,80 +116,56 @@ bool contains(const std::string& haystack, std::string_view needle) {
 
 }  // namespace
 
-const Scenario routePrefixes{"Route prefixes are validated when registered", [] {
-                                 RouteTable table;
-                                 const auto handler = [](const RouteRequest&) {
-                                     return RouteReply{};
-                                 };
-                                 given("prefixes that cannot be routes", [&] {
-                                     for (const auto* prefix :
-                                          {"", "/", "/files", "files/", "/a//b/", "/a/../b/", "/a/./b/", "/a b/", "/a?b/", "/a#/", "/a%2e/"}) {
-                                         then("'", prefix, "' is refused", [&] {
-                                             requireThrows<std::invalid_argument>([&] {
-                                                 (void)table.add(prefix, handler);
-                                             });
-                                         });
-                                     }
-                                     then("a route without handler is refused", [&] {
-                                         requireThrows<std::invalid_argument>([&] {
-                                             (void)table.add("/webfront/services/files/", nullptr);
-                                         });
-                                     });
-                                 });
-                                 given("a registered prefix", [&] {
-                                     auto registration = table.add("/webfront/services/files/", handler);
-                                     then("the same prefix, a longer one and a shorter one collide", [&] {
-                                         requireThrows<std::invalid_argument>([&] {
-                                             (void)table.add("/webfront/services/files/", handler);
-                                         });
-                                         requireThrows<std::invalid_argument>([&] {
-                                             (void)table.add("/webfront/services/files/deep/", handler);
-                                         });
-                                         requireThrows<std::invalid_argument>([&] {
-                                             (void)table.add("/webfront/services/", handler);
-                                         });
-                                     });
-                                     then("a sibling prefix, even sharing the name's start, is accepted", [&] {
-                                         requireNothrow([&] {
-                                             (void)table.add("/webfront/services/files2/", handler);
-                                         });
-                                         requireNothrow([&] {
-                                             (void)table.add("/webfront/services/dialogs/", handler);
-                                         });
-                                     });
-                                     then("lookup matches paths under the prefix only", [&] {
-                                         require(table.find("/webfront/services/files/token"));
-                                         require(!table.find("/webfront/services/files"));
-                                         require(!table.find("/webfront/services/filesX/token"));
-                                         require(!table.find("/WebFront.js"));
-                                     });
-                                     then("unregistering frees the prefix and the lookup", [&] {
-                                         registration.reset();
-                                         require(!table.find("/webfront/services/files/token"));
-                                         requireNothrow([&] {
-                                             (void)table.add("/webfront/services/files/", handler);
-                                         });
-                                     });
-                                     then("a moved registration keeps the route until it is destroyed", [&] {
-                                         auto moved = std::move(registration);
-                                         require(table.find("/webfront/services/files/x"));
-                                         moved = {};
-                                         require(!table.find("/webfront/services/files/x"));
-                                     });
-                                 });
-                                 given("a registration outliving its table", [&] {
-                                     RouteTable::Registration registration;
-                                     {
-                                         RouteTable shortLived;
-                                         registration = shortLived.add("/webfront/services/files/", handler);
-                                     }
-                                     then("destroying it is harmless", [&] {
-                                         requireNothrow([&] {
-                                             registration.reset();
-                                         });
-                                     });
-                                 });
-                             }};
+const Scenario routePrefixes{
+    "Route prefixes are validated when registered",
+    [] {
+        RouteTable table;
+        const auto handler = [](const RouteRequest&) { return RouteReply{}; };
+        given("prefixes that cannot be routes", [&] {
+            for (const auto* prefix : {"", "/", "/files", "files/", "/a//b/", "/a/../b/", "/a/./b/", "/a b/", "/a?b/", "/a#/", "/a%2e/"}) {
+                then("'", prefix, "' is refused", [&] { requireThrows<std::invalid_argument>([&] { (void)table.add(prefix, handler); }); });
+            }
+            then("a route without handler is refused",
+                 [&] { requireThrows<std::invalid_argument>([&] { (void)table.add("/webfront/services/files/", nullptr); }); });
+        });
+        given("a registered prefix", [&] {
+            auto registration = table.add("/webfront/services/files/", handler);
+            then("the same prefix, a longer one and a shorter one collide", [&] {
+                requireThrows<std::invalid_argument>([&] { (void)table.add("/webfront/services/files/", handler); });
+                requireThrows<std::invalid_argument>([&] { (void)table.add("/webfront/services/files/deep/", handler); });
+                requireThrows<std::invalid_argument>([&] { (void)table.add("/webfront/services/", handler); });
+            });
+            then("a sibling prefix, even sharing the name's start, is accepted", [&] {
+                requireNothrow([&] { (void)table.add("/webfront/services/files2/", handler); });
+                requireNothrow([&] { (void)table.add("/webfront/services/dialogs/", handler); });
+            });
+            then("lookup matches paths under the prefix only", [&] {
+                require(table.find("/webfront/services/files/token"));
+                require(!table.find("/webfront/services/files"));
+                require(!table.find("/webfront/services/filesX/token"));
+                require(!table.find("/WebFront.js"));
+            });
+            then("unregistering frees the prefix and the lookup", [&] {
+                registration.reset();
+                require(!table.find("/webfront/services/files/token"));
+                requireNothrow([&] { (void)table.add("/webfront/services/files/", handler); });
+            });
+            then("a moved registration keeps the route until it is destroyed", [&] {
+                auto moved = std::move(registration);
+                require(table.find("/webfront/services/files/x"));
+                moved = {};
+                require(!table.find("/webfront/services/files/x"));
+            });
+        });
+        given("a registration outliving its table", [&] {
+            RouteTable::Registration registration;
+            {
+                RouteTable shortLived;
+                registration = shortLived.add("/webfront/services/files/", handler);
+            }
+            then("destroying it is harmless", [&] { requireNothrow([&] { registration.reset(); }); });
+        });
+    }};
 
 const Scenario routeStreams{"A route streams its reply in bounded chunks", [] {
                                 Fixture fixture;
@@ -232,9 +200,8 @@ const Scenario routeStreams{"A route streams its reply in bounded chunks", [] {
                                             require(target == "/webfront/services/files/a b.txt");
                                             require(query == "token=1");
                                         });
-                                        then("the body was never asked for more than the emission buffer at once", [&] {
-                                            require(largestChunk == DefaultBuffersPolicy::emissionBufferSize);
-                                        });
+                                        then("the body was never asked for more than the emission buffer at once",
+                                             [&] { require(largestChunk == DefaultBuffersPolicy::emissionBufferSize); });
                                     });
                                 });
                             }};
@@ -270,9 +237,7 @@ const Scenario routePrecedes{"A route precedes the file providers and refuses ot
                                  });
                                  given("a provider that also has a file under the prefix", [&] {
                                      const auto response = fixture.answer(get("/webfront/services/files/provided.txt"));
-                                     then("the route answers", [&] {
-                                         require(response.ends_with("from the route"));
-                                     });
+                                     then("the route answers", [&] { require(response.ends_with("from the route")); });
                                  });
                                  given("a POST", [&] {
                                      const auto response = fixture.answer(get("/webfront/services/files/x", "POST"));
@@ -317,11 +282,7 @@ const Scenario routePosts{
             send("hello");
             awaitRead(2);
             send(" world");
-            requireEventually(
-                [] {
-                    return InjectableSocket::shutdownCount() > 0;
-                },
-                10s);
+            requireEventually([] { return InjectableSocket::shutdownCount() > 0; }, 10s);
             then("the handler gets both parts", [&] {
                 require(seen == "hello world");
                 require(InjectableSocket::writtenText().ends_with("echo:hello world"));
@@ -337,21 +298,13 @@ const Scenario routePosts{
                     require(calls == 0);
                 });
                 send("ok");
-                requireEventually(
-                    [] {
-                        return InjectableSocket::shutdownCount() > 0;
-                    },
-                    10s);
-                then("the handler then gets the body", [&] {
-                    require(seen == "ok");
-                });
+                requireEventually([] { return InjectableSocket::shutdownCount() > 0; }, 10s);
+                then("the handler then gets the body", [&] { require(seen == "ok"); });
             });
         }
         given("bytes beyond the announced length", [&] {
             fixture.answer(post("/webfront/services/rpc/x", "Content-Length: 2\r\n", "okGET / HTTP/1.1"));
-            then("only the announced body reaches the handler", [&] {
-                require(seen == "ok");
-            });
+            then("only the announced body reaches the handler", [&] { require(seen == "ok"); });
         });
         given("a GET on the same route", [&] {
             const auto response = fixture.answer(get("/webfront/services/rpc/x"));
@@ -410,20 +363,14 @@ const Scenario routePosts{
         }) {
             given("an Expect header when ", why, [&] {
                 const auto response = fixture.answer(request);
-                then("no interim answer is written", [&] {
-                    require(!contains(response, "100 Continue"));
-                });
+                then("no interim answer is written", [&] { require(!contains(response, "100 Continue")); });
             });
         }
         given("a connection that ends before the announced length", [&] {
             send(post("/webfront/services/rpc/x", "Content-Length: 10\r\n", "abc"));
             awaitRead(1);
             InjectableSocket::fail({});
-            requireEventually(
-                [] {
-                    return InjectableSocket::shutdownCount() > 0;
-                },
-                10s);
+            requireEventually([] { return InjectableSocket::shutdownCount() > 0; }, 10s);
             then("the connection is closed without an answer and the handler is not called", [&] {
                 require(InjectableSocket::writtenText().empty());
                 require(calls == 0);
@@ -436,9 +383,8 @@ const Scenario routePosts{
                 reply.contentLength = 0;
                 return reply;
             });
-            then("the status line carries the reason phrase", [&] {
-                require(fixture.answer(get("/webfront/services/status/x?accepted")).starts_with("HTTP/1.1 202 Accepted\r\n"));
-            });
+            then("the status line carries the reason phrase",
+                 [&] { require(fixture.answer(get("/webfront/services/status/x?accepted")).starts_with("HTTP/1.1 202 Accepted\r\n")); });
         });
         given("a handler that refuses the credentials", [&] {
             auto other = server.addRoute("/webfront/services/status/", [](const RouteRequest&) {
@@ -447,28 +393,19 @@ const Scenario routePosts{
                 reply.contentLength = 0;
                 return reply;
             });
-            then("the status line carries the reason phrase", [&] {
-                require(fixture.answer(get("/webfront/services/status/x")).starts_with("HTTP/1.1 401 Unauthorized\r\n"));
-            });
+            then("the status line carries the reason phrase",
+                 [&] { require(fixture.answer(get("/webfront/services/status/x")).starts_with("HTTP/1.1 401 Unauthorized\r\n")); });
         });
         given("a route whose limit is zero", [&] {
             auto zero = server.addRoute(
                 "/webfront/services/zero/",
-                [&](const RouteRequest& request) {
-                    return text("empty:" + std::string(request.body));
-                },
+                [&](const RouteRequest& request) { return text("empty:" + std::string(request.body)); },
                 RouteOptions{.postBodyLimit = 0});
-            then("an empty body is served and any other refused", [&] {
-                require(fixture.answer(post("/webfront/services/zero/x", "Content-Length: 0\r\n")).ends_with("empty:"));
-            });
+            then("an empty body is served and any other refused",
+                 [&] { require(fixture.answer(post("/webfront/services/zero/x", "Content-Length: 0\r\n")).ends_with("empty:")); });
         });
         given("a route whose limit is zero and a body of one byte", [&] {
-            auto zero = server.addRoute(
-                "/webfront/services/zero/",
-                [&](const RouteRequest&) {
-                    return text("never");
-                },
-                RouteOptions{.postBodyLimit = 0});
+            auto zero = server.addRoute("/webfront/services/zero/", [&](const RouteRequest&) { return text("never"); }, RouteOptions{.postBodyLimit = 0});
             then("it is refused with 413", [&] {
                 require(fixture.answer(post("/webfront/services/zero/x", "Content-Length: 1\r\n", "a")).starts_with("HTTP/1.1 413 Payload Too Large\r\n"));
             });
@@ -481,12 +418,10 @@ const Scenario routePosts{
             });
         });
         given("a header folded on two lines", [&] {
-            auto note = server.addRoute("/webfront/services/note/", [](const RouteRequest& request) {
-                return text(request.request.getHeaderValue("X-Note").value_or("none"));
-            });
-            then("the handler sees one space where the line was folded", [&] {
-                require(fixture.answer("GET /webfront/services/note/x HTTP/1.1\r\nHost: localhost\r\nX-Note: a\r\n   b\r\n\r\n").ends_with("a b"));
-            });
+            auto note = server.addRoute("/webfront/services/note/",
+                                        [](const RouteRequest& request) { return text(request.request.getHeaderValue("X-Note").value_or("none")); });
+            then("the handler sees one space where the line was folded",
+                 [&] { require(fixture.answer("GET /webfront/services/note/x HTTP/1.1\r\nHost: localhost\r\nX-Note: a\r\n   b\r\n\r\n").ends_with("a b")); });
         });
         given("an answer that streams from the view of a body received apart from the headers", [&] {
             auto keep = server.addRoute(
@@ -509,14 +444,8 @@ const Scenario routePosts{
             send(post("/webfront/services/keep/x", "Content-Length: 40\r\n"));
             awaitRead(1);
             send(large);
-            requireEventually(
-                [] {
-                    return InjectableSocket::shutdownCount() > 0;
-                },
-                10s);
-            then("the body is still alive while the answer is sent", [&] {
-                require(InjectableSocket::writtenText().ends_with(large));
-            });
+            requireEventually([] { return InjectableSocket::shutdownCount() > 0; }, 10s);
+            then("the body is still alive while the answer is sent", [&] { require(InjectableSocket::writtenText().ends_with(large)); });
         });
         given("a PUT", [&] {
             const auto response = fixture.answer(get("/webfront/services/rpc/x", "PUT"));
@@ -531,15 +460,11 @@ const Scenario routePosts{
 const Scenario pathOutside{"A path outside every route, or after unregistering, goes to the providers", [] {
                                Fixture fixture;
                                Router  server("127.0.0.1", "0");
-                               auto    route = server.addRoute("/webfront/services/files/", [](const RouteRequest&) {
-                                   return text("x");
-                               });
+                               auto    route = server.addRoute("/webfront/services/files/", [](const RouteRequest&) { return text("x"); });
                                given("a registration that was reset", [&] {
                                    route.reset();
                                    const auto response = fixture.answer(get("/webfront/services/files/x"));
-                                   then("the request is a 404", [&] {
-                                       require(response.starts_with("HTTP/1.1 404 Not Found\r\n"));
-                                   });
+                                   then("the request is a 404", [&] { require(response.starts_with("HTTP/1.1 404 Not Found\r\n")); });
                                });
                            }};
 
@@ -547,9 +472,8 @@ const Scenario failingHandler{"A failing handler answers 500 without leaking its
                                   Fixture fixture;
                                   Router  server("127.0.0.1", "0");
                                   given("a handler that throws", [&] {
-                                      auto       route    = server.addRoute("/webfront/services/files/", [](const RouteRequest&) -> RouteReply {
-                                          throw std::runtime_error("secret detail");
-                                      });
+                                      auto       route = server.addRoute("/webfront/services/files/",
+                                                                         [](const RouteRequest&) -> RouteReply { throw std::runtime_error("secret detail"); });
                                       const auto response = fixture.answer(get("/webfront/services/files/x"));
                                       then("the browser gets a bare 500", [&] {
                                           require(response.starts_with("HTTP/1.1 500 Internal Server Error\r\n"));
@@ -575,9 +499,7 @@ const Scenario failingHandler{"A failing handler answers 500 without leaking its
                                           return reply;
                                       });
                                       const auto response = fixture.answer(get("/webfront/services/files/x"));
-                                      then("it is refused", [&] {
-                                          require(response.starts_with("HTTP/1.1 500 Internal Server Error\r\n"));
-                                      });
+                                      then("it is refused", [&] { require(response.starts_with("HTTP/1.1 500 Internal Server Error\r\n")); });
                                   });
                               }};
 
@@ -603,9 +525,7 @@ const Scenario bodyBreaks{"A body that breaks its promise closes the connection"
                                       return reply;
                                   });
                                   const auto response = fixture.answer(get("/webfront/services/files/x"));
-                                  then("nothing past the announced length is sent", [&] {
-                                      require(response.ends_with("\r\n\r\n"));
-                                  });
+                                  then("nothing past the announced length is sent", [&] { require(response.ends_with("\r\n\r\n")); });
                               });
                               given("a body that throws after a first chunk", [&] {
                                   auto       route    = server.addRoute("/webfront/services/files/", [](const RouteRequest&) {
@@ -620,9 +540,7 @@ const Scenario bodyBreaks{"A body that breaks its promise closes the connection"
                                       return reply;
                                   });
                                   const auto response = fixture.answer(get("/webfront/services/files/x"));
-                                  then("the connection ends after what was read", [&] {
-                                      require(response.ends_with("\r\n\r\nx"));
-                                  });
+                                  then("the connection ends after what was read", [&] { require(response.ends_with("\r\n\r\nx")); });
                               });
                           }};
 
@@ -637,19 +555,11 @@ const Scenario slowHandler{"A slow handler does not block the server context", [
                                    return text("late");
                                });
                                send(get("/webfront/services/files/x"));
-                               requireEventually(
-                                   [&] {
-                                       return entered.load();
-                                   },
-                                   10s);
+                               requireEventually([&] { return entered.load(); }, 10s);
                                then("the thread which sent the request has already returned, and the reply comes when the handler ends", [&] {
                                    require(InjectableSocket::shutdownCount() == 0);
                                    release = true;
-                                   requireEventually(
-                                       [] {
-                                           return InjectableSocket::shutdownCount() > 0;
-                                       },
-                                       10s);
+                                   requireEventually([] { return InjectableSocket::shutdownCount() > 0; }, 10s);
                                    require(InjectableSocket::writtenText().ends_with("late"));
                                });
                            }};
@@ -665,22 +575,14 @@ const Scenario drainingWaits{"Draining waits for a handler still running on the 
                                      return text("late");
                                  });
                                  send(get("/webfront/services/files/x"));
-                                 requireEventually(
-                                     [&] {
-                                         return entered.load();
-                                     },
-                                     10s);
+                                 requireEventually([&] { return entered.load(); }, 10s);
                                  when("the server is stopped and drained while the handler has not returned", [&] {
                                      server.stop();
                                      std::jthread finishing([&] {
                                          std::this_thread::sleep_for(100ms);
                                          release = true;
                                      });
-                                     then("the drain waits for the handler and returns without an error", [&] {
-                                         requireNothrow([&] {
-                                             server.drain();
-                                         });
-                                     });
+                                     then("the drain waits for the handler and returns without an error", [&] { requireNothrow([&] { server.drain(); }); });
                                  });
                              }};
 
@@ -727,11 +629,7 @@ const Scenario largeBody{"A large body is streamed without being held", [] {
                              send(get("/webfront/services/files/big"));
                              // Each chunk crosses to the worker thread. The limit stays below
                              // the 60 s CTest timeout of the scenarios, so that a stall is reported by the test rather than by a kill.
-                             requireEventually(
-                                 [] {
-                                     return InjectableSocket::shutdownCount() > 0;
-                                 },
-                                 45s);
+                             requireEventually([] { return InjectableSocket::shutdownCount() > 0; }, 45s);
                              then("the peak memory of the process did not grow with the size sent", [&] {
                                  // Holding the body would add its 128 MiB to the peak; ctest runs each scenario in its own process.
                                  if (const auto after = peakResidentBytes())
@@ -757,11 +655,7 @@ const Scenario connectionWhich{"A connection which fails while a reply is stream
                                        return reply;
                                    });
                                    send(get("/webfront/services/files/endless"));
-                                   requireEventually(
-                                       [] {
-                                           return InjectableSocket::shutdownCount() > 0;
-                                       },
-                                       10s);
+                                   requireEventually([] { return InjectableSocket::shutdownCount() > 0; }, 10s);
                                    then("the body is not read again", [&] {
                                        const auto seen = reads.load();
                                        std::this_thread::sleep_for(20ms);
@@ -775,25 +669,15 @@ const Scenario stoppingServer{"Stopping the server ends a reply being streamed",
                                   Router  server("127.0.0.1", "0");
                                   auto    route = server.addRoute("/webfront/services/files/", [&](const RouteRequest&) {
                                       RouteReply reply;
-                                      reply.body = [](std::span<char> out) {
-                                          return out.size();
-                                      };
+                                      reply.body = [](std::span<char> out) { return out.size(); };
                                       return reply;
                                   });
                                   InjectableSocket::deferWrites();
                                   send(get("/webfront/services/files/endless"));
-                                  requireEventually(
-                                      [] {
-                                          return InjectableSocket::hasDeferredWrites();
-                                      },
-                                      10s);
+                                  requireEventually([] { return InjectableSocket::hasDeferredWrites(); }, 10s);
                                   when("the server is stopped and drained while a send is pending", [&] {
                                       server.stop();
-                                      then("the drain returns", [&] {
-                                          requireNothrow([&] {
-                                              server.drain();
-                                          });
-                                      });
+                                      then("the drain returns", [&] { requireNothrow([&] { server.drain(); }); });
                                   });
                               }};
 
@@ -939,9 +823,8 @@ const Scenario rootRoute{"The root route answers / alone, and the root of a spac
                                      Server<RouteNet, NamingFS> server("127.0.0.1", "0");
                                      auto                       route    = server.addRootRoute(lobby);
                                      const auto                 response = fixture.answer(get("/", "POST"));
-                                     then("it is refused as by any route that does not accept POST", [&] {
-                                         require(response.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"));
-                                     });
+                                     then("it is refused as by any route that does not accept POST",
+                                          [&] { require(response.starts_with("HTTP/1.1 405 Method Not Allowed\r\n")); });
                                  });
                                  for (const auto& [target, file] : {
                                           std::pair{"/index.html",       "file index.html"},
@@ -962,9 +845,7 @@ const Scenario rootRoute{"The root route answers / alone, and the root of a spac
                                      Fixture                    fixture;
                                      Server<RouteNet, NamingFS> server("127.0.0.1", "0");
                                      auto                       route = server.addRootRoute(lobby);
-                                     server.mount("/s/", [](std::string_view) {
-                                         return MountAnswer{};
-                                     });
+                                     server.mount("/s/", [](std::string_view) { return MountAnswer{}; });
                                      const auto response = fixture.answer(get("/s/abc/"));
                                      then("the space serves the document root's index.html", [&] {
                                          require(response.starts_with("HTTP/1.1 200 OK\r\n"));
@@ -997,16 +878,10 @@ const Scenario rootRoute{"The root route answers / alone, and the root of a spac
                                  RouteTable table;
                                  auto       root = table.addRoot(lobby);
                                  then("a second root route, an empty handler and a secret root are refused", [&] {
-                                     requireThrows<std::invalid_argument>([&] {
-                                         (void)table.addRoot(lobby);
-                                     });
+                                     requireThrows<std::invalid_argument>([&] { (void)table.addRoot(lobby); });
                                      RouteTable other;
-                                     requireThrows<std::invalid_argument>([&] {
-                                         (void)other.addRoot(nullptr);
-                                     });
-                                     requireThrows<std::invalid_argument>([&] {
-                                         (void)other.addRoot(lobby, RouteOptions{.secretPath = true});
-                                     });
+                                     requireThrows<std::invalid_argument>([&] { (void)other.addRoot(nullptr); });
+                                     requireThrows<std::invalid_argument>([&] { (void)other.addRoot(lobby, RouteOptions{.secretPath = true}); });
                                  });
                                  then("prefix routes coexist with it and keep their paths", [&] {
                                      auto prefix = table.add("/new/", lobby);
@@ -1036,9 +911,8 @@ const Scenario failedHEAD{"Failed HEAD requests carry no body", [] {
                               Fixture fixture;
                               Router  server("127.0.0.1", "0");
                               given("a handler which throws", [&] {
-                                  auto       route    = server.addRoute("/webfront/services/files/", [](const RouteRequest&) -> RouteReply {
-                                      throw std::runtime_error("no");
-                                  });
+                                  auto       route    = server.addRoute("/webfront/services/files/",
+                                                                        [](const RouteRequest&) -> RouteReply { throw std::runtime_error("no"); });
                                   const auto response = fixture.answer(get("/webfront/services/files/x", "HEAD"));
                                   then("the 500 has its headers only", [&] {
                                       require(response.starts_with("HTTP/1.1 500 Internal Server Error\r\n"));
@@ -1052,9 +926,7 @@ const Scenario failedHEAD{"Failed HEAD requests carry no body", [] {
                                       return reply;
                                   });
                                   const auto response = fixture.answer(get("/webfront/services/files/x", "HEAD"));
-                                  then("the 500 has its headers only", [&] {
-                                      require(response.ends_with("\r\n\r\n"));
-                                  });
+                                  then("the 500 has its headers only", [&] { require(response.ends_with("\r\n\r\n")); });
                               });
                               given("a file which does not exist", [&] {
                                   const auto response = fixture.answer(get("/nothing.txt", "HEAD"));
@@ -1122,11 +994,7 @@ const Scenario blockedJob{"A blocked job does not delay the others of a worker w
                                   }
                               } releaseGuard{release};
                               networking::ex::start(slow);
-                              const bool started = waitUntil(
-                                  [&] {
-                                      return blocked.load();
-                                  },
-                                  10s);
+                              const bool started = waitUntil([&] { return blocked.load(); }, 10s);
                               if (started)
                                   networking::ex::start(fast);
                               const bool quickDoneInTime  = started && waitReady(quickEnded, 5s);
@@ -1147,14 +1015,8 @@ const Scenario singleThread{"A single-thread worker keeps the jobs in order", []
                                 BlockingWorker     worker;
                                 std::promise<void> firstDone, secondDone;
                                 std::string        order;
-                                auto               first  = networking::ex::connect(worker.run([&] {
-                                    order += 'a';
-                                }),
-                                                                                    Completes{&firstDone});
-                                auto               second = networking::ex::connect(worker.run([&] {
-                                    order += 'b';
-                                }),
-                                                                                    Completes{&secondDone});
+                                auto               first  = networking::ex::connect(worker.run([&] { order += 'a'; }), Completes{&firstDone});
+                                auto               second = networking::ex::connect(worker.run([&] { order += 'b'; }), Completes{&secondDone});
                                 networking::ex::start(first);
                                 networking::ex::start(second);
                                 firstDone.get_future().wait();
@@ -1166,27 +1028,19 @@ const Scenario handlerBody{"A handler or a body throwing something else than a s
                                Fixture fixture;
                                Router  server("127.0.0.1", "0");
                                given("a handler which throws an int", [&] {
-                                   auto       route    = server.addRoute("/webfront/services/files/", [](const RouteRequest&) -> RouteReply {
-                                       throw 42;
-                                   });
+                                   auto       route    = server.addRoute("/webfront/services/files/", [](const RouteRequest&) -> RouteReply { throw 42; });
                                    const auto response = fixture.answer(get("/webfront/services/files/x"));
-                                   then("the browser gets a 500", [&] {
-                                       require(response.starts_with("HTTP/1.1 500 Internal Server Error\r\n"));
-                                   });
+                                   then("the browser gets a 500", [&] { require(response.starts_with("HTTP/1.1 500 Internal Server Error\r\n")); });
                                });
                                given("a body which throws an int after the headers", [&] {
                                    auto       route    = server.addRoute("/webfront/services/files/", [](const RouteRequest&) {
                                        RouteReply reply;
                                        reply.contentLength = 10;
-                                       reply.body          = [](std::span<char>) -> std::size_t {
-                                           throw 42;
-                                       };
+                                       reply.body          = [](std::span<char>) -> std::size_t { throw 42; };
                                        return reply;
                                    });
                                    const auto response = fixture.answer(get("/webfront/services/files/x"));
-                                   then("the connection ends after the headers", [&] {
-                                       require(response.ends_with("\r\n\r\n"));
-                                   });
+                                   then("the connection ends after the headers", [&] { require(response.ends_with("\r\n\r\n")); });
                                });
                            }};
 
@@ -1211,9 +1065,7 @@ const Scenario routeMatching{"Route matching sees the path as a URL path", [] {
                                  });
                                  given("a percent-encoded plus", [&] {
                                      const auto response = fixture.answer(get("/a%2Bb/x"));
-                                     then("it matches the same route", [&] {
-                                         require(response.ends_with("plus"));
-                                     });
+                                     then("it matches the same route", [&] { require(response.ends_with("plus")); });
                                  });
                                  given("empty and dot segments before the prefix", [&] {
                                      for (std::string target :
@@ -1247,9 +1099,7 @@ const Scenario routeRedirects{"A route redirects with the status line, Location 
                                   Fixture fixture;
                                   Router  server("127.0.0.1", "0");
                                   given("a route answering 303 See Other", [&] {
-                                      auto       route    = server.addRoute("/new/", [](const RouteRequest&) {
-                                          return redirectReply(Response::seeOther, "/s/abc/");
-                                      });
+                                      auto route = server.addRoute("/new/", [](const RouteRequest&) { return redirectReply(Response::seeOther, "/s/abc/"); });
                                       const auto response = fixture.answer(get("/new/"));
                                       then("the browser gets the status with its reason, the location and no body", [&] {
                                           require(response.starts_with("HTTP/1.1 303 See Other\r\n"));
@@ -1301,15 +1151,9 @@ const Scenario redirectStatuses{"Each redirection status has its reason phrase a
                                         checkEqual(noStore, !cached);
                                     }
                                     then("anything else than a redirection, or a location that could split the header, is refused", [] {
-                                        requireThrows<std::invalid_argument>([] {
-                                            (void)redirectReply(Response::ok, "/there/");
-                                        });
-                                        requireThrows<std::invalid_argument>([] {
-                                            (void)redirectReply(Response::seeOther, "");
-                                        });
-                                        requireThrows<std::invalid_argument>([] {
-                                            (void)redirectReply(Response::seeOther, "/there/\r\nSet-Cookie: a=b");
-                                        });
+                                        requireThrows<std::invalid_argument>([] { (void)redirectReply(Response::ok, "/there/"); });
+                                        requireThrows<std::invalid_argument>([] { (void)redirectReply(Response::seeOther, ""); });
+                                        requireThrows<std::invalid_argument>([] { (void)redirectReply(Response::seeOther, "/there/\r\nSet-Cookie: a=b"); });
                                     });
                                 }};
 
@@ -1322,9 +1166,7 @@ const Scenario headerNames{"Header names are ASCII tokens whatever the locale", 
                                    return reply;
                                });
                                const auto response = fixture.answer(get("/webfront/services/files/x"));
-                               then("a non-ASCII name is refused", [&] {
-                                   require(response.starts_with("HTTP/1.1 500 Internal Server Error\r\n"));
-                               });
+                               then("a non-ASCII name is refused", [&] { require(response.starts_with("HTTP/1.1 500 Internal Server Error\r\n")); });
                            }};
 
 namespace {
@@ -1369,9 +1211,7 @@ struct QuotingFileSystem {
 
 const Scenario secretPrefixMasks{"A secret prefix masks the segment that follows it, as the server reads a path", [] {
                                      routing::SecretPrefixes secrets;
-                                     then("without a declared prefix, no path is covered", [&] {
-                                         require(!secrets.masked("/s/abc/index.html"));
-                                     });
+                                     then("without a declared prefix, no path is covered", [&] { require(!secrets.masked("/s/abc/index.html")); });
                                      secrets.add("/s/");
                                      secrets.add("/share/links/");
                                      then("a covered path shows a star in place of its segment, and never its query", [&] {
@@ -1410,9 +1250,7 @@ const Scenario secretPrefixMasks{"A secret prefix masks the segment that follows
                                          Router  server("127.0.0.1", "0");
                                          for (const auto* prefix : {"", "/", "s/", "/s", "/a/../s/"}) {
                                              auto scope = info(prefix);
-                                             requireThrows<std::invalid_argument>([&] {
-                                                 server.addSecretPrefix(prefix);
-                                             });
+                                             requireThrows<std::invalid_argument>([&] { server.addSecretPrefix(prefix); });
                                          }
                                      });
                                  }};
@@ -1444,9 +1282,7 @@ const Scenario secretPrefixLogs{
                 Router     server("127.0.0.1", "0");
                 LogCapture log;
                 server.addSecretPrefix("/s/");
-                auto       route    = server.addRoute(prefix, [](const RouteRequest&) {
-                    return text("answered");
-                });
+                auto       route    = server.addRoute(prefix, [](const RouteRequest&) { return text("answered"); });
                 const auto response = fixture.answer(get("/s/" + session + "/api/data"));
                 then("it is answered and logged with the segment masked", [&] {
                     auto scope = info(prefix);
@@ -1470,11 +1306,7 @@ const Scenario secretPrefixLogs{
             send("GET /s/" + session
                  + "/ HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
-            requireEventually(
-                [&] {
-                    return upgraded.load();
-                },
-                10s);
+            requireEventually([&] { return upgraded.load(); }, 10s);
             then("the application gets the path, the logs only its masked form", [&] {
                 requireEqual(path, "/s/" + session + "/");
                 require(contains(log.text(), "Received request GET on /s/*/"));
@@ -1491,9 +1323,7 @@ const Scenario secretPrefixLogs{
                     if (!inBody)
                         throw std::runtime_error("no session at " + std::string(request.path));
                     RouteReply reply;
-                    reply.body = [path = std::string(request.path)](std::span<char>) -> std::size_t {
-                        throw std::runtime_error("lost " + path);
-                    };
+                    reply.body = [path = std::string(request.path)](std::span<char>) -> std::size_t { throw std::runtime_error("lost " + path); };
                     return reply;
                 });
                 const auto response = fixture.answer(get("/s/" + session + "/data"));
@@ -1521,9 +1351,7 @@ const Scenario secretPrefixLogs{
                 Router     server("127.0.0.1", "0");
                 LogCapture log;
                 server.addSecretPrefix(secret);
-                server.mount(mount, [](std::string_view) {
-                    return MountAnswer{};
-                });
+                server.mount(mount, [](std::string_view) { return MountAnswer{}; });
                 const auto response = fixture.answer(get(target));
                 then("the full path is logged with every secret segment masked", [&] {
                     auto scope = info(target);
@@ -1538,9 +1366,7 @@ const Scenario secretPrefixLogs{
             Router     server("127.0.0.1", "0");
             LogCapture log;
             server.addSecretPrefix("/s/");
-            server.mount("/s/" + session + "/spaces/", [](std::string_view) -> MountAnswer {
-                throw std::runtime_error("broken");
-            });
+            server.mount("/s/" + session + "/spaces/", [](std::string_view) -> MountAnswer { throw std::runtime_error("broken"); });
             const auto response = fixture.answer(get("/s/" + session + "/spaces/alice/"));
             then("the warning names the mount with its secret masked", [&] {
                 require(response.starts_with("HTTP/1.1 500"));
@@ -1558,14 +1384,10 @@ const Scenario secretPrefixLogs{
                     if (std::string_view(failing) == "handler")
                         throw std::runtime_error("no session " + session);
                     RouteReply reply;
-                    reply.body = [&session](std::span<char>) -> std::size_t {
-                        throw std::runtime_error("lost session " + session);
-                    };
+                    reply.body = [&session](std::span<char>) -> std::size_t { throw std::runtime_error("lost session " + session); };
                     return reply;
                 });
-                server.mount("/s/", [table](std::string_view) {
-                    return MountAnswer{.routes = table, .refusal = {}, .target = {}};
-                });
+                server.mount("/s/", [table](std::string_view) { return MountAnswer{.routes = table, .refusal = {}, .target = {}}; });
                 const auto response = fixture.answer(get("/s/" + session + "/api/x"));
                 then("the warning names the route under the masked space, never the error", [&] {
                     auto scope = info(failing);
@@ -1609,9 +1431,8 @@ const Scenario secretPrefixLogs{
             Router     server("127.0.0.1", "0");
             LogCapture log;
             server.addSecretPrefix("/s/");
-            auto       route    = server.addRoute("/api/", [](const RouteRequest& request) -> RouteReply {
-                throw std::runtime_error("broken at " + std::string(request.path));
-            });
+            auto route = server.addRoute("/api/",
+                                         [](const RouteRequest& request) -> RouteReply { throw std::runtime_error("broken at " + std::string(request.path)); });
             const auto response = fixture.answer(get("/api/" + session));
             then("it is logged as before, its path and its error included", [&] {
                 require(response.starts_with("HTTP/1.1 500"));
@@ -1660,9 +1481,7 @@ const Scenario deploymentHeaders{"The content policy's deployment headers go wit
                                          when("a route answers without a Referrer-Policy", [&] {
                                              Fixture    fixture;
                                              Router     server("127.0.0.1", "0", ".", deploymentPolicy());
-                                             auto       route    = server.addRoute("/api/", [](const RouteRequest&) {
-                                                 return text("from the route");
-                                             });
+                                             auto       route    = server.addRoute("/api/", [](const RouteRequest&) { return text("from the route"); });
                                              const auto response = fixture.answer(get("/api/x"));
                                              then("the reply carries the policy's, and keeps its own Cache-Control", [&] {
                                                  require(contains(response, "\r\nReferrer-Policy: no-referrer\r\n"));
@@ -1700,9 +1519,7 @@ const Scenario deploymentHeaders{"The content policy's deployment headers go wit
                                          when("a route refuses a method", [&] {
                                              Fixture    fixture;
                                              Router     server("127.0.0.1", "0", ".", deploymentPolicy());
-                                             auto       route    = server.addRoute("/api/", [](const RouteRequest&) {
-                                                 return text("x");
-                                             });
+                                             auto       route    = server.addRoute("/api/", [](const RouteRequest&) { return text("x"); });
                                              const auto response = fixture.answer(get("/api/x", "POST"));
                                              then("the generated 405 carries them", [&] {
                                                  require(response.starts_with("HTTP/1.1 405 Method Not Allowed\r\n"));
@@ -1740,9 +1557,7 @@ const Scenario deploymentHeaders{"The content policy's deployment headers go wit
                                          when("a route answers", [&] {
                                              Fixture    fixture;
                                              Router     server("127.0.0.1", "0");
-                                             auto       route    = server.addRoute("/api/", [](const RouteRequest&) {
-                                                 return text("x");
-                                             });
+                                             auto       route    = server.addRoute("/api/", [](const RouteRequest&) { return text("x"); });
                                              const auto response = fixture.answer(get("/api/x"));
                                              then("it has no Referrer-Policy", [&] {
                                                  require(!contains(response, "Referrer-Policy"));

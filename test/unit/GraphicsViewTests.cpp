@@ -125,9 +125,7 @@ public:
             ++closed;
             changed.notify_all();
         });
-        thread  = std::thread([this] {
-            app.run();
-        });
+        thread  = std::thread([this] { app.run(); });
     }
     Served(const Served&)            = delete;
     Served& operator=(const Served&) = delete;
@@ -141,16 +139,12 @@ public:
 
     [[nodiscard]] SceneApp::UI ui(std::size_t index) {
         std::unique_lock lock(mutex);
-        require(changed.wait_for(lock, 10s, [&] {
-            return started.size() > index;
-        }));
+        require(changed.wait_for(lock, 10s, [&] { return started.size() > index; }));
         return started[index];
     }
     void awaitClosed(std::size_t count) {
         std::unique_lock lock(mutex);
-        require(changed.wait_for(lock, 10s, [&] {
-            return closed >= count;
-        }));
+        require(changed.wait_for(lock, 10s, [&] { return closed >= count; }));
     }
 
 private:
@@ -235,11 +229,7 @@ const Scenario sessionViews{"A session answers only its current view and drops t
                                         auto       hold = holdOne;
                                         hold.open       = open;
                                         bool ran        = false;
-                                        require(one->defer(hold,
-                                                           [&] {
-                                                               ran = true;
-                                                           })
-                                                    .has_value());
+                                        require(one->defer(hold, [&] { ran = true; }).has_value());
                                         *open = false;
                                         loop.runUntilIdle();
                                         require(!ran);
@@ -247,24 +237,14 @@ const Scenario sessionViews{"A session answers only its current view and drops t
                                     });
                                     then("deferred work of the current view runs on the interface thread", [&] {
                                         std::thread::id ran;
-                                        std::thread([&] {
-                                            require(one->defer(holdOne,
-                                                               [&] {
-                                                                   ran = std::this_thread::get_id();
-                                                               })
-                                                        .has_value());
-                                        }).join();
+                                        std::thread([&] { require(one->defer(holdOne, [&] { ran = std::this_thread::get_id(); }).has_value()); }).join();
                                         loop.runUntilIdle();
                                         require(ran == std::this_thread::get_id());
                                     });
                                 });
                                 given("work deferred, then the view replaced", [&] {
                                     bool ran = false;
-                                    require(one->defer(holdOne,
-                                                       [&] {
-                                                           ran = true;
-                                                       })
-                                                .has_value());
+                                    require(one->defer(holdOne, [&] { ran = true; }).has_value());
                                     require(one->remount(first).has_value());
                                     loop.runUntilIdle();
                                     then("it is dropped, the old view is refused and the other session is untouched", [&] {
@@ -310,10 +290,9 @@ const Scenario connectionsAndViews{"Only a connection that presents the proof of
                                        auto       two    = Session::attach(loop.executor(), second, proven(proofs));
                                        require(one.has_value() && two.has_value());
                                        const auto secretOne = first->requests.front().launch.secret;
-                                       const auto files     = served.app.addReadRoute("/webfront/services/graphics-test/",
-                                                                                      [](const webfront::http::RouteRequest&, const webfront::ReadGrant&) {
-                                                                                      return webfront::http::RouteReply{};
-                                                                                      });
+                                       const auto files     = served.app.addReadRoute(
+                                           "/webfront/services/graphics-test/",
+                                           [](const webfront::http::RouteRequest&, const webfront::ReadGrant&) { return webfront::http::RouteReply{}; });
                                        require(first->requests.front().launch.origin == "http://127.0.0.1:" + std::string(served.app.port()));
 
                                        std::optional<ProvenPage> pageOne;
@@ -340,9 +319,7 @@ const Scenario connectionsAndViews{"Only a connection that presents the proof of
                                            require(!uiOne.canShowSecondaryWindow());
                                            require(!uiOne.uiExecutor().available());
                                            require(uiOne.windowControl().get().error() == WindowFailure::unsupported);
-                                           requireThrows<std::logic_error>([&] {
-                                               uiOne.openSecondaryWindow("panel.html");
-                                           });
+                                           requireThrows<std::logic_error>([&] { uiOne.openSecondaryWindow("panel.html"); });
                                            hosted->publish(window);
                                            hosted->opensPages(
                                                [&](webfront::frontend::HostedPage page) {
@@ -362,9 +339,7 @@ const Scenario connectionsAndViews{"Only a connection that presents the proof of
                                            require(!uiOne.windowPage());
 
                                            std::vector<std::string> closed;
-                                           const auto               watching = served.app.subscribeWindowClosed([&](const std::string& page) {
-                                               closed.push_back(page);
-                                           });
+                                           const auto watching = served.app.subscribeWindowClosed([&](const std::string& page) { closed.push_back(page); });
                                            uiOne.openSecondaryWindow("panel \xC3\xA9.html?id=1", {.title = "Panel"});
                                            requireEqual(asked.size(), std::size_t{1});
                                            requireEqual(asked.front().url, "http://127.0.0.1:" + std::string(served.app.port()) + "/panel%20%C3%A9.html?id=1");
@@ -397,9 +372,7 @@ const Scenario connectionsAndViews{"Only a connection that presents the proof of
                                            // The view goes: its page keeps no hand on the window.
                                            require(one->remount(first).has_value());
                                            require(uiOne.windowControl().get().error() == WindowFailure::unsupported);
-                                           requireThrows<std::logic_error>([&] {
-                                               served.app.openSecondaryWindow("late.html");
-                                           });
+                                           requireThrows<std::logic_error>([&] { served.app.openSecondaryWindow("late.html"); });
                                        });
                                        then("the same page identifier and a loopback address alone grant nothing", [&] {
                                            ProvenPage stranger{served.app.port(), "", samePage};

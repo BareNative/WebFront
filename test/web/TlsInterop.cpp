@@ -33,9 +33,7 @@ int main(int argc, char** argv) {
     // while the POST handler is writing its marker.
     std::cout << app.port() << std::endl;
     std::cin.tie(nullptr);
-    std::jthread server([&] {
-        app.run();
-    });
+    std::jthread server([&] { app.run(); });
     std::cin.get();
     reply.count_down();
     std::cin.get();

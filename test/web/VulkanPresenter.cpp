@@ -371,9 +371,7 @@ int sink() {
         require(lease.has_value(), "the surface could not be borrowed");
         return std::move(*lease);
     };
-    const auto idle = [&] {
-        loop.runUntilIdle();
-    };
+    const auto idle = [&] { loop.runUntilIdle(); };
 
     for (const auto format : {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB}) {
         auto  presenter = presenterOf(engine, {.format = format});
@@ -381,9 +379,7 @@ int sink() {
         int   done      = 0;
         // Nothing was negotiated: the presenter does not copy by the CPU by itself.
         frame.draw(false);
-        const auto unasked = presenter.present(borrow(), frame.asImage(), [&] {
-            ++done;
-        });
+        const auto unasked = presenter.present(borrow(), frame.asImage(), [&] { ++done; });
         require(!unasked && !unasked.error().transient && unasked.error().reason.find("presentAs") != std::string::npos,
                 "a host that imports nothing was given a copy unasked");
         presenter.presentAs(gfx::Presentation::cpuImageCopy);
@@ -394,17 +390,11 @@ int sink() {
                 shown.pixels.clear();
             }
             frame.draw(way == 1);
-            const auto finished = [&] {
-                ++ended;
-            };
-            const auto given = way == 2 ? presenter.present(borrow(), frame.asBuffer(), finished)
-                                        : presenter.present(borrow(), frame.asImage(way == 1), finished);
+            const auto finished = [&] { ++ended; };
+            const auto given    = way == 2 ? presenter.present(borrow(), frame.asBuffer(), finished)
+                                           : presenter.present(borrow(), frame.asImage(way == 1), finished);
             require(given.has_value(), given ? "" : "refused: " + given.error().reason);
-            require(until(idle,
-                          [&] {
-                              return ended == 1;
-                          }),
-                    "the engine did not get its image back");
+            require(until(idle, [&] { return ended == 1; }), "the engine did not get its image back");
             const std::scoped_lock lock{shown.mutex};
             require(shown.width == 33 && shown.height == 20 && shown.pixels.size() == 33 * 20, "the size changed on the way");
             for (std::uint32_t y = 0; y < 20; ++y)
@@ -441,18 +431,12 @@ int sink() {
             for (; taken < 40; ++taken) {
                 std::atomic<bool> ended{false};
                 frame.draw(false);
-                const auto given = presenter.present(borrow(), frame.asImage(), [&] {
-                    ended = true;
-                });
+                const auto given = presenter.present(borrow(), frame.asImage(), [&] { ended = true; });
                 if (!given) {
                     why = given.error();
                     break;
                 }
-                require(until(idle,
-                              [&] {
-                                  return ended.load();
-                              }),
-                        "an imported frame never ended");
+                require(until(idle, [&] { return ended.load(); }), "an imported frame never ended");
             }
             require(taken >= 3 && taken < 40 && why.transient, "a host that holds every image does not drop the next frame: " + why.reason);
             std::vector<std::function<void()>> back;
@@ -486,11 +470,7 @@ int sink() {
         };
         frame.draw(false);
         require(presenter.present(borrow(), frame.asImage(), next).has_value(), "the first frame of a chain was refused");
-        require(until(idle,
-                      [&] {
-                          return chained == 4;
-                      }),
-                "the end of a frame cannot present the next one");
+        require(until(idle, [&] { return chained == 4; }), "the end of a frame cannot present the next one");
     }
 
     // What the host takes back, and the end.
@@ -503,11 +483,7 @@ int sink() {
         frame.draw(false);
         const auto late = presenter.present(std::move(stale), frame.asImage(), {});
         require(!late && late.error().transient, "a revoked surface was drawn into");
-        require(until(idle,
-                      [&] {
-                          return container->resources().surfaces == 0;
-                      }),
-                "the lease of the revoked surface did not come back");
+        require(until(idle, [&] { return container->resources().surfaces == 0; }), "the lease of the revoked surface did not come back");
         generation    = announce(gfx::SurfaceKind::win32Window);
         const auto no = presenter.present(borrow(), frame.asImage(), {});
         require(!no && !no.error().transient, "a surface of another system was drawn into");
@@ -515,30 +491,15 @@ int sink() {
         generation    = announce(gfx::SurfaceKind::imageSink);
         shown.refuses = true;
         std::atomic<bool> ended{false};
-        require(presenter
-                    .present(borrow(),
-                             frame.asImage(),
-                             [&] {
-                                 ended = true;
-                             })
-                    .has_value(),
-                "a frame was refused before the host was asked");
-        require(until(idle,
-                      [&] {
-                          return ended.load();
-                      })
-                    && presenter.statistics().dropped >= 1 && presenter.lastFailure() == "the sink refuses",
+        require(presenter.present(borrow(), frame.asImage(), [&] { ended = true; }).has_value(), "a frame was refused before the host was asked");
+        require(until(idle, [&] { return ended.load(); }) && presenter.statistics().dropped >= 1 && presenter.lastFailure() == "the sink refuses",
                 "the refusal of the host is lost");
         presenter.stop();
         const auto stopped = presenter.present(borrow(), frame.asImage(), {});
         require(!stopped && stopped.error().transient, "a stopped presenter presents");
     }
     require(container->loseSurface(generation), "the surface was not lost");
-    require(until(idle,
-                  [&] {
-                      return container->resources().surfaces == 0;
-                  }),
-            "a lease did not come back");
+    require(until(idle, [&] { return container->resources().surfaces == 0; }), "a lease did not come back");
     const auto unfit = gfx::VulkanPresenter::create(engine.lend(), {.format = VK_FORMAT_R16G16B16A16_SFLOAT});
     require(!unfit && !gfx::VulkanPresenter::create({}), "a presenter was made of nothing");
     return 0;

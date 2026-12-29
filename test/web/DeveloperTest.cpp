@@ -103,9 +103,7 @@ void registerCallbacks(App& app, const std::filesystem::path& project, std::atom
         std::scoped_lock lock{result->mutex};
         return result->json;
     });
-    app.cppFunction("test.progress", [](std::string message) {
-        std::cout << "Developer integration: " << message << std::endl;
-    });
+    app.cppFunction("test.progress", [](std::string message) { std::cout << "Developer integration: " << message << std::endl; });
     app.cppFunction("test.report", [&passed, reported = std::move(reported)](bool success, std::string message) {
         std::cout << message << std::endl;
         passed.store(success);
@@ -174,9 +172,7 @@ webfront::Task lingerAfterStop(Context context, std::shared_ptr<CommandStates> s
     const auto tag = context.args().at(0);
     Cancelled  cancelled{states, tag};
     states->set(tag, "running");
-    const auto deafPause = [&] {
-        return ex::write_env(context.ui().resumeAfter(20ms), ex::prop{ex::get_stop_token, ex::never_stop_token{}});
-    };
+    const auto deafPause = [&] { return ex::write_env(context.ui().resumeAfter(20ms), ex::prop{ex::get_stop_token, ex::never_stop_token{}}); };
     while (!context.stopRequested())
         co_await deafPause();
     states->set(tag, "stopping");
@@ -213,19 +209,13 @@ void registerCommands(webfront::Commands<App>& commands, const std::shared_ptr<C
         context.write("partial");
         co_return;
     });
-    commands.add("fail", "Throw", [](Context) -> webfront::Task {
-        throw std::runtime_error("command failed on purpose");
-    });
+    commands.add("fail", "Throw", [](Context) -> webfront::Task { throw std::runtime_error("command failed on purpose"); });
     commands.add("status", "Exit with a code", [](Context context) -> webfront::Task {
         context.exit(std::stoi(context.args().at(0)));
         co_return;
     });
-    commands.add("wait", "Wait until stopped", [states](Context context) {
-        return waitUntilStopped(std::move(context), states);
-    });
-    commands.add("linger", "Linger after an interruption", [states](Context context) {
-        return lingerAfterStop(std::move(context), states);
-    });
+    commands.add("wait", "Wait until stopped", [states](Context context) { return waitUntilStopped(std::move(context), states); });
+    commands.add("linger", "Linger after an interruption", [states](Context context) { return lingerAfterStop(std::move(context), states); });
 }
 
 // What a run does: the public smoke test, one part of the test (each part starts from its own project and runs alongside
@@ -327,9 +317,7 @@ std::string pressKeys([[maybe_unused]] App& app, const std::string& json) {
     webfront::json::Reader                                      reader{json};
     reader.array([&] {
         std::vector<std::string> fields;
-        reader.array([&] {
-            fields.push_back(fields.size() < 2 ? reader.string() : std::string(reader.rawValue()));
-        });
+        reader.array([&] { fields.push_back(fields.size() < 2 ? reader.string() : std::string(reader.rawValue())); });
         if (fields.size() != 4)
             throw std::invalid_argument("A key is [key, code, keyCode, modifiers]");
         keys.emplace_back(fields[0], fields[1], std::stoi(fields[2]), std::stoi(fields[3]));
@@ -368,30 +356,16 @@ public:
         registerCommands(commands, states);
         // The C++ side of Life React, whose component wf dev replaces in place, and the identity of a connection.
         lifeReact = webfront::demo::installLifeReact(app);
-        app.cppFunction("test.uiId", [](App::UI ui) {
-            return static_cast<double>(ui.id());
-        });
-        app.cppFunction("test.command", [owned = states](std::string tag) {
-            return owned->get(tag);
-        });
-        app.cppFunction("test.release", [owned = states](std::string tag) {
-            owned->release(tag);
-        });
-        app.cppFunction("test.part", [part = mode.part] {
-            return part;
-        });
-        app.cppFunction("test.keys", [this](std::string keys) {
-            return pressKeys(app, keys);
-        });
+        app.cppFunction("test.uiId", [](App::UI ui) { return static_cast<double>(ui.id()); });
+        app.cppFunction("test.command", [owned = states](std::string tag) { return owned->get(tag); });
+        app.cppFunction("test.release", [owned = states](std::string tag) { owned->release(tag); });
+        app.cppFunction("test.part", [part = mode.part] { return part; });
+        app.cppFunction("test.keys", [this](std::string keys) { return pressKeys(app, keys); });
         // What the inspectors must offer this page, known from the frontend type and not from webfront.inspector.containers(),
         // which the spec checks against it: the view of an embedded frontend is admitted, and a frontend that has secondary
         // windows offers one (ADR-027, sections 2 and 8).
-        app.cppFunction("test.expectedContainers", [] {
-            return std::tuple<bool, bool>{App::supportsSecondaryWindow, true};
-        });
-        app.cppFunction("test.browsers", [this] {
-            return static_cast<double>(app.connectedBrowsers());
-        });
+        app.cppFunction("test.expectedContainers", [] { return std::tuple<bool, bool>{App::supportsSecondaryWindow, true}; });
+        app.cppFunction("test.browsers", [this] { return static_cast<double>(app.connectedBrowsers()); });
         // The connections that proved they are a view of the application: the window of show() and its secondary windows.
         app.cppFunction("test.views", [this] {
             double views = 0;
@@ -403,14 +377,9 @@ public:
         });
         bootstrapApp(app, mode, readIntegrity(project.path() / "fixtures/provision.json"));
         // A watch that the page declares and removes while an inspector shows the watches (#680): it appears, then disappears.
-        app.cppFunction("test.watch", [this](std::string name) {
-            watches.insert_or_assign(name, app.watch(name, [this]() -> const std::string& {
-                return mode.part;
-            }));
-        });
-        app.cppFunction("test.unwatch", [this](std::string name) {
-            watches.erase(name);
-        });
+        app.cppFunction("test.watch",
+                        [this](std::string name) { watches.insert_or_assign(name, app.watch(name, [this]() -> const std::string& { return mode.part; })); });
+        app.cppFunction("test.unwatch", [this](std::string name) { watches.erase(name); });
         // The watches of the Life example (#723): its grid, 32 strings of 32 characters, here holding a glider.
         app.cppFunction("test.watchLife", [this] {
             {
@@ -422,17 +391,13 @@ public:
             lifeWatches.reset();  // a name is unique while its handle lives
             lifeWatches.emplace(webfront::demo::watchLife(app, lifeObserved));
         });
-        app.cppFunction("test.unwatchLife", [this] {
-            lifeWatches.reset();
-        });
+        app.cppFunction("test.unwatchLife", [this] { lifeWatches.reset(); });
         // A call that answers only once the page lets it go: the Bridge panel shows it pending meanwhile (#684).
         app.cppFunction("test.hold", [this] {
             held = true;
             return answerOnceLetGo(&app, &held);
         });
-        app.cppFunction("test.letGo", [this] {
-            held = false;
-        });
+        app.cppFunction("test.letGo", [this] { held = false; });
         subscription = app.subscribeUIStarted([injected = false](App::UI ui) mutable {
             if (!std::exchange(injected, true))
                 ui.addScript(runScript);

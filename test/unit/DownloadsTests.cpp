@@ -105,12 +105,9 @@ const Scenario downloadName{"A download name suggested by a page stays inside th
                                 });
                                 given("only the last candidate is available", [&] {
                                     then("that candidate can still be used", [&] {
-                                        require(uniqueDownloadPath(folder,
-                                                                   "report.txt",
-                                                                   [&](const auto& path) {
-                                                                       return path.filename() != "report (9999).txt";
-                                                                   })
-                                                == folder / "report (9999).txt");
+                                        require(
+                                            uniqueDownloadPath(folder, "report.txt", [&](const auto& path) { return path.filename() != "report (9999).txt"; })
+                                            == folder / "report (9999).txt");
                                     });
                                 });
                                 std::filesystem::remove_all(folder);
@@ -131,16 +128,13 @@ const Scenario downloadsAsk{"Downloads that ask for the same name before their f
                                     });
                                     andWhen("the first download ends without creating a file", [&] {
                                         reservations.release(first);
-                                        then("its name is available again", [&] {
-                                            require(reservations.reserve(folder, "report.txt") == first);
-                                        });
+                                        then("its name is available again", [&] { require(reservations.reserve(folder, "report.txt") == first); });
                                     });
                                     andWhen("a file appears under a released name", [&] {
                                         reservations.release(first);
                                         std::ofstream(first) << "done";
-                                        then("it is the existing file that keeps the name taken", [&] {
-                                            require(reservations.reserve(folder, "report.txt") == folder / "report (2).txt");
-                                        });
+                                        then("it is the existing file that keeps the name taken",
+                                             [&] { require(reservations.reserve(folder, "report.txt") == folder / "report (2).txt"); });
                                     });
                                 });
                                 given("many threads asking for the same name at once", [&] {
@@ -148,14 +142,11 @@ const Scenario downloadsAsk{"Downloads that ask for the same name before their f
                                     std::vector<std::filesystem::path> granted(threads);
                                     std::vector<std::thread>           workers;
                                     for (std::size_t index = 0; index < threads; ++index)
-                                        workers.emplace_back([&, index] {
-                                            granted[index] = reservations.reserve(folder, "same.bin");
-                                        });
+                                        workers.emplace_back([&, index] { granted[index] = reservations.reserve(folder, "same.bin"); });
                                     for (auto& worker : workers)
                                         worker.join();
-                                    then("every destination is distinct", [&] {
-                                        require(std::set<std::filesystem::path>(granted.begin(), granted.end()).size() == threads);
-                                    });
+                                    then("every destination is distinct",
+                                         [&] { require(std::set<std::filesystem::path>(granted.begin(), granted.end()).size() == threads); });
                                 });
                                 given("released reservations", [&] {
                                     const auto path = reservations.reserve(folder, "once.txt");

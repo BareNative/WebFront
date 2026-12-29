@@ -62,9 +62,7 @@ struct CountingNet : Stdnet {
     };
 
     static auto Accept(Acceptor& acceptor) {
-        return ex::then(Stdnet::Accept(acceptor), [](Stdnet::Socket accepted) {
-            return Socket(std::move(accepted));
-        });
+        return ex::then(Stdnet::Accept(acceptor), [](Stdnet::Socket accepted) { return Socket(std::move(accepted)); });
     }
 };
 
@@ -147,13 +145,9 @@ const Scenario expiredTimerStopped{"A task stopped once its timer has expired do
                                            second.requestStop();
                                            stopped = true;
                                        }));
-                                       second           = app.spawn(afterDelay(app, 20ms, [&] {
-                                           wentOn = true;
-                                       }));
+                                       second           = app.spawn(afterDelay(app, 20ms, [&] { wentOn = true; }));
                                        const auto hold  = app.spawn(blocksTheContext(60ms));
-                                       const auto end   = app.spawn(afterDelay(app, 100ms, [&] {
-                                           app.stop();
-                                       }));
+                                       const auto end   = app.spawn(afterDelay(app, 100ms, [&] { app.stop(); }));
                                        app.run();
                                        require(stopped);
                                        require(!wentOn);
@@ -165,9 +159,7 @@ const Scenario hTTPListener{"The HTTP listener is ready before its event loop st
                                 Stdnet::IoContext                   clientContext;
                                 Stdnet::Socket                      client(clientContext);
                                 // No server thread and no run()/runOne(): a synchronous connection must already succeed.
-                                requireNothrow([&] {
-                                    connect(client, port);
-                                });
+                                requireNothrow([&] { connect(client, port); });
                                 require(client.is_open());
                             }};
 
@@ -203,22 +195,14 @@ const Scenario stoppingRunning{"Stopping a running server releases its connectio
                                        Stdnet::Socket    client(clientContext);
                                        {
                                            http::Server<CountingNet, fs::DefaultFS> server("127.0.0.1", port);
-                                           std::thread                              serverThread([&server] {
-                                               server.run();
-                                           });
+                                           std::thread                              serverThread([&server] { server.run(); });
                                            connect(client, port);
-                                           checkEventually(
-                                               [] {
-                                                   return CountingNet::liveSockets.load() > 0;
-                                               },
-                                               5s);
+                                           checkEventually([] { return CountingNet::liveSockets.load() > 0; }, 5s);
 
                                            server.stop();  // from another thread than the one running the server
                                            serverThread.join();
                                        }
-                                       then("no socket is left once the server is destroyed", [&] {
-                                           require(CountingNet::liveSockets.load() == 0);
-                                       });
+                                       then("no socket is left once the server is destroyed", [&] { require(CountingNet::liveSockets.load() == 0); });
                                    });
                                }};
 
@@ -234,9 +218,7 @@ const Scenario destroyingServer{"Destroying a server which is not running releas
                                                 server.runOne();
                                             check(CountingNet::liveSockets.load() > 0);
                                         }
-                                        then("no socket is left", [&] {
-                                            require(CountingNet::liveSockets.load() == 0);
-                                        });
+                                        then("no socket is left", [&] { require(CountingNet::liveSockets.load() == 0); });
                                     });
                                 }};
 
@@ -248,9 +230,7 @@ const Scenario destroyingWebFront{"Destroying WebFront closes its established We
                                           {
                                               BasicWF<CountingNet, fs::DefaultFS> webFront(WebFrontConfig{.address = "127.0.0.1", .port = port});
                                               std::atomic<bool>                   linked = false;
-                                              webFront.onUIStarted([&](auto) {
-                                                  linked = true;
-                                              });
+                                              webFront.onUIStarted([&](auto) { linked = true; });
                                               std::thread serverThread(&decltype(webFront)::run, &webFront);
                                               connect(client, port);
                                               client.send(std::as_bytes(std::span(upgradeRequest)));
@@ -266,17 +246,11 @@ const Scenario destroyingWebFront{"Destroying WebFront closes its established We
                                                                                            static_cast<unsigned char>(msg::Command::handshake),
                                                                                            static_cast<unsigned char>(msg::JSEndian::little)};
                                               client.send(Stdnet::ConstBuffer(handshake.data(), handshake.size()));
-                                              checkEventually(
-                                                  [&] {
-                                                      return linked.load();
-                                                  },
-                                                  5s);
+                                              checkEventually([&] { return linked.load(); }, 5s);
                                               webFront.stop();
                                               serverThread.join();
                                           }
-                                          then("no socket is left", [&] {
-                                              require(CountingNet::liveSockets.load() == 0);
-                                          });
+                                          then("no socket is left", [&] { require(CountingNet::liveSockets.load() == 0); });
                                       });
                                   }};
 
@@ -297,9 +271,7 @@ struct TaskThreadGuard {
 Task applicationTaskOnServer(TaskThreadState& state) {
     TaskThreadGuard guard{state};
     state.startedOn = std::this_thread::get_id();
-    co_await testing::ManualSender([&state](auto) {
-        state.started.store(true, std::memory_order_release);
-    });
+    co_await testing::ManualSender([&state](auto) { state.started.store(true, std::memory_order_release); });
 }
 }  // namespace
 
@@ -308,22 +280,12 @@ const Scenario applicationTask{"Application task cancellation returns to the ser
                                        TaskThreadState                state;
                                        BasicWF<Stdnet, fs::DefaultFS> app(WebFrontConfig{.port = "0"});
                                        auto                           handle = app.spawn(applicationTaskOnServer(state));
-                                       std::thread                    serverThread([&] {
-                                           app.run();
-                                       });
+                                       std::thread                    serverThread([&] { app.run(); });
                                        const auto                     serverId = serverThread.get_id();
-                                       checkEventually(
-                                           [&] {
-                                               return state.started.load(std::memory_order_acquire);
-                                           },
-                                           5s);
+                                       checkEventually([&] { return state.started.load(std::memory_order_acquire); }, 5s);
                                        when("another thread requests cancellation", [&] {
                                            handle.requestStop();
-                                           checkEventually(
-                                               [&] {
-                                                   return state.destroyed.load(std::memory_order_acquire);
-                                               },
-                                               5s);
+                                           checkEventually([&] { return state.destroyed.load(std::memory_order_acquire); }, 5s);
                                            app.stop();
                                            serverThread.join();
                                            app.shutdown();
@@ -340,13 +302,9 @@ const Scenario rejectedWebSocket{"A rejected WebSocket Origin never reaches the 
                                      const auto                          port = freePort();
                                      http::Server<Stdnet, fs::DefaultFS> server("127.0.0.1", port);
                                      std::atomic<int>                    upgrades = 0;
-                                     server.onUpgrade([&](Stdnet::Socket&&) {
-                                         ++upgrades;
-                                     });
+                                     server.onUpgrade([&](Stdnet::Socket&&) { ++upgrades; });
                                      std::jthread      serverThread([&](std::stop_token token) {
-                                         std::stop_callback stop(token, [&] {
-                                             server.stop();
-                                         });
+                                         std::stop_callback stop(token, [&] { server.stop(); });
                                          server.run();
                                      });
                                      Stdnet::IoContext context;
@@ -367,26 +325,14 @@ const Scenario rejectedWebSocket{"A rejected WebSocket Origin never reaches the 
                                                                      + "\r\n\r\n";
                                          authorized.send(std::as_bytes(std::span(allowedRequest)));
                                          check(readHeaders(authorized).starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
-                                         checkEventually(
-                                             [&] {
-                                                 return upgrades.load() != 0;
-                                             },
-                                             5s);
+                                         checkEventually([&] { return upgrades.load() != 0; }, 5s);
                                          require(upgrades == 1);
                                      });
                                      then("an idle peer cannot block the header reader indefinitely", [&] {
                                          Stdnet::Socket idle(context);
                                          connect(idle, port);
-                                         requireThrows(
-                                             [&] {
-                                                 readHeaders(idle, 0ms);
-                                             },
-                                             equals("Timed out waiting for HTTP response headers"));
-                                         requireThrows(
-                                             [&] {
-                                                 readHeaders(idle, 10ms);
-                                             },
-                                             equals("Timed out waiting for HTTP response headers"));
+                                         requireThrows([&] { readHeaders(idle, 0ms); }, equals("Timed out waiting for HTTP response headers"));
+                                         requireThrows([&] { readHeaders(idle, 10ms); }, equals("Timed out waiting for HTTP response headers"));
                                      });
                                      serverThread.request_stop();
                                      serverThread.join();
@@ -407,14 +353,10 @@ const Scenario drainingPumps{"Draining pumps cancelled tasks while a route handl
                                      return http::RouteReply{};
                                  });
                                  {
-                                     std::shared_ptr<void> guard(nullptr, [&](void*) {
-                                         release();
-                                     });
+                                     std::shared_ptr<void> guard(nullptr, [&](void*) { release(); });
                                      static_cast<void>(server.startTask(cleanupReleasesHandler(server, std::move(guard))));
                                  }
-                                 std::thread       serverThread([&server] {
-                                     server.run();
-                                 });
+                                 std::thread       serverThread([&server] { server.run(); });
                                  Stdnet::IoContext clientContext;
                                  Stdnet::Socket    client(clientContext);
                                  connect(client, port);
@@ -426,15 +368,11 @@ const Scenario drainingPumps{"Draining pumps cancelled tasks while a route handl
                                  serverThread.join();  // before any assertion: a joinable thread would terminate the process
                                  require(handlerEntered);
                                  when("the server is drained", [&] {
-                                     auto       drained  = std::async(std::launch::async, [&server] {
-                                         server.drain();
-                                     });
+                                     auto       drained  = std::async(std::launch::async, [&server] { server.drain(); });
                                      const bool finished = waitReady(drained, 5s);
                                      release();  // never leave the test hanging if the drain waited for the cleanup it was to run
                                      drained.wait();
-                                     then("the drain ran the cleanup which released the handler", [&] {
-                                         require(finished);
-                                     });
+                                     then("the drain ran the cleanup which released the handler", [&] { require(finished); });
                                  });
                              }};
 
@@ -448,16 +386,10 @@ const Scenario simultaneousInstances{"Servers side by side on ephemeral ports", 
                                              });
                                              then("a server asking for the same port reports the address, the port and the cause", [&] {
                                                  const std::string port{first.port()};
-                                                 requireThrows<std::system_error>(
-                                                     [&] {
-                                                         http::Server<Stdnet, fs::DefaultFS> clash("127.0.0.1", port);
-                                                     },
-                                                     contains("127.0.0.1:" + port));
-                                                 requireThrows<std::system_error>(
-                                                     [&] {
-                                                         http::Server<Stdnet, fs::DefaultFS> clash("127.0.0.1", port);
-                                                     },
-                                                     contains("WEBFRONT_PORT=0"));
+                                                 requireThrows<std::system_error>([&] { http::Server<Stdnet, fs::DefaultFS> clash("127.0.0.1", port); },
+                                                                                  contains("127.0.0.1:" + port));
+                                                 requireThrows<std::system_error>([&] { http::Server<Stdnet, fs::DefaultFS> clash("127.0.0.1", port); },
+                                                                                  contains("WEBFRONT_PORT=0"));
                                              });
                                          });
                                          given("many servers without a configured port", [&] {
@@ -522,9 +454,7 @@ const Scenario defaultPortFromEnvironment{"The default port follows WEBFRONT_POR
                                               });
                                               given("WEBFRONT_PORT unset or empty", [&] {
                                                   setPortVariable("");
-                                                  then("the historical 9002 remains", [&] {
-                                                      require(defaultPort() == "9002");
-                                                  });
+                                                  then("the historical 9002 remains", [&] { require(defaultPort() == "9002"); });
                                                   setPortVariable("");
                                               });
                                           }};
@@ -537,27 +467,18 @@ const Scenario portValidation{"A port is a number from 0 to 65535", [] {
                                           require(validatedPort("9002", "t") == "9002");
                                           require(validatedPort("65535", "t") == "65535");
                                           for (const char* bad : {"", "00", "65536", "http", "-1", "+80", "80 ", "080", "123456"})
-                                              requireThrows<std::invalid_argument>(
-                                                  [&] {
-                                                      (void)validatedPort(bad, "WEBFRONT_PORT");
-                                                  },
-                                                  contains("WEBFRONT_PORT"));
+                                              requireThrows<std::invalid_argument>([&] { (void)validatedPort(bad, "WEBFRONT_PORT"); },
+                                                                                   contains("WEBFRONT_PORT"));
                                       });
                                       then("an invalid WEBFRONT_PORT makes the default configuration fail", [&] {
                                           setPortVariable("http");
-                                          requireThrows<std::invalid_argument>(
-                                              [&] {
-                                                  (void)defaultPort();
-                                              },
-                                              contains("'http'"));
+                                          requireThrows<std::invalid_argument>([&] { (void)defaultPort(); }, contains("'http'"));
                                           setPortVariable("");
                                       });
                                   });
                                   given("a server asked for port 00", [&] {
                                       http::Server<Stdnet, fs::DefaultFS> server("127.0.0.1", "00");
-                                      then("it announces the port really bound", [&] {
-                                          require(server.port() != "00" && server.port() != "0");
-                                      });
+                                      then("it announces the port really bound", [&] { require(server.port() != "00" && server.port() != "0"); });
                                   });
                               }};
 
@@ -587,32 +508,26 @@ const Scenario portOption{"The examples take --port", [] {
                               });
                           }};
 
-const Scenario defaultPortFallback{"A configuration without a port falls back to a free port when its default is taken", [] {
-                                       const PortVariableGuard portGuard;
-                                       given("the preferred port held by another server", [&] {
-                                           setPortVariable("");
-                                           http::Server<Stdnet, fs::DefaultFS> holder("127.0.0.1", "0");
-                                           const std::string                   taken{holder.port()};
-                                           using Server = http::Server<Stdnet, fs::DefaultFS>;
-                                           then("an empty port binds another port", [&] {
-                                               const auto server = detail::makeHttpServer<Server>(WebFrontConfig{}, taken);
-                                               require(server.port() != taken && server.port() != "0");
-                                           });
-                                           then("a chosen port in use is refused, not replaced", [&] {
-                                               requireThrows<std::system_error>(
-                                                   [&] {
-                                                       (void)detail::makeHttpServer<Server>(WebFrontConfig{.port = taken}, "0");
-                                                   },
-                                                   contains(taken));
-                                               setPortVariable(taken.c_str());
-                                               requireThrows<std::system_error>(
-                                                   [&] {
-                                                       (void)detail::makeHttpServer<Server>(WebFrontConfig{}, "0");
-                                                   },
-                                                   contains(taken));
-                                           });
-                                       });
-                                   }};
+const Scenario defaultPortFallback{
+    "A configuration without a port falls back to a free port when its default is taken",
+    [] {
+        const PortVariableGuard portGuard;
+        given("the preferred port held by another server", [&] {
+            setPortVariable("");
+            http::Server<Stdnet, fs::DefaultFS> holder("127.0.0.1", "0");
+            const std::string                   taken{holder.port()};
+            using Server = http::Server<Stdnet, fs::DefaultFS>;
+            then("an empty port binds another port", [&] {
+                const auto server = detail::makeHttpServer<Server>(WebFrontConfig{}, taken);
+                require(server.port() != taken && server.port() != "0");
+            });
+            then("a chosen port in use is refused, not replaced", [&] {
+                requireThrows<std::system_error>([&] { (void)detail::makeHttpServer<Server>(WebFrontConfig{.port = taken}, "0"); }, contains(taken));
+                setPortVariable(taken.c_str());
+                requireThrows<std::system_error>([&] { (void)detail::makeHttpServer<Server>(WebFrontConfig{}, "0"); }, contains(taken));
+            });
+        });
+    }};
 
 const Scenario invalidPolicyBeforeBind{"An invalid content policy is refused before the port is bound, even a port in use (#674)", [] {
                                            using Server = http::Server<Stdnet, fs::DefaultFS>;
@@ -625,15 +540,12 @@ const Scenario invalidPolicyBeforeBind{"An invalid content policy is refused bef
                                                                                           ContentPolicy{.navigationAllowedOrigins = {"file:///etc"}}};
                                                for (std::size_t index = 0; index < invalid.size(); ++index) {
                                                    then("invalid policy ", index, " throws std::invalid_argument, not a bind error", [&] {
-                                                       requireThrows<std::invalid_argument>([&] {
-                                                           Server server("127.0.0.1", taken, ".", invalid[index]);
-                                                       });
+                                                       requireThrows<std::invalid_argument>([&] { Server server("127.0.0.1", taken, ".", invalid[index]); });
                                                    });
                                                }
                                                then("a valid policy on that port still fails to bind", [&] {
-                                                   requireThrows<std::system_error>([&] {
-                                                       Server server("127.0.0.1", taken, ".", ContentPolicy{.referrerPolicy = "no-referrer"});
-                                                   });
+                                                   requireThrows<std::system_error>(
+                                                       [&] { Server server("127.0.0.1", taken, ".", ContentPolicy{.referrerPolicy = "no-referrer"}); });
                                                });
                                            });
                                        }};

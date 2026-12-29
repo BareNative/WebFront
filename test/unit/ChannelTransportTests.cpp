@@ -76,10 +76,7 @@ struct ChannelDouble {
                         sent.push_back(std::move(message));
                         done.push_back(std::move(answer));
                     },
-                .stopped =
-                    [this] {
-                        ++stopped;
-                    },
+                .stopped        = [this] { ++stopped; },
                 .maxMessageSize = maxMessageSize};
     }
 
@@ -101,18 +98,10 @@ struct Heard {
     int                              written = 0;
 
     void listenTo(MockTransport& transport) {
-        transport.onMessage([this](std::span<const std::byte> message) {
-            messages.push_back(textOf(message));
-        });
-        transport.onClose([this](weblink::CloseEvent event) {
-            closures.push_back(std::move(event));
-        });
-        transport.onWriteError([this](std::error_code error) {
-            writeErrors.push_back(error);
-        });
-        transport.onWritten([this] {
-            ++written;
-        });
+        transport.onMessage([this](std::span<const std::byte> message) { messages.push_back(textOf(message)); });
+        transport.onClose([this](weblink::CloseEvent event) { closures.push_back(std::move(event)); });
+        transport.onWriteError([this](std::error_code error) { writeErrors.push_back(error); });
+        transport.onWritten([this] { ++written; });
     }
 };
 
@@ -130,9 +119,7 @@ Bytes callMessage(msg::CallId callId, const std::string& name, const Arguments&.
     message.setCallId(callId);
     frame.freeze();
     Bytes payload;
-    frame.visitPayload([&payload](std::span<const std::byte> buffer) {
-        payload.insert(payload.end(), buffer.begin(), buffer.end());
-    });
+    frame.visitPayload([&payload](std::span<const std::byte> buffer) { payload.insert(payload.end(), buffer.begin(), buffer.end()); });
     return payload;
 }
 
@@ -144,9 +131,7 @@ Bytes returnMessage(msg::CallId callId, const std::string& value) {
     message.encodeParameter(value, frame);
     frame.freeze();
     Bytes payload;
-    frame.visitPayload([&payload](std::span<const std::byte> buffer) {
-        payload.insert(payload.end(), buffer.begin(), buffer.end());
-    });
+    frame.visitPayload([&payload](std::span<const std::byte> buffer) { payload.insert(payload.end(), buffer.begin(), buffer.end()); });
     return payload;
 }
 
@@ -215,9 +200,7 @@ const Scenario channelDelivers{"A channel transport hands the messages of the pa
                                        transport->receive(bytesOf("first"));
                                        transport->receive(bytesOf("second"));
                                        view.run();
-                                       then("nothing is delivered yet", [&] {
-                                           require(heard.messages.empty());
-                                       });
+                                       then("nothing is delivered yet", [&] { require(heard.messages.empty()); });
                                        when("it starts", [&] {
                                            transport->start();
                                            then("the delivery waits for the context of the bridge", [&] {
@@ -335,9 +318,8 @@ const Scenario channelWrites{"A channel transport sends one message at a time an
                                      transport->writeLatest(frameOf("state 2"), "state", 1);
                                      transport->writeLatest(frameOf("state 3"), "state", 1);
                                      transport->write(frameOf("other"));
-                                     then("only one frame of the key is queued, the others wait or are replaced", [&] {
-                                         requireEqual(transport->pendingWrites(), std::size_t{2});
-                                     });
+                                     then("only one frame of the key is queued, the others wait or are replaced",
+                                          [&] { requireEqual(transport->pendingWrites(), std::size_t{2}); });
                                      when("the view takes them", [&] {
                                          for (std::size_t taken = 0; taken < view.done.size(); ++taken) {
                                              view.done[taken]({});
@@ -353,9 +335,7 @@ const Scenario channelWrites{"A channel transport sends one message at a time an
                                      });
                                      when("the frame held back is released", [&] {
                                          transport->releaseLatest("state");
-                                         then("it is queued beyond the limit of its key", [&] {
-                                             requireEqual(transport->pendingWrites(), std::size_t{3});
-                                         });
+                                         then("it is queued beyond the limit of its key", [&] { requireEqual(transport->pendingWrites(), std::size_t{3}); });
                                      });
                                  });
                              }};
@@ -407,11 +387,8 @@ const Scenario channelCloses{"A channel transport reports a closure once, and ne
                                          requireEqual(heard.written, 1);
                                      });
                                  });
-                                 then("a channel without its functions is refused", [&] {
-                                     requireThrows<std::invalid_argument>([] {
-                                         static_cast<void>(MockTransport::create({}));
-                                     });
-                                 });
+                                 then("a channel without its functions is refused",
+                                      [&] { requireThrows<std::invalid_argument>([] { static_cast<void>(MockTransport::create({})); }); });
                              }};
 
 const Scenario channelClosesEarly{"A channel transport that closed before it started tells the bridge when it starts", {"transport"}, [] {
@@ -442,9 +419,7 @@ const Scenario channelClosesEarly{"A channel transport that closed before it sta
                                               transport->stop();
                                               transport->start();
                                               view.run();
-                                              then("no closure is reported", [&] {
-                                                  require(heard.closures.empty());
-                                              });
+                                              then("no closure is reported", [&] { require(heard.closures.empty()); });
                                           });
                                       });
                                   }};
@@ -524,12 +499,8 @@ const Scenario applicationOverChannel{"An application serves a page attached ove
                                               ui.jsFunction("greet")(std::string{"hello page"});
                                               ++started;
                                           });
-                                          auto closedSubscription = app.subscribeUIClosed([&](DirectApp::UI) {
-                                              ++closed;
-                                          });
-                                          app.cppFunction("echo", [](std::string text) {
-                                              return "echo: " + text;
-                                          });
+                                          auto closedSubscription = app.subscribeUIClosed([&](DirectApp::UI) { ++closed; });
+                                          app.cppFunction("echo", [](std::string text) { return "echo: " + text; });
                                           std::thread server([&] {
                                               serverThread = std::this_thread::get_id();
                                               app.run();
@@ -544,14 +515,10 @@ const Scenario applicationOverChannel{"An application serves a page attached ove
                                                       thread.join();
                                               }
                                           } joined{app, server};
-                                          const auto transport = app.makeChannelTransport(view.send(), [&] {
-                                              ++view.stopped;
-                                          });
+                                          const auto transport = app.makeChannelTransport(view.send(), [&] { ++view.stopped; });
                                           require(app.attachTransport(transport));
                                           transport->receive(handshakeMessage());
-                                          channelWaitUntil([&] {
-                                              return started == 1;
-                                          });
+                                          channelWaitUntil([&] { return started == 1; });
 
                                           then("the page is started on the server thread, without the proof of an embedded view", [&] {
                                               requireEqual(started.load(), 1);
@@ -568,9 +535,8 @@ const Scenario applicationOverChannel{"An application serves a page attached ove
                                           when("the page calls a C++ function", [&] {
                                               transport->receive(callMessage<Stdnet>(21, "echo", std::string("direct")));
                                               then("the result returns through the channel with the identifier of the call", [&] {
-                                                  const auto result = view.find([](const Bytes& message) {
-                                                      return commandOf(message) == msg::Command::functionReturn;
-                                                  });
+                                                  const auto result = view.find(
+                                                      [](const Bytes& message) { return commandOf(message) == msg::Command::functionReturn; });
                                                   require(result.has_value());
                                                   requireEqual(callIdOf(*result), msg::CallId{21});
                                                   require(contains(*result, "echo: direct"));
@@ -588,9 +554,7 @@ const Scenario applicationOverChannel{"An application serves a page attached ove
                                           });
                                           when("the view goes away", [&] {
                                               transport->closed();
-                                              channelWaitUntil([&] {
-                                                  return closed == 1;
-                                              });
+                                              channelWaitUntil([&] { return closed == 1; });
                                               then("the application is told once and the adapter is told to stop", [&] {
                                                   requireEqual(closed.load(), 1);
                                                   requireEqual(view.stopped.load(), 1);
@@ -603,9 +567,7 @@ const Scenario applicationOverChannel{"An application serves a page attached ove
                                               require(app.attachTransport(gone));
                                               then("its connection is closed and released instead of waiting for a handshake", [&] {
                                                   // The closure of that connection is the only one: the first view is still attached.
-                                                  channelWaitUntil([&] {
-                                                      return closed == 1 && app.connectedBrowsers() == 1;
-                                                  });
+                                                  channelWaitUntil([&] { return closed == 1 && app.connectedBrowsers() == 1; });
                                                   requireEqual(closed.load(), 1);
                                                   requireEqual(app.connectedBrowsers(), std::size_t{1});
                                               });
@@ -615,9 +577,7 @@ const Scenario applicationOverChannel{"An application serves a page attached ove
                                           app.shutdown();
                                           then("after shutdown a transport is refused and stopped", [&] {
                                               ViewDouble late;
-                                              const auto refused = app.makeChannelTransport(late.send(), [&] {
-                                                  ++late.stopped;
-                                              });
+                                              const auto refused = app.makeChannelTransport(late.send(), [&] { ++late.stopped; });
                                               require(!app.attachTransport(refused));
                                               requireEqual(late.stopped.load(), 1);
                                           });

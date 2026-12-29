@@ -187,10 +187,8 @@ CpuTimes cpuTimes() {
 CpuTimes cpuTimes() {
     rusage usage{};
     getrusage(RUSAGE_SELF, &usage);
-    const auto seconds = [](const timeval& time) {
-        return static_cast<double>(time.tv_sec) + static_cast<double>(time.tv_usec) * 1e-6;
-    };
-    CpuTimes times{.host = seconds(usage.ru_utime) + seconds(usage.ru_stime), .engine = std::nullopt};
+    const auto seconds = [](const timeval& time) { return static_cast<double>(time.tv_sec) + static_cast<double>(time.tv_usec) * 1e-6; };
+    CpuTimes   times{.host = seconds(usage.ru_utime) + seconds(usage.ru_stime), .engine = std::nullopt};
     #ifdef __linux__
     // pid -> (parent, utime + stime in ticks)
     std::map<long, std::pair<long, double>> processes;
@@ -356,17 +354,13 @@ class Bench {
         for (;;) {
             {
                 std::unique_lock lock(state->mutex);
-                const auto       free = [&] {
-                    return state->stopping || static_cast<int>(state->inFlight.size()) < state->window;
-                };
+                const auto       free = [&] { return state->stopping || static_cast<int>(state->inFlight.size()) < state->window; };
                 if (state->fps > 0) {
                     // Ticks that went by while the previous frame was prepared are skipped, not caught up.
                     const auto missed = pacer.advance(Clock::now());
                     if (state->measuring)
                         state->skipped += missed;
-                    state->changed.wait_until(lock, pacer.tick(), [&] {
-                        return state->stopping;
-                    });
+                    state->changed.wait_until(lock, pacer.tick(), [&] { return state->stopping; });
                     if (!state->stopping && !free()) {
                         if (state->measuring)
                             ++state->skipped;
@@ -457,9 +451,7 @@ private:
                 return 0;
             if (!frame || offset == frame->size()) {
                 std::unique_lock lock(state->mutex);
-                state->changed.wait_for(lock, std::chrono::seconds(5), [&] {
-                    return state->stopping || !state->mailbox.empty();
-                });
+                state->changed.wait_for(lock, std::chrono::seconds(5), [&] { return state->stopping || !state->mailbox.empty(); });
                 if (state->stopping || state->mailbox.empty())
                     return 0;
                 frame = std::move(state->mailbox.front());
@@ -481,12 +473,8 @@ public:
 
     /// Registers the route and the callbacks. The route is the caller's, to remove before the application is destroyed.
     [[nodiscard]] webfront::http::RouteTable::Registration attach(App& app) {
-        auto route = app.addRoute("/frames/", [this](const webfront::http::RouteRequest&) {
-            return frames();
-        });
-        app.cppFunction("benchProgress", [](const std::string& text) {
-            std::cout << "image stream bench: " << text << std::endl;
-        });
+        auto route = app.addRoute("/frames/", [this](const webfront::http::RouteRequest&) { return frames(); });
+        app.cppFunction("benchProgress", [](const std::string& text) { std::cout << "image stream bench: " << text << std::endl; });
         app.cppFunction("benchConfig", [this] {
             std::string tracks = "raw-bridge,raw-route,jpeg-bridge,jpeg-route";
 #ifdef WEBFRONT_BENCH_SHM
@@ -508,15 +496,9 @@ public:
             run = std::move(state);
         });
         // Without a JPEG library in the host, the page encodes the pool once: its JPEG tracks then have no encoding cost.
-        app.cppFunction("benchFrame", [this](int index) {
-            return current()->pool.at(static_cast<std::size_t>(index));
-        });
-        app.cppFunction("benchEncoded", [this](const std::vector<std::uint8_t>& jpeg) {
-            current()->encoded.push_back(jpeg);
-        });
-        app.cppFunction("benchStart", [this](App::UI ui) {
-            producer = std::thread(produce, current(), ui);
-        });
+        app.cppFunction("benchFrame", [this](int index) { return current()->pool.at(static_cast<std::size_t>(index)); });
+        app.cppFunction("benchEncoded", [this](const std::vector<std::uint8_t>& jpeg) { current()->encoded.push_back(jpeg); });
+        app.cppFunction("benchStart", [this](App::UI ui) { producer = std::thread(produce, current(), ui); });
         app.cppFunction("benchDrawn", [this](std::uint32_t sequence, double pageMs) {
             const auto       state = current();
             std::scoped_lock lock(state->mutex);

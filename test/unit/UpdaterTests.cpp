@@ -97,9 +97,8 @@ struct PowerCut { };
 
 const Scenario signatures{"The updater accepts only the signature of the file by the application's key", [] {
                               Installation installation;
-                              given("a file signed with openssl", [&] {
-                                  require(verifySignature(installation.download, installation.signature, installation.key));
-                              });
+                              given("a file signed with openssl",
+                                    [&] { require(verifySignature(installation.download, installation.signature, installation.key)); });
                               given("a signature of a file read in several blocks", [&] {
                                   std::string pattern;
                                   for (int i = 0; i < 1000; ++i)
@@ -124,28 +123,16 @@ const Scenario signatures{"The updater accepts only the signature of the file by
                                   require(!verifySignature(installation.download, installation.signature, installation.key));
                               });
                               given("keys that are not ECDSA P-256 public keys", [&] {
-                                  require(errorOf([] {
-                                              (void)PublicKey::fromPem(rsaKey);
-                                          })
-                                          == Errc::invalidKey);
-                                  require(errorOf([] {
-                                              (void)PublicKey::fromPem("not a key");
-                                          })
-                                          == Errc::invalidKey);
-                                  require(errorOf([] {
-                                              (void)PublicKey::fromPem("-----END PUBLIC KEY----- -----BEGIN PUBLIC KEY-----");
-                                          })
-                                          == Errc::invalidKey);
+                                  require(errorOf([] { (void)PublicKey::fromPem(rsaKey); }) == Errc::invalidKey);
+                                  require(errorOf([] { (void)PublicKey::fromPem("not a key"); }) == Errc::invalidKey);
+                                  require(errorOf([] { (void)PublicKey::fromPem("-----END PUBLIC KEY----- -----BEGIN PUBLIC KEY-----"); }) == Errc::invalidKey);
                               });
                           }};
 
 const Scenario refused{"A candidate with a wrong signature leaves the installation untouched", [] {
                            Installation installation;
                            write(installation.download, "tampered");
-                           require(errorOf([&] {
-                                       installation.apply();
-                                   })
-                                   == Errc::invalidSignature);
+                           require(errorOf([&] { installation.apply(); }) == Errc::invalidSignature);
                            checkEqual(read(installation.app), std::string{oldContent});
                            checkEqual(installation.files(), std::size_t{2});
                            require(!Updater{installation.app}.rollback());
@@ -157,10 +144,7 @@ const Scenario replaced{"An update keeps the former executable until it is confi
                             Updater updater{installation.app};
                             checkEqual(read(installation.app), std::string{newContent});
                             checkEqual(read(updater.backupPath()), std::string{oldContent});
-                            require(errorOf([&] {
-                                        installation.apply();
-                                    })
-                                    == Errc::pending);
+                            require(errorOf([&] { installation.apply(); }) == Errc::pending);
                             when("the new version confirms", [&] {
                                 updater.confirm();
                                 require(!std::filesystem::exists(updater.backupPath()));
@@ -259,32 +243,23 @@ const Scenario unreadableState{"An unreadable state file keeps the former execut
                                    Updater updater{installation.app};
                                    std::filesystem::remove(updater.statePath());
                                    std::filesystem::create_symlink(updater.statePath().filename(), updater.statePath());
-                                   require(errorOf([&] {
-                                               static_cast<void>(updater.recover());
-                                           })
-                                           == Errc::io);
-                                   require(errorOf([&] {
-                                               installation.apply();
-                                           })
-                                           == Errc::io);
+                                   require(errorOf([&] { static_cast<void>(updater.recover()); }) == Errc::io);
+                                   require(errorOf([&] { installation.apply(); }) == Errc::io);
                                    checkEqual(read(updater.backupPath()), std::string{oldContent});
                                }};
 #endif
 
-const Scenario unwritable{"An update that cannot start reports an error and changes nothing", [] {
-                              Installation installation;
-                              require(
-                                  errorOf([&] {
-                                      Updater{installation.directory.path() / "absent"}.apply(installation.download, installation.signature, installation.key);
-                                  })
-                                  == Errc::io);
-                              require(errorOf([&] {
-                                          Updater{installation.app}.apply(installation.directory.path() / "absent", installation.signature, installation.key);
-                                      })
-                                      == Errc::io);
-                              checkEqual(read(installation.app), std::string{oldContent});
-                              checkEqual(installation.files(), std::size_t{2});
-                          }};
+const Scenario unwritable{
+    "An update that cannot start reports an error and changes nothing",
+    [] {
+        Installation installation;
+        require(errorOf([&] { Updater{installation.directory.path() / "absent"}.apply(installation.download, installation.signature, installation.key); })
+                == Errc::io);
+        require(errorOf([&] { Updater{installation.app}.apply(installation.directory.path() / "absent", installation.signature, installation.key); })
+                == Errc::io);
+        checkEqual(read(installation.app), std::string{oldContent});
+        checkEqual(installation.files(), std::size_t{2});
+    }};
 
 #if !defined(_WIN32)
 const Scenario permissions{"The new executable keeps the permissions of the former one", [] {
@@ -319,11 +294,7 @@ const Scenario running{"A running executable is replaced and rolled back", [] {
                                    write(file, "");
                                }
                            } stopAtExit{stop};
-                           requireEventually(
-                               [&] {
-                                   return std::filesystem::exists(started);
-                               },
-                               std::chrono::seconds{30});
+                           requireEventually([&] { return std::filesystem::exists(started); }, std::chrono::seconds{30});
 
                            Updater updater{program};
                            updater.apply(installation.download, installation.signature, installation.key);

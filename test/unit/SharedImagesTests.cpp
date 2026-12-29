@@ -30,17 +30,12 @@ using webfront::images::SharedImages;
 
 const Scenario sharedImagesSizes{"Shared images: a size is refused, and a system without the path gives none", [] {
                                      then("no image and more than 256 MiB are refused", [] {
-                                         requireThrows<std::invalid_argument>([] {
-                                             static_cast<void>(SharedImages::create(0));
-                                         });
-                                         requireThrows<std::invalid_argument>([] {
-                                             static_cast<void>(SharedImages::create(SharedImages::maximumImageBytes + 1));
-                                         });
+                                         requireThrows<std::invalid_argument>([] { static_cast<void>(SharedImages::create(0)); });
+                                         requireThrows<std::invalid_argument>(
+                                             [] { static_cast<void>(SharedImages::create(SharedImages::maximumImageBytes + 1)); });
                                      });
 #ifndef __linux__
-                                     then("the application keeps to the bridge", [] {
-                                         require(!SharedImages::create(100));
-                                     });
+                                     then("the application keeps to the bridge", [] { require(!SharedImages::create(100)); });
 #endif
                                  }};
 
@@ -58,9 +53,7 @@ bool kernelSealsWriting() {
 const Scenario sharedImagesSlots{"Shared images: a reader of the memory finds each image under its sequence number", [] {
                                      const auto images = SharedImages::create(5000, "/some/extensions");
                                      if (!kernelSealsWriting()) {
-                                         then("a kernel that cannot forbid writing is given nothing", [&] {
-                                             require(images == nullptr);
-                                         });
+                                         then("a kernel that cannot forbid writing is given nothing", [&] { require(images == nullptr); });
                                          return;
                                      }
                                      require(images != nullptr);

@@ -41,27 +41,15 @@ struct Running {
     std::thread                                          server;
 
     explicit Running(code::CodeTools<webfront::WebFront>::Options options = {}, std::function<bool(std::string_view, std::string_view)> hide = {}) {
-        app.mcpTool(
-            "measure",
-            [](const Probe& probe) {
-                return probe.pin * 2;
-            },
-            mcp::expose{.model = true, .readOnly = true, .description = "Measure a pin"});
-        app.mcpTool(
-            "set_stage",
-            [](const Probe& probe) {
-                return probe.pin;
-            },
-            mcp::expose{.model = true, .description = "Apply a stage"});
+        app.mcpTool("measure", [](const Probe& probe) { return probe.pin * 2; }, mcp::expose{.model = true, .readOnly = true, .description = "Measure a pin"});
+        app.mcpTool("set_stage", [](const Probe& probe) { return probe.pin; }, mcp::expose{.model = true, .description = "Apply a stage"});
         tools        = code::CodeTools<webfront::WebFront>::enable(app, std::move(options));
         auto offered = tools->offer();
         service      = mcp::serve(app, {.name = "bench", .offerTool = [offered, hide](std::string_view tool, std::string_view client) {
                                        return offered(tool, client) && (!hide || hide(tool, client));
                                         }});
         tools->attach(*service);
-        server = std::thread([this] {
-            app.run();
-        });
+        server = std::thread([this] { app.run(); });
     }
     ~Running() {
         service.reset();
@@ -107,9 +95,7 @@ using namespace std::chrono_literals;
 
 const Scenario codeToolsCatalogue{"The tools that run scripts are in the catalogue of the clients that are admitted, and of no other", [] {
                                       code::CodeTools<webfront::WebFront>::Options options;
-                                      options.clients = [](std::string_view client) {
-                                          return client == "agent";
-                                      };
+                                      options.clients = [](std::string_view client) { return client == "agent"; };
                                       Running running{options};
                                       then("an admitted client sees the three, with code_read marked read-only", [&] {
                                           const Client agent{*running.service, "agent"};
@@ -209,15 +195,8 @@ const Scenario codeToolsFilter{"code_api describes the catalogue of the client t
                                    });
                                    then("a name that is taken refuses the whole activation, and it can be tried again", [] {
                                        webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
-                                       app.mcpTool(
-                                           "code_api",
-                                           [](const mcp::Call&) {
-                                               return 1;
-                                           },
-                                           mcp::expose{.model = true, .description = "Taken"});
-                                       requireThrows<std::invalid_argument>([&] {
-                                           static_cast<void>(code::CodeTools<webfront::WebFront>::enable(app));
-                                       });
+                                       app.mcpTool("code_api", [](const mcp::Call&) { return 1; }, mcp::expose{.model = true, .description = "Taken"});
+                                       requireThrows<std::invalid_argument>([&] { static_cast<void>(code::CodeTools<webfront::WebFront>::enable(app)); });
                                        // Named: GCC 13 destroys the temporary shared_ptr of *snapshot() before the loop reads it.
                                        const auto catalogue = app.mcpCatalog().snapshot();
                                        for (const auto& tool : *catalogue)
@@ -225,24 +204,19 @@ const Scenario codeToolsFilter{"code_api describes the catalogue of the client t
                                    });
                                }};
 
-const Scenario codeToolsOwnName{"With scripts that write off, an application's own code_run is left alone", [] {
-                                    then("it stays in the catalogue of a client that is not admitted", [] {
-                                        webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
-                                        app.mcpTool(
-                                            "code_run",
-                                            [](const mcp::Call&) {
-                                                return 1;
-                                            },
-                                            mcp::expose{.model = true, .readOnly = true, .description = "The application's own"});
-                                        code::CodeTools<webfront::WebFront>::Options options;
-                                        options.allowRun = false;
-                                        options.clients  = [](std::string_view) {
-                                            return false;
-                                        };
-                                        const auto tools   = code::CodeTools<webfront::WebFront>::enable(app, options);
-                                        const auto offered = tools->offer();
-                                        check(offered("code_run", "anyone"));
-                                        check(!offered("code_read", "anyone"));
-                                        check(!offered("code_api", "anyone"));
-                                    });
-                                }};
+const Scenario codeToolsOwnName{
+    "With scripts that write off, an application's own code_run is left alone",
+    [] {
+        then("it stays in the catalogue of a client that is not admitted", [] {
+            webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
+            app.mcpTool("code_run", [](const mcp::Call&) { return 1; }, mcp::expose{.model = true, .readOnly = true, .description = "The application's own"});
+            code::CodeTools<webfront::WebFront>::Options options;
+            options.allowRun   = false;
+            options.clients    = [](std::string_view) { return false; };
+            const auto tools   = code::CodeTools<webfront::WebFront>::enable(app, options);
+            const auto offered = tools->offer();
+            check(offered("code_run", "anyone"));
+            check(!offered("code_read", "anyone"));
+            check(!offered("code_api", "anyone"));
+        });
+    }};

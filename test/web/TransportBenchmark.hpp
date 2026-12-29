@@ -65,12 +65,8 @@ int run(int argc, char** argv, const char* usage, const char* page = "transport-
             throw std::runtime_error(usage);
         Report        report;
         App<Frontend> app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
-        app.template cppFunction<std::string, std::string>("echo", [](const std::string& value) {
-            return value;
-        });
-        app.cppFunction("cppToJs", [&app](typename App<Frontend>::UI ui, int size, int count) {
-            app.spawn(cppToJs<App<Frontend>>(ui, size, count));
-        });
+        app.template cppFunction<std::string, std::string>("echo", [](const std::string& value) { return value; });
+        app.cppFunction("cppToJs", [&app](typename App<Frontend>::UI ui, int size, int count) { app.spawn(cppToJs<App<Frontend>>(ui, size, count)); });
         app.template cppFunction<void, bool, std::string, std::string>("report", [&report](bool passed, const std::string& json, const std::string& text) {
             report = {true, passed, json, text};
         });

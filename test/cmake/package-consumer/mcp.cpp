@@ -14,9 +14,7 @@
 int main() {
     webfront::WebFront app{{.port = "0"}};
     app.mcpTool("ping",
-                [](const webfront::mcp::Call&) {
-                    return std::string{"pong"};
-                },
+                [](const webfront::mcp::Call&) { return std::string{"pong"}; },
                 {.model = true, .app = true, .readOnly = true, .view = "ping", .description = "Answer pong"});
     // Fails, with the exception, when the view the tool names is not registered or cannot be served.
     const auto service = webfront::mcp::serve(app, {.name = "consumer"});

@@ -241,55 +241,42 @@ const Scenario mcpValueDecoding{
         });
         then("a tool without argument accepts an empty object only", [] {
             values::decodeEmpty("{}");
-            requireThrows<values::ValueError>([] {
-                values::decodeEmpty(R"({"pin":1})");
-            });
+            requireThrows<values::ValueError>([] { values::decodeEmpty(R"({"pin":1})"); });
         });
     }};
 
-const Scenario mcpValueEncoding{"MCP results keep their types distinct", [] {
-                                    then("a structure is the structured content and its text", [] {
-                                        const auto result = values::encode<Reading>(Reading{
-                                            .value   = 1.5,
-                                            .unit    = "V",
-                                            .samples = std::nullopt,
-                                            .history = {1, 2.5},
-                                            .range   = {0, 3.3}
-                                        });
-                                        require(result.structured
-                                                == R"({"value":1.5,"unit":"V","samples":null,"history":[1,2.5],"range":{"low":0,"high":3.3}})");
-                                        require(result.text == result.structured);
-                                    });
-                                    then("false, the string false, an absent value and nothing differ", [] {
-                                        require(values::encode<bool>(false).structured == R"({"value":false})");
-                                        require(values::encode<std::string>("false").structured == R"({"value":"false"})");
-                                        require(values::encode<std::string>("false").text == "false");
-                                        require(values::encode<std::optional<bool>>(std::nullopt).structured == R"({"value":null})");
-                                        require(values::encode<std::vector<bool>>({true, false}).structured == R"({"value":[true,false]})");
-                                        const auto nothing = values::acknowledgement();
-                                        require(nothing.structured.empty() && !nothing.text.empty());
-                                    });
-                                    then("a value that JSON cannot carry is an error, never an approximation", [] {
-                                        requireThrows<values::ValueError>([] {
-                                            (void)values::encode<double>(std::numeric_limits<double>::quiet_NaN());
-                                        });
-                                        requireThrows<values::ValueError>([] {
-                                            (void)values::encode<float>(std::numeric_limits<float>::infinity());
-                                        });
-                                        requireThrows<values::ValueError>([] {
-                                            (void)values::encode<std::string>("\xc3");
-                                        });
-                                        requireThrows<values::ValueError>([] {
-                                            (void)values::encode<std::string>(std::string(values::resultLimit + 1, 'a'));
-                                        });
-                                        requireThrows<values::ValueError>([] {
-                                            (void)values::encode<std::vector<int>>(std::vector<int>(values::resultLimit, 1));
-                                        });
-                                        requireThrows<values::ValueError>([] {
-                                            (void)values::encode<const char*>(nullptr);
-                                        });
-                                    });
-                                }};
+const Scenario mcpValueEncoding{
+    "MCP results keep their types distinct",
+    [] {
+        then("a structure is the structured content and its text", [] {
+            const auto result = values::encode<Reading>(Reading{
+                .value   = 1.5,
+                .unit    = "V",
+                .samples = std::nullopt,
+                .history = {1, 2.5},
+                .range   = {0, 3.3}
+            });
+            require(result.structured == R"({"value":1.5,"unit":"V","samples":null,"history":[1,2.5],"range":{"low":0,"high":3.3}})");
+            require(result.text == result.structured);
+        });
+        then("false, the string false, an absent value and nothing differ", [] {
+            require(values::encode<bool>(false).structured == R"({"value":false})");
+            require(values::encode<std::string>("false").structured == R"({"value":"false"})");
+            require(values::encode<std::string>("false").text == "false");
+            require(values::encode<std::optional<bool>>(std::nullopt).structured == R"({"value":null})");
+            require(values::encode<std::vector<bool>>({true, false}).structured == R"({"value":[true,false]})");
+            const auto nothing = values::acknowledgement();
+            require(nothing.structured.empty() && !nothing.text.empty());
+        });
+        then("a value that JSON cannot carry is an error, never an approximation", [] {
+            requireThrows<values::ValueError>([] { (void)values::encode<double>(std::numeric_limits<double>::quiet_NaN()); });
+            requireThrows<values::ValueError>([] { (void)values::encode<float>(std::numeric_limits<float>::infinity()); });
+            requireThrows<values::ValueError>([] { (void)values::encode<std::string>("\xc3"); });
+            requireThrows<values::ValueError>([] { (void)values::encode<std::string>(std::string(values::resultLimit + 1, 'a')); });
+            requireThrows<values::ValueError>([] { (void)values::encode<std::vector<int>>(std::vector<int>(values::resultLimit, 1)); });
+            requireThrows<values::ValueError>([] { (void)values::encode<const char*>(nullptr); });
+        });
+    }};
 
 const Scenario mcpValuesExactness{
     "MCP values keep their exact meaning at the edges of their types",
@@ -305,14 +292,10 @@ const Scenario mcpValuesExactness{
             check(limits("-500e-2").count == -5);
             check(limits("-0.0e99").count == 0);
             for (const auto* refused : {"30.00000000000000001", "4.5", "1e-1", "1e400", "41", "-6", "12345678901234567890"})
-                checkThrows<values::ValueError>([&] {
-                    limits(refused);
-                });
+                checkThrows<values::ValueError>([&] { limits(refused); });
         });
         then("a number never leaves the range of its type, and a subnormal is a number", [&] {
-            checkThrows<values::ValueError>([&] {
-                limits("1", "1e50");
-            });
+            checkThrows<values::ValueError>([&] { limits("1", "1e50"); });
             check(limits("1", "1", "1e-310").open > 0.0);
             // Too small for a double: zero, not a refusal. Too large stays one.
             check(limits("1", "1", "1e-400").open == 0.0);
@@ -325,9 +308,7 @@ const Scenario mcpValuesExactness{
                          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001")
                       .open
                   == 0.0);
-            checkThrows<values::ValueError>([&] {
-                limits("1", "1", "1e400");
-            });
+            checkThrows<values::ValueError>([&] { limits("1", "1", "1e400"); });
             const auto written = values::encode<double>(1e-310).text;
             check(limits("1", "1", written).open == 1e-310);
             check(values::inputSchema<Limits>().find("inf") == std::string::npos);
@@ -337,61 +318,33 @@ const Scenario mcpValuesExactness{
             const auto result = values::encode<Narrow>(narrow);
             check(values::decode<Narrow>(result.structured).ratio == narrow.ratio);
             check(values::outputSchema<Narrow>().find("0.10000000149011612") != std::string::npos);
-            checkThrows<values::ValueError>([] {
-                values::decode<Narrow>(R"({"ratio":0.11})");
-            });
-            checkThrows<std::logic_error>([] {
-                values::inputSchema<Impossible>();
-            });
+            checkThrows<values::ValueError>([] { values::decode<Narrow>(R"({"ratio":0.11})"); });
+            checkThrows<std::logic_error>([] { values::inputSchema<Impossible>(); });
             check(values::outputSchema<float>().find("\"maximum\":") != std::string::npos);
-            checkThrows<std::logic_error>([] {
-                values::inputSchema<Inverted>();
-            });
-            checkThrows<std::logic_error>([] {
-                values::outputSchema<Misnamed>();
-            });
+            checkThrows<std::logic_error>([] { values::inputSchema<Inverted>(); });
+            checkThrows<std::logic_error>([] { values::outputSchema<Misnamed>(); });
         });
         then("a result keeps the bounds its schema announces", [] {
-            checkThrows<values::ValueError>([] {
-                values::encode<Limits>(Limits{.count = 41});
-            });
-            checkThrows<values::ValueError>([] {
-                values::encode<Limits>(Limits{.gain = -1});
-            });
-            checkThrows<values::ValueError>([] {
-                values::encode<std::vector<Limits>>({Limits{.count = -6}});
-            });
-            checkNothrow([] {
-                values::encode<Limits>(Limits{.count = 40, .gain = 2, .open = 1e300});
-            });
+            checkThrows<values::ValueError>([] { values::encode<Limits>(Limits{.count = 41}); });
+            checkThrows<values::ValueError>([] { values::encode<Limits>(Limits{.gain = -1}); });
+            checkThrows<values::ValueError>([] { values::encode<std::vector<Limits>>({Limits{.count = -6}}); });
+            checkNothrow([] { values::encode<Limits>(Limits{.count = 40, .gain = 2, .open = 1e300}); });
         });
 #if !defined(_MSC_VER) || _MSC_VER >= 1950
         // MSVC 14.44 cannot instantiate 33 structures inside one another (C1054). The bound itself is checked at run time, the same way
         // by every compiler.
         then("a result is nested as deeply as an argument may be, and no more", [] {
-            checkNothrow([] {
-                values::encode<Nested<32>>({});
-            });
-            checkThrows<values::ValueError>([] {
-                values::encode<Nested<33>>({});
-            });
+            checkNothrow([] { values::encode<Nested<32>>({}); });
+            checkThrows<values::ValueError>([] { values::encode<Nested<33>>({}); });
             // The envelope of a value that is not a structure is a level too.
-            checkNothrow([] {
-                values::encode<std::vector<Nested<30>>>({Nested<30>{}});
-            });
-            checkThrows<values::ValueError>([] {
-                values::encode<std::vector<Nested<31>>>({Nested<31>{}});
-            });
+            checkNothrow([] { values::encode<std::vector<Nested<30>>>({Nested<30>{}}); });
+            checkThrows<values::ValueError>([] { values::encode<std::vector<Nested<31>>>({Nested<31>{}}); });
         });
 #endif
         then("a malformed text is refused like any other broken argument", [] {
             for (const auto* text : {"{", "{\"count\":}", "[]", "{} {}", "\xff"}) {
-                checkThrows<values::ValueError>([&] {
-                    values::decode<Limits>(text);
-                });
-                checkThrows<values::ValueError>([&] {
-                    values::decodeEmpty(text);
-                });
+                checkThrows<values::ValueError>([&] { values::decode<Limits>(text); });
+                checkThrows<values::ValueError>([&] { values::decodeEmpty(text); });
             }
         });
     }};

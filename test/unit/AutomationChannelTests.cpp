@@ -114,9 +114,7 @@ const Scenario nativeAttachment{"Automation sockets cannot be inherited by rende
                                                           });
                                         });
                                         accepted.reset();
-                                        requireThrows<TransportError>([&] {
-                                            channel::receive(client.value, 100);
-                                        });
+                                        requireThrows<TransportError>([&] { channel::receive(client.value, 100); });
                                     });
                                 }};
 
@@ -172,15 +170,11 @@ const Scenario endpointReads{"Private file reads stay anchored to the private di
                                  require(channel::readEndpointFile(pinned.value) == "original");
                                  require(channel::readEndpoint(path) == "replacement");
                                  std::filesystem::permissions(path, std::filesystem::perms::others_read, std::filesystem::perm_options::add);
-                                 requireThrows([&] {
-                                     channel::readEndpoint(path);
-                                 });
+                                 requireThrows([&] { channel::readEndpoint(path); });
                                  std::filesystem::permissions(path, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace);
                                  replacement.cleanup();
                                  std::filesystem::create_directory_symlink(moved, path);
-                                 requireThrows([&] {
-                                     channel::readEndpoint(path);
-                                 });
+                                 requireThrows([&] { channel::readEndpoint(path); });
                                  std::filesystem::remove(path);
                              }};
 #endif

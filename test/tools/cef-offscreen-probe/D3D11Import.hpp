@@ -278,9 +278,7 @@ private:
         std::vector<VkExtensionProperties> listed(available);
         vkEnumerateDeviceExtensionProperties(physical, nullptr, &available, listed.data());
         const char* extension = VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME;
-        if (std::ranges::none_of(listed, [&](const auto& item) {
-                return std::strcmp(item.extensionName, extension) == 0;
-            }))
+        if (std::ranges::none_of(listed, [&](const auto& item) { return std::strcmp(item.extensionName, extension) == 0; }))
             return "the device has no VK_KHR_external_memory_win32";
         std::uint32_t families = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(physical, &families, nullptr);

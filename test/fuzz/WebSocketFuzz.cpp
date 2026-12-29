@@ -18,9 +18,7 @@
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     auto                              input = std::as_bytes(std::span(data, size));
     webfront::websocket::FrameDecoder decoder;
-    const auto                        budget = [](auto) {
-        return std::size_t{65536};
-    };
+    const auto                        budget = [](auto) { return std::size_t{65536}; };
     // The same bytes are decoded in one receive and in short chunks. Huge advertised
     // lengths are rejected by the production decoder's budget before any allocation.
     for (const auto chunkSize : {size, std::size_t{1}, std::size_t{7}}) {

@@ -53,13 +53,7 @@ std::string bundleResources() {
 void finish(const std::string& report) {
     std::ofstream(resultFile) << report;
     // Leave the bridge call that carried the report before the process ends.
-    dispatch_after_f(
-        dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC),
-        dispatch_get_main_queue(),
-        nullptr,
-        +[](void*) {
-            _exit(0);
-        });
+    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), nullptr, +[](void*) { _exit(0); });
 }
 
 void start(void* viewController) {
@@ -78,46 +72,25 @@ void start(void* viewController) {
     application   = std::make_unique<App>(webfront::WebFrontConfig{.port = "0", .documentRoot = bundleResources(), .directView = true, .listen = false});
     auto& app     = *application;
     windowService = std::make_unique<webfront::services::Window<App>>(app);
-    app.cppFunction("twice", [](int value) {
-        return 2 * value;
-    });
-    app.cppFunction("echoBytes", [](std::vector<std::uint8_t> bytes) {
-        return bytes;
-    });
-    app.cppFunction("echoText", [](std::string text) {
-        return text;
-    });
-    app.cppFunction("fails", []() -> int {
-        throw std::runtime_error("a callback that throws");
-    });
-    app.cppFunction("isEmbedded", [](App::UI ui) {
-        return ui.isEmbeddedView();
-    });
-    app.cppFunction("poke", [](App::UI ui) {
-        ui.jsFunction("cppSaid")(std::string{"from C++"});
-    });
-    app.cppFunction("pokeMe", [](App::UI ui) {
-        ui.jsFunction("cppSaid")(std::string{"to the second scene"});
-    });
+    app.cppFunction("twice", [](int value) { return 2 * value; });
+    app.cppFunction("echoBytes", [](std::vector<std::uint8_t> bytes) { return bytes; });
+    app.cppFunction("echoText", [](std::string text) { return text; });
+    app.cppFunction("fails", []() -> int { throw std::runtime_error("a callback that throws"); });
+    app.cppFunction("isEmbedded", [](App::UI ui) { return ui.isEmbeddedView(); });
+    app.cppFunction("poke", [](App::UI ui) { ui.jsFunction("cppSaid")(std::string{"from C++"}); });
+    app.cppFunction("pokeMe", [](App::UI ui) { ui.jsFunction("cppSaid")(std::string{"to the second scene"}); });
     app.cppFunction("sceneTwo", [](std::string said) {
         const std::scoped_lock lock{sceneMutex};
         sceneSaid = said;
     });
     app.cppFunction("closeSecond", []() {
-        dispatch_async_f(
-            dispatch_get_main_queue(),
-            nullptr,
-            +[](void*) {
-                webfront::frontend::UIKitWKWebViewFrontend::closeScene(secondScene);
-            });
+        dispatch_async_f(dispatch_get_main_queue(), nullptr, +[](void*) { webfront::frontend::UIKitWKWebViewFrontend::closeScene(secondScene); });
     });
     app.cppFunction("sceneState", []() {
         const std::scoped_lock lock{sceneMutex};
         return sceneSaid.empty() ? std::string{"waiting"} : sceneSaid;
     });
-    app.cppFunction("report", [](std::string text) {
-        finish(text);
-    });
+    app.cppFunction("report", [](std::string text) { finish(text); });
     static const auto echoRoute = app.addRoute(
         "/echo/",
         [](const webfront::http::RouteRequest& request) {

@@ -67,9 +67,7 @@ const Scenario codeRelayInstall{"A relay serves the scripts of one application o
                                     const auto         relay = code::ViewRelay<webfront::WebFront>::install(app);
                                     then("it has no run at first and a second relay is refused", [&] {
                                         requireEqual(relay->running(), std::size_t{0});
-                                        requireThrows<std::logic_error>([&] {
-                                            static_cast<void>(code::ViewRelay<webfront::WebFront>::install(app));
-                                        });
+                                        requireThrows<std::logic_error>([&] { static_cast<void>(code::ViewRelay<webfront::WebFront>::install(app)); });
                                     });
                                 }};
 
@@ -77,9 +75,7 @@ const Scenario codeRelayConflicts{"A relay that cannot take every name it needs 
                                       webfront::WebFront app{webfront::WebFrontConfig{.port = "0"}};
                                       app.cppFunction("webfront.code.log", [](std::string) { });
                                       then("the installation throws, and takes nothing that would keep a corrected application from installing", [&] {
-                                          requireThrows<std::logic_error>([&] {
-                                              static_cast<void>(code::ViewRelay<webfront::WebFront>::install(app));
-                                          });
+                                          requireThrows<std::logic_error>([&] { static_cast<void>(code::ViewRelay<webfront::WebFront>::install(app)); });
                                           check(!app.hasCppFunction("webfront.code.call"));
                                           check(!app.hasCppFunction("webfront.code.done"));
                                       });

@@ -136,9 +136,8 @@ const Scenario ownership{"Given published regions, When contacts move across the
                                      const auto first  = stage.at(PointerPhase::began, 50, 25);
                                      const auto last   = stage.at(PointerPhase::ended, 400, 300);
                                      const auto inputs = stage.pointers();
-                                     then("the scene receives nothing", [=] {
-                                         require(first == Recipient::page && last == Recipient::page && inputs.empty());
-                                     });
+                                     then("the scene receives nothing",
+                                          [=] { require(first == Recipient::page && last == Recipient::page && inputs.empty()); });
                                  });
                                  when("two contacts start in different zones and the regions change meanwhile", [&] {
                                      const auto finger = stage.at(PointerPhase::began, 400, 300, 2);
@@ -160,9 +159,7 @@ const Scenario ownership{"Given published regions, When contacts move across the
                                      stage.at(PointerPhase::cancelled, 400, 300);
                                      const auto moved = stage.at(PointerPhase::moved, 400, 300);
                                      const auto ended = stage.at(PointerPhase::ended, 400, 300);
-                                     then("what follows is ignored", [=] {
-                                         require(moved == Recipient::none && ended == Recipient::none);
-                                     });
+                                     then("what follows is ignored", [=] { require(moved == Recipient::none && ended == Recipient::none); });
                                  });
                              });
                          }};
@@ -496,9 +493,7 @@ const Scenario boundedQueue{
         });
         given("moves between two other inputs and wheel steps", [] {
             int         wakes = 0;
-            auto        queue = std::make_shared<SceneInputQueue>(64, [&wakes] {
-                ++wakes;
-            });
+            auto        queue = std::make_shared<SceneInputQueue>(64, [&wakes] { ++wakes; });
             InputRouter router{queue};
             router.view(1);
             router.surface(1,
@@ -524,11 +519,9 @@ const Scenario boundedQueue{
 const Scenario randomSequences{"Given random contacts and releases, When the engine reads while they happen", {"graphics"}, [] {
                                    given("many sequences", [] {
                                        std::mt19937 random{42};
-                                       const auto   draw = [&](int below) {
-                                           return static_cast<int>(random() % static_cast<unsigned>(below));
-                                       };
-                                       bool   exact = true;
-                                       size_t total = 0;
+                                       const auto   draw  = [&](int below) { return static_cast<int>(random() % static_cast<unsigned>(below)); };
+                                       bool         exact = true;
+                                       size_t       total = 0;
                                        for (int run = 0; run < 200; ++run) {
                                            auto        queue = std::make_shared<SceneInputQueue>(static_cast<std::size_t>(4 + draw(12)));
                                            InputRouter router{queue};

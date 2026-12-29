@@ -83,24 +83,12 @@ int main(int argc, char** argv) {
     std::ofstream(root.path() / "large.bin", std::ios::binary) << std::string(1024 * 1024, 'x');
     bool reported = false;
     App  app(webfront::WebFrontConfig{.documentRoot = root.path()});
-    app.cppFunction("benchmark.rounds", [rounds] {
-        return rounds;
-    });
-    app.cppFunction("benchmark.processor", [] {
-        return processorTime();
-    });
-    app.cppFunction("benchmark.text", [](std::string value) {
-        return value;
-    });
-    app.cppFunction("benchmark.names", [](std::vector<std::string> names) {
-        return names;
-    });
-    app.cppFunction("benchmark.numbers", [](std::vector<double> numbers) {
-        return numbers;
-    });
-    app.cppFunction("benchmark.callPage", [&app](App::UI ui, int count) {
-        app.spawn(callPage(ui, count));
-    });
+    app.cppFunction("benchmark.rounds", [rounds] { return rounds; });
+    app.cppFunction("benchmark.processor", [] { return processorTime(); });
+    app.cppFunction("benchmark.text", [](std::string value) { return value; });
+    app.cppFunction("benchmark.names", [](std::vector<std::string> names) { return names; });
+    app.cppFunction("benchmark.numbers", [](std::vector<double> numbers) { return numbers; });
+    app.cppFunction("benchmark.callPage", [&app](App::UI ui, int count) { app.spawn(callPage(ui, count)); });
     app.cppFunction("benchmark.report", [&reported](std::string report) {
         reported = report.starts_with('{');
         std::cout << report << std::endl;

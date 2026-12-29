@@ -97,27 +97,11 @@ struct Handlers {
 inline std::string measurePath(Path path, int samples, int blockedSamples, Stamps& stamps, nativerender::gtkstage::Stage& stage, std::vector<Cell>& cells) {
     auto&      window = stage.window;
     auto&      g      = gtk::detail::gtk();
-    const auto script = [&](const std::string& text) {
-        return window.evaluate(text).value_or("");
-    };
-    if (!turn(
-            window,
-            [&] {
-                return script("String(typeof webFront === 'object' && document.querySelector('#native-scene') !== null)") == "true";
-            },
-            20s))
+    const auto script = [&](const std::string& text) { return window.evaluate(text).value_or(""); };
+    if (!turn(window, [&] { return script("String(typeof webFront === 'object' && document.querySelector('#native-scene') !== null)") == "true"; }, 20s))
         return "the page never became ready";
-    shellinject::Pointer pointer{[&window](std::chrono::milliseconds time) {
-                                     turn(
-                                         window,
-                                         [] {
-                                             return false;
-                                         },
-                                         time);
-                                 },
-                                 [&window](const std::string& text) {
-                                     return window.evaluate(text);
-                                 }};
+    shellinject::Pointer pointer{[&window](std::chrono::milliseconds time) { turn(window, [] { return false; }, time); },
+                                 [&window](const std::string& text) { return window.evaluate(text); }};
     const bool           over = path != Path::toolkit;
     // The page tells where it is; the presses then go to the middle of the scene.
     if (auto why = pointer.calibrate(over ? 300 : window.pictureSize().first + 100, 250); !why.empty())
@@ -221,9 +205,7 @@ inline std::string measurePath(Path path, int samples, int blockedSamples, Stamp
             const auto before = stage.controls.snapshot().second;
             stamps.armed      = true;
             // The compositor is asked from another thread: the loop of the window goes on turning, as it would for a user.
-            auto       made     = std::async(std::launch::async, [&pointer] {
-                return pointer.stamped(true);
-            });
+            auto       made     = std::async(std::launch::async, [&pointer] { return pointer.stamped(true); });
             const auto answered = [&] {
                 if (path == Path::regions)
                     for (const auto& routed : queue->drain())  // the moves of the pointer come here too
@@ -249,9 +231,7 @@ inline std::string measurePath(Path path, int samples, int blockedSamples, Stamp
                     window,
                     [&] {
                         const auto& frames = window.frameTimings();
-                        const auto  found  = std::ranges::find_if(frames, [&](const gtk::FrameTiming& frame) {
-                            return frame.painted * 1000 >= completed;
-                        });
+                        const auto  found  = std::ranges::find_if(frames, [&](const gtk::FrameTiming& frame) { return frame.painted * 1000 >= completed; });
                         if (found != frames.end())
                             painted = found->painted * 1000;
                         return painted != 0;
@@ -268,9 +248,7 @@ inline std::string measurePath(Path path, int samples, int blockedSamples, Stamp
                 ++(late ? cell.late : cell.lost);
                 continue;
             }
-            const auto since = [&](std::int64_t stamp) {
-                return static_cast<double>(stamp - start) / 1e6;
-            };
+            const auto since = [&](std::int64_t stamp) { return static_cast<double>(stamp - start) / 1e6; };
             cell.receive.push_back(since(stamps.received));
             cell.deliver.push_back(since(stamps.delivered));
             cell.submit.push_back(since(stamps.submitted));
@@ -316,10 +294,8 @@ inline int run(int samples) {
         if (status != 0)
             return status;
         for (std::size_t load = 0; load < cells.size(); ++load) {
-            auto&      cell   = cells[load];
-            const auto column = [](std::vector<double>& values) {
-                return text(gfx::measure::percentiles(std::move(values)));
-            };
+            auto&              cell   = cells[load];
+            const auto         column = [](std::vector<double>& values) { return text(gfx::measure::percentiles(std::move(values))); };
             std::ostringstream row;
             row << "| " << toString(path) << " | " << toString(static_cast<Load>(load));
             for (auto* values : {&cell.receive, &cell.deliver, &cell.submit, &cell.complete, &cell.paint})

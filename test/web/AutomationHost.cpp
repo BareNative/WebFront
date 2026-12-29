@@ -167,9 +167,7 @@ int main(int argc, char** argv) {
                        .manifestDirectory = manifest});
         // What the `state` grant lets an agent read (ADR-027, section 10): a container of this process, on the server thread.
         const std::vector<std::string> stages{"configured", "bootstrapped"};
-        [[maybe_unused]] const auto    watched = app.watch("host.stages", [&stages]() -> const std::vector<std::string>& {
-            return stages;
-        });
+        [[maybe_unused]] const auto    watched = app.watch("host.stages", [&stages]() -> const std::vector<std::string>& { return stages; });
         auto automation = webfront::automation::enableAutomation(app,
                                                                  {.grants         = split(grants),
                                                                   .callbacks      = called.empty() ? std::vector<std::string>{} : split(callbacks),
@@ -184,12 +182,7 @@ int main(int argc, char** argv) {
             while (!shown.stop_requested() && !inputClosed())
                 std::this_thread::sleep_for(std::chrono::milliseconds{20});
             if (!shown.stop_requested())
-                webfront::testdriver::closeUntilShown(
-                    shown,
-                    [&] {
-                        return app.requestClose();
-                    },
-                    std::chrono::seconds{10});
+                webfront::testdriver::closeUntilShown(shown, [&] { return app.requestClose(); }, std::chrono::seconds{10});
         });
         app.show(automation->launchPage());
         closer.request_stop();

@@ -89,10 +89,7 @@ template <typename App>
 struct Running {
     App&        app;
     std::thread server;
-    explicit Running(App& application)
-        : app(application), server([&application] {
-              application.run();
-          }) { }
+    explicit Running(App& application) : app(application), server([&application] { application.run(); }) { }
     ~Running() {
         app.stop();
         server.join();
@@ -179,9 +176,7 @@ const Scenario directOrigin{"The direct origin is the application's only for a p
                                     });
                                     then("a popup of that scheme is never handed to the system", [&] {
                                         int launched = 0;
-                                        policy.handlePopup("webfront://app/secret.html", true, [&](const std::string&) {
-                                            ++launched;
-                                        });
+                                        policy.handlePopup("webfront://app/secret.html", true, [&](const std::string&) { ++launched; });
                                         requireEqual(launched, 0);
                                     });
                                 });
@@ -268,9 +263,7 @@ const Scenario directServer{"An application that does not listen answers its dir
                                     require(policy.has_value());
                                     require(policy->find("default-src 'self'") != std::string_view::npos);
                                 });
-                                then("a file that does not exist is not found", [&] {
-                                    requireEqual(ask(app, {.target = "/no-such-file.txt"}).status, 404);
-                                });
+                                then("a file that does not exist is not found", [&] { requireEqual(ask(app, {.target = "/no-such-file.txt"}).status, 404); });
                                 then("a route receives the body of a request and answers with its own", [&] {
                                     const std::string bytes{"\x01\x02\x00\xfa", 4};
                                     const auto        reply = ask(app, {.method = "POST", .target = "/echo/?x=1", .body = bytes});
@@ -322,11 +315,8 @@ const Scenario directCompressed{"A direct view, which negotiates no coding, gets
                                 }};
 
 const Scenario directConfiguration{"A direct view is configured explicitly, and refused where it cannot be shown", {"direct"}, [] {
-                                       then("an application that neither listens nor has a direct view is refused", [] {
-                                           requireThrows<std::invalid_argument>([] {
-                                               DirectOnly app{WebFrontConfig{.listen = false}};
-                                           });
-                                       });
+                                       then("an application that neither listens nor has a direct view is refused",
+                                            [] { requireThrows<std::invalid_argument>([] { DirectOnly app{WebFrontConfig{.listen = false}}; }); });
                                        then("a network provider that cannot connect inside the process refuses a direct view", [] {
                                            using MockApp = BasicWF<networking::NetworkingMock, fs::DefaultFS>;
                                            require(!http::Server<networking::NetworkingMock, fs::DefaultFS>::internalConnections);
@@ -350,9 +340,7 @@ const Scenario directConfiguration{"A direct view is configured explicitly, and 
                                            });
                                            then("the system browser cannot show it", [&] {
                                                require(!frontend::supportsDirectViews<frontend::DefaultBrowserFrontend>);
-                                               requireThrows<std::logic_error>([&] {
-                                                   app.show();
-                                               });
+                                               requireThrows<std::logic_error>([&] { app.show(); });
                                            });
                                        });
                                        then("a frontend says whether it can show a direct view", [] {
@@ -373,9 +361,7 @@ const Scenario directConfiguration{"A direct view is configured explicitly, and 
                                                };
                                                kept = app.directViewAccess();
                                            }
-                                           requireThrows<std::runtime_error>([&] {
-                                               static_cast<void>(kept->connect());
-                                           });
+                                           requireThrows<std::runtime_error>([&] { static_cast<void>(kept->connect()); });
                                        });
                                        then("after shutdown no internal connection is made", [] {
                                            DirectOnly app{
@@ -383,9 +369,7 @@ const Scenario directConfiguration{"A direct view is configured explicitly, and 
                                            };
                                            const auto direct = app.directViewAccess();
                                            app.shutdown();
-                                           requireThrows<std::runtime_error>([&] {
-                                               static_cast<void>(direct->connect());
-                                           });
+                                           requireThrows<std::runtime_error>([&] { static_cast<void>(direct->connect()); });
                                        });
                                    }};
 
@@ -409,35 +393,22 @@ const Scenario internalExchange{
             require(seen.find("Content-Length: 0\r\n") != std::string::npos);
         });
         then("an interim answer is skipped", [] {
-            const auto reply = exchangeWith([](const std::string&) {
-                return std::string("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\nX-Kind: final\r\n\r\nok");
-            });
+            const auto reply = exchangeWith(
+                [](const std::string&) { return std::string("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\nX-Kind: final\r\n\r\nok"); });
             requireEqual(reply.status, 200);
             requireEqual(reply.body, std::string("ok"));
             requireEqual(std::string(reply.header("x-kind").value_or("")), std::string("final"));
         });
         then("bytes beyond the announced length are not part of the body", [] {
-            const auto reply = exchangeWith([](const std::string&) {
-                return std::string("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabcdef");
-            });
+            const auto reply = exchangeWith([](const std::string&) { return std::string("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabcdef"); });
             requireEqual(reply.body, std::string("abc"));
         });
         then("a connection closed before the answer is complete is an error", [] {
-            requireThrows<std::runtime_error>([] {
-                static_cast<void>(exchangeWith([](const std::string&) {
-                    return std::string("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort");
-                }));
-            });
-            requireThrows<std::runtime_error>([] {
-                static_cast<void>(exchangeWith([](const std::string&) {
-                    return std::string("HTTP/1.1 200 OK\r\nContent-Le");
-                }));
-            });
-            requireThrows<std::runtime_error>([] {
-                static_cast<void>(exchangeWith([](const std::string&) {
-                    return std::string("garbage\r\n\r\n");
-                }));
-            });
+            requireThrows<std::runtime_error>(
+                [] { static_cast<void>(exchangeWith([](const std::string&) { return std::string("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nshort"); })); });
+            requireThrows<std::runtime_error>(
+                [] { static_cast<void>(exchangeWith([](const std::string&) { return std::string("HTTP/1.1 200 OK\r\nContent-Le"); })); });
+            requireThrows<std::runtime_error>([] { static_cast<void>(exchangeWith([](const std::string&) { return std::string("garbage\r\n\r\n"); })); });
         });
         then("a body longer than the bound is refused", [] {
             int ends[2];
@@ -445,9 +416,7 @@ const Scenario internalExchange{
             const std::string answer = "HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n" + std::string(64, 'x');
             static_cast<void>(::send(ends[0], answer.data(), answer.size(), MSG_NOSIGNAL));
 
-            requireThrows<std::length_error>([&] {
-                static_cast<void>(http::exchange(ends[1], {}, 16));
-            });
+            requireThrows<std::length_error>([&] { static_cast<void>(http::exchange(ends[1], {}, 16)); });
             ::close(ends[0]);  // the answering end stays open while the request is written
         });
         then("a body framed by the end of the connection is bounded too", [] {
@@ -457,9 +426,7 @@ const Scenario internalExchange{
                 const std::string answer = "HTTP/1.1 200 OK\r\n\r\n" + std::string(size, 'x');
                 static_cast<void>(::send(ends[0], answer.data(), answer.size(), MSG_NOSIGNAL));
                 ::shutdown(ends[0], SHUT_WR);  // the end of the body; the request can still be written to this end
-                requireThrows<std::length_error>([&] {
-                    static_cast<void>(http::exchange(ends[1], {}, 16));
-                });
+                requireThrows<std::length_error>([&] { static_cast<void>(http::exchange(ends[1], {}, 16)); });
                 ::close(ends[0]);
             }
             int ends[2];
@@ -482,9 +449,7 @@ const Scenario internalExchange{
             }) {
                 int ends[2];
                 require(::socketpair(AF_UNIX, SOCK_STREAM, 0, ends) == 0);
-                requireThrows<std::invalid_argument>([&] {
-                    static_cast<void>(http::exchange(ends[1], request));
-                });
+                requireThrows<std::invalid_argument>([&] { static_cast<void>(http::exchange(ends[1], request)); });
                 // Nothing was written before the refusal: the other end reads the end of the stream.
                 char byte{};
                 requireEqual(::recv(ends[0], &byte, 1, 0), ssize_t{0});
@@ -557,9 +522,8 @@ const Scenario directResources{"The resources of a direct view are asked off the
                                            app.shutdown();
                                            DirectResources    resources(direct, toInterface);
                                            std::optional<int> status;
-                                           resources.ask({.target = "/WebFront.js"}, [&](std::optional<http::InternalResponse> response) {
-                                               status = response ? response->status : -1;
-                                           });
+                                           resources.ask({.target = "/WebFront.js"},
+                                                         [&](std::optional<http::InternalResponse> response) { status = response ? response->status : -1; });
                                            then("the request gets no answer, on the interface thread still", [&] {
                                                waitQueued(1);
                                                runInterface();
@@ -571,9 +535,8 @@ const Scenario directResources{"The resources of a direct view are asked off the
                                            DirectResources           resources(app.directViewAccess(), toInterface);
                                            resources.close();
                                            std::optional<int> status;
-                                           resources.ask({.target = "/WebFront.js"}, [&](std::optional<http::InternalResponse> response) {
-                                               status = response ? response->status : -1;
-                                           });
+                                           resources.ask({.target = "/WebFront.js"},
+                                                         [&](std::optional<http::InternalResponse> response) { status = response ? response->status : -1; });
                                            then("a request is refused at once, and closing again is harmless", [&] {
                                                requireEqual(status.value_or(0), -1);
                                                resources.close();
@@ -591,9 +554,8 @@ const Scenario directResources{"The resources of a direct view are asked off the
                                            const Running<DirectOnly> running{app};
                                            DirectResources           resources(app.directViewAccess(), toInterface);
                                            std::optional<int>        status;
-                                           resources.ask({.target = "/slow/x"}, [&](std::optional<http::InternalResponse> response) {
-                                               status = response ? response->status : -1;
-                                           });
+                                           resources.ask({.target = "/slow/x"},
+                                                         [&](std::optional<http::InternalResponse> response) { status = response ? response->status : -1; });
                                            for (int i = 0; i < 500 && !entered; ++i)
                                                std::this_thread::sleep_for(10ms);
                                            require(entered.load());
@@ -608,12 +570,8 @@ const Scenario directResources{"The resources of a direct view are asked off the
                                            });
                                        });
                                        then("it needs the access of the application and the interface thread", [&] {
-                                           requireThrows<std::invalid_argument>([&] {
-                                               DirectResources resources(nullptr, toInterface);
-                                           });
-                                           requireThrows<std::invalid_argument>([&] {
-                                               DirectResources resources(app.directViewAccess(), {});
-                                           });
+                                           requireThrows<std::invalid_argument>([&] { DirectResources resources(nullptr, toInterface); });
+                                           requireThrows<std::invalid_argument>([&] { DirectResources resources(app.directViewAccess(), {}); });
                                        });
                                    });
                                }};

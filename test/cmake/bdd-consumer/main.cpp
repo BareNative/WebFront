@@ -26,13 +26,8 @@ const Scenario addition{"Addition", [] {
                             });
                         }};
 
-const Scenario text{"A [bracketed; title] stays whole", [] {
-                        given("a string", [] {
-                            then("it has a length", [] {
-                                check(std::string{"abc"}.size() == 3);
-                            });
-                        });
-                    }};
+const Scenario text{"A [bracketed; title] stays whole",
+                    [] { given("a string", [] { then("it has a length", [] { check(std::string{"abc"}.size() == 3); }); }); }};
 
 const Scenario third{"Third", [] { }};
 

@@ -28,9 +28,7 @@ void BrowserIntegrationTest::startBitsetFutureChecks(TestWF::UI ui) {
     values.front() = ui.jsFunction<bitset<9>>("webfrontTests.bitsetEcho")(bitset<9>{0x181}, true);
     for (size_t kind = 0; kind < values.size() - 1; ++kind)
         values[kind + 1] = ui.jsFunction<bitset<9>>("webfrontTests.bitsetBad")(kind, true);
-    bitsetFutureThread = jthread([this, ui, values = std::move(values)]() mutable {
-        checkBitsetFutures(ui, std::move(values));
-    });
+    bitsetFutureThread = jthread([this, ui, values = std::move(values)]() mutable { checkBitsetFutures(ui, std::move(values)); });
 }
 
 void BrowserIntegrationTest::checkBitsetFutures(TestWF::UI ui, BitsetFutures values) {
@@ -112,21 +110,15 @@ void BrowserIntegrationTest::registerWatchCallbacks() {
         watched.text.clear();
         while (watched.text.size() < 100'000)
             watched.text += "h\xC3\xA9llo \xE2\x82\xAC ";  // characters of 1, 2 and 3 bytes
-        watched.rowsWatch = webFront->watch("suite.rows", [this](inspect::Visit<vector<string>> visit) {
-            visit(watched.rows);
-        });
-        watched.textWatch = webFront->watch("suite.text", [this](inspect::Visit<const string> visit) {
-            visit(watched.text);
-        });
+        watched.rowsWatch = webFront->watch("suite.rows", [this](inspect::Visit<vector<string>> visit) { visit(watched.rows); });
+        watched.textWatch = webFront->watch("suite.text", [this](inspect::Visit<const string> visit) { visit(watched.text); });
         return tuple{static_cast<double>(watched.rowsWatch.id()), static_cast<double>(watched.textWatch.id())};
     });
     webFront->cppFunction("watchFixture.changeAll", [this](const string& prefix) {
         for (size_t index = 0; index < watched.rows.size(); ++index)
             watched.rows[index] = prefix + ' ' + to_string(index);
     });
-    webFront->cppFunction("watchFixture.row", [this](double index) {
-        return watched.rows.at(static_cast<size_t>(index));
-    });
+    webFront->cppFunction("watchFixture.row", [this](double index) { return watched.rows.at(static_cast<size_t>(index)); });
     webFront->cppFunction("watchFixture.remove", [this] {
         watched.rowsWatch.reset();
         watched.textWatch.reset();
@@ -135,18 +127,10 @@ void BrowserIntegrationTest::registerWatchCallbacks() {
 
 void BrowserIntegrationTest::registerBitsetCallbacks() {
     mcpViews.declare(*webFront);
-    webFront->cppFunction("bitsetEcho", [](const bitset<9>& value) {
-        return value;
-    });
-    webFront->cppFunction("bitsetEmpty", [](bitset<0> value) {
-        return value;
-    });
-    webFront->cppFunction("bitsetGrid", [](const bitset<1024>& value) {
-        return value;
-    });
-    webFront->cppFunction("bitsetTuple", [](tuple<bitset<9>, int> value) {
-        return value;
-    });
+    webFront->cppFunction("bitsetEcho", [](const bitset<9>& value) { return value; });
+    webFront->cppFunction("bitsetEmpty", [](bitset<0> value) { return value; });
+    webFront->cppFunction("bitsetGrid", [](const bitset<1024>& value) { return value; });
+    webFront->cppFunction("bitsetTuple", [](tuple<bitset<9>, int> value) { return value; });
 }
 
 }  // namespace jasmine_fixture

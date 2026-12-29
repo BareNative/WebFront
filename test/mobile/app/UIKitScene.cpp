@@ -56,9 +56,7 @@ struct Host {
     std::shared_ptr<graphics::Session>         session;
     std::shared_ptr<graphics::SceneInputQueue> inputs = std::make_shared<graphics::SceneInputQueue>(256);
     graphics::InputRouter                      router{inputs};
-    graphics::RegionChannel<App>               regions{router, [this] {
-                                             return session;
-                                                       }};
+    graphics::RegionChannel<App>               regions{router, [this] { return session; }};
     std::atomic<bool>                          still{false};
     std::atomic<int>                           hellos{0};
     std::atomic<int>                           proven{0};
@@ -126,9 +124,7 @@ std::uint64_t shown() {
 }
 bool draws(std::uint64_t frames) {
     const auto before = shown();
-    return until([&] {
-        return shown() >= before + frames;
-    });
+    return until([&] { return shown() >= before + frames; });
 }
 
 /// The engine's thread: it draws as long as a surface can be borrowed, and never learns of view controllers.
@@ -141,9 +137,7 @@ void render(const std::stop_token& stop) {
             const auto size  = now.geometry->pixels();
             const auto frame = nativerender::frameAt(++sequence, host->still ? 90 : ++tick, {}, size.width, size.height);
             host->drawing    = true;
-            host->engine.submitTo(frame, std::move(*lease), [] {
-                host->drawing = false;
-            });
+            host->engine.submitTo(frame, std::move(*lease), [] { host->drawing = false; });
             while (host->drawing && !stop.stop_requested())
                 std::this_thread::sleep_for(200us);
         } else
@@ -204,34 +198,10 @@ double  touchForce = 0;
 id touchDouble() {
     static const id touch = [] {
         const Class cls = objc_allocateClassPair(reinterpret_cast<Class>(objc::type("NSObject")), "WebFrontTestTouch", 0);
-        objc::addMethod(
-            cls,
-            "locationInView:",
-            +[](id, SEL, id) -> CGPoint {
-                return touchAt;
-            },
-            "{CGPoint=dd}@:@");
-        objc::addMethod(
-            cls,
-            "type",
-            +[](id, SEL) -> long {
-                return touchType;
-            },
-            "q@:");
-        objc::addMethod(
-            cls,
-            "force",
-            +[](id, SEL) -> CGFloat {
-                return touchForce;
-            },
-            "d@:");
-        objc::addMethod(
-            cls,
-            "maximumPossibleForce",
-            +[](id, SEL) -> CGFloat {
-                return touchForce > 0 ? 1 : 0;
-            },
-            "d@:");
+        objc::addMethod(cls, "locationInView:", +[](id, SEL, id) -> CGPoint { return touchAt; }, "{CGPoint=dd}@:@");
+        objc::addMethod(cls, "type", +[](id, SEL) -> long { return touchType; }, "q@:");
+        objc::addMethod(cls, "force", +[](id, SEL) -> CGFloat { return touchForce; }, "d@:");
+        objc::addMethod(cls, "maximumPossibleForce", +[](id, SEL) -> CGFloat { return touchForce > 0 ? 1 : 0; }, "d@:");
         objc_registerClassPair(cls);
         return objc::send(reinterpret_cast<id>(cls), "new");
     }();
@@ -281,9 +251,7 @@ std::string attach() {
                                             ++host->quiesced;
                                         }});
     if (host->over)
-        host->scene->routeInputs({&host->router, [] {
-                                      return host->regions.synchronize();
-                                  }});
+        host->scene->routeInputs({&host->router, [] { return host->regions.synchronize(); }});
     if (host->session) {
         const auto moved = host->session->remount(host->scene);
         if (!moved)
@@ -297,9 +265,7 @@ std::string attach() {
                                                      .capabilities = {.preferred = {composition, graphics::Presentation::nativeTarget, input}, .fallbacks = {}},
                                                      .url          = surface::pageUrl("uikit-scene.html"),
                                                      .proofs       = host->app.viewProofs(),
-                                                     .listener     = [](const graphics::SurfaceSnapshot&) {
-                                                         static_cast<void>(host->regions.synchronize());
-                                                                      }
+                                                     .listener     = [](const graphics::SurfaceSnapshot&) { static_cast<void>(host->regions.synchronize()); }
         });
         if (!session)
             return session.error().message;
@@ -316,9 +282,7 @@ std::string yes(bool value) {
 void run() {
     const auto lent = host->session->surface();
     note("drawn", yes(draws(10)));
-    note("page", yes(until([] {
-             return host->hellos == 1 && host->proven == 1;
-         })));
+    note("page", yes(until([] { return host->hellos == 1 && host->proven == 1; })));
     const auto first = lent.snapshot();
     note("geometry",
          std::to_string(first.geometry->pixels().width) + "x" + std::to_string(first.geometry->pixels().height) + " at " + std::to_string(first.geometry->scale)
@@ -332,9 +296,7 @@ void run() {
     host->still = false;
 
     if (host->over) {
-        note("regions", yes(until([] {
-                 return host->valid.load();
-             })));
+        note("regions", yes(until([] { return host->valid.load(); })));
         onMain([] {
             const auto   bounds = host->session->surface().snapshot().geometry->bounds;
             const double x = bounds.width / 2, scene = bounds.height / 4, block = bounds.height / 2;
@@ -355,19 +317,13 @@ void run() {
     // The script opens another application over this one, then this one again.
     const auto before = lent.snapshot().generation;
     std::ofstream(directory + "/ask-leave") << "?\n";
-    note("left", yes(until([] {
-             return host->quiesced == 1;
-         })));
+    note("left", yes(until([] { return host->quiesced == 1; })));
     note("idle", yes(!host->busyAtQuiesce && !host->lentAtQuiesce));
     std::this_thread::sleep_for(500ms);
     const bool same = shown() == host->shownAtQuiesce;  // before the state: a frame drawn since then means that the surface came back first
     note("quiet", yes(same || lent.snapshot().state == graphics::SurfaceState::available));
     std::ofstream(directory + "/ask-return") << "?\n";
-    note("returned",
-         yes(until([&] {
-                 return lent.snapshot().presentable();
-             })
-             && draws(10)));
+    note("returned", yes(until([&] { return lent.snapshot().presentable(); }) && draws(10)));
     note("same", yes(lent.snapshot().generation == before));
 
     const auto height = first.geometry->bounds.height;
@@ -384,11 +340,7 @@ void run() {
         });
     };
     resize(0.5);
-    note("resized",
-         yes(until([&] {
-                 return lent.snapshot().geometry->bounds.height < height;
-             })
-             && draws(5) && lent.snapshot().generation == before));
+    note("resized", yes(until([&] { return lent.snapshot().geometry->bounds.height < height; }) && draws(5) && lent.snapshot().generation == before));
     resize(1);
 
     std::string refused;
@@ -397,9 +349,7 @@ void run() {
         refused = attach();
     });
     const auto frames    = shown();
-    const bool greeted   = refused.empty() && until([] {
-                             return host->hellos == 2 && host->proven == 2;
-                           });
+    const bool greeted   = refused.empty() && until([] { return host->hellos == 2 && host->proven == 2; });
     const bool remounted = greeted && draws(10) && lent.snapshot().generation > before;
     note("remounted", refused.empty() ? yes(remounted) : refused);
     if (!remounted)  // which of the page, its proof, the engine or the surface is missing
@@ -435,9 +385,7 @@ void start(void* viewController) {
             ++host->proven;
     });
     host->regions.install(host->app);
-    host->regions.onRegions([](const graphics::RegionSet* set, const graphics::Geometry&) {
-        host->valid = set != nullptr;
-    });
+    host->regions.onRegions([](const graphics::RegionSet* set, const graphics::Geometry&) { host->valid = set != nullptr; });
     host->app.start();
     host->noEngine = host->engine.prepare();
     note("device", host->noEngine.empty() ? host->engine.deviceName() : host->noEngine);

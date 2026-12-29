@@ -56,9 +56,7 @@ void requireHeaderMatchesSource(std::string_view source) {
     require(embedded.size() >= expected.size());
     require(embedded.size() - expected.size() < 8);
     require(std::string_view(embedded).substr(0, expected.size()) == expected);
-    require(std::ranges::all_of(std::string_view(embedded).substr(expected.size()), [](char c) {
-        return c == '\0';
-    }));
+    require(std::ranges::all_of(std::string_view(embedded).substr(expected.size()), [](char c) { return c == '\0'; }));
 }
 
 }  // namespace

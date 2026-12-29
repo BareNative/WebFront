@@ -102,15 +102,11 @@ struct Gate {
         std::unique_lock lock{mutex};
         inside = true;
         changed.notify_all();
-        changed.wait(lock, [this] {
-            return open;
-        });
+        changed.wait(lock, [this] { return open; });
     }
     void waitInside() {
         std::unique_lock lock{mutex};
-        changed.wait(lock, [this] {
-            return inside;
-        });
+        changed.wait(lock, [this] { return inside; });
     }
     void release() {
         std::scoped_lock lock{mutex};
@@ -136,9 +132,7 @@ struct LoopThread {
     std::thread              thread;
 
     void start() {
-        thread = std::thread{[this] {
-            loop.run();
-        }};
+        thread = std::thread{[this] { loop.run(); }};
     }
     ~LoopThread() {
         loop.finish();
@@ -168,174 +162,156 @@ struct webfront::inspect::Described<watch_write::Game> {
 
 namespace watch_write {
 
-const Scenario watchWrites{"A value is written only where the application allows it, and only if it still shows what was displayed (ADR-027, section 6)",
-                           {"inspector"},
-                           [] {
-                               Bench bench;
-                               using Board = std::tuple<std::vector<int>, std::string, bool, std::bitset<4>, double, std::pair<int, int>>;
-                               Board board{
-                                   {1, 2, 3},
-                                   "name",
-                                   false,
-                                   std::bitset<4>{"0001"},
-                                   1.5,
-                                   {7, 8}
-                               };
-                               const auto id    = bench.watch("board", visiting(board));
-                               auto       page  = bench.open(id);
-                               page             = bench.children(id, "/#0", revisionOf(page));
-                               const auto write = [&](std::string_view path, std::string_view expected, std::string_view text) {
-                                   const auto answer = bench.write(id, revisionOf(page), path, expected, text);
-                                   std::get<2>(page) = std::get<0>(answer);  // the inspector adopts the revision of every answer
-                                   return answer;
-                               };
-                               then("an accepted write changes the object, gives a new revision, and the next pass tells the value", [&] {
-                                   const auto before = revisionOf(page);
-                                   const auto answer = write("/#0/#1", "2", "20");
-                                   requireEqual(std::get<1>(answer), std::string{});
-                                   require(std::get<0>(answer) != before);
-                                   requireEqual(std::get<0>(board)[1], 20);
-                                   // The memory keeps what the inspector was sent: the next pass tells the value written, as any other change.
-                                   const auto pass = bench.changes(id, std::get<0>(answer));
-                                   requireEqual(pathsOf(pass), std::vector<std::string>{"/#0/#1"});
-                                   requireEqual(valuesOf(pass), std::vector<std::string>{"20"});
-                               });
-                               then("each writable kind parses its own text", [&] {
-                                   checkEqual(std::get<1>(write("/#1", "name", "other\nname")), std::string{});
-                                   checkEqual(std::get<1>(board), std::string{"other\nname"});
-                                   // The value now shows a control character as its picture: writing what is shown would replace it, so the node
-                                   // is no longer writable.
-                                   page = bench.children(id, "/#1", revisionOf(page));  // the node read again, as the panel does
-                                   checkEqual(codeOf([&] {
-                                                  return bench.write(id, revisionOf(page), "/#1", "other\xE2\x90\x8Aname", "x");
-                                              }),
-                                              std::string{code::readOnly});
-                                   checkEqual(std::get<1>(write("/#2", "false", "true")), std::string{});
-                                   check(std::get<2>(board));
-                                   checkEqual(std::get<1>(write("/#3", "0001", "1010")), std::string{});
-                                   checkEqual(std::get<3>(board).to_string(), std::string{"1010"});
-                                   checkEqual(std::get<1>(write("/#4", "1.5", "-0.25")), std::string{});
-                                   checkEqual(std::get<4>(board), -0.25);
-                               });
-                               then("a text that is not a value of the node rejects, and nothing changes", [&] {
-                                   const auto memory = bench.memory(id);
-                                   for (const auto& [path, expected, text] : std::vector<std::tuple<std::string, std::string, std::string>>{
-                                            {"/#0/#1",     "2",         "two"},
-                                            {"/#0/#1",     "2", "99999999999"},
-                                            {"/#0/#1",     "2",            ""},
-                                            {   "/#2", "false",         "yes"},
-                                            {   "/#3",  "0001",         "101"},
-                                            {   "/#3",  "0001",       "10102"},
-                                            {   "/#4",   "1.5",         "nan"}
-                                   })
-                                       checkEqual(codeOf([&] {
-                                                      return bench.write(id, revisionOf(page), path, expected, text);
-                                                  }),
-                                                  std::string{code::parse});
-                                   requireEqual(static_cast<double>(memory->revision()), revisionOf(page));
-                                   requireEqual(std::get<0>(board)[1], 2);
-                               });
-                               then("a node that is not writable rejects", [&] {
-                                   for (const std::string_view path : {"", "/#0", "/#5"})
-                                       checkEqual(codeOf([&] {
-                                                      return bench.write(id, revisionOf(page), path, "", "1");
-                                                  }),
-                                                  std::string{code::readOnly});
-                                   checkEqual(codeOf([&] {
-                                                  return bench.write(id, revisionOf(page), "/#5/#0", "7", "1");  // not in the memory: its parent is folded
-                                              }),
-                                              std::string{code::unknown});
-                               });
-                               then("a text longer than the bound rejects", [&] {
-                                   checkEqual(codeOf([&] {
-                                                  return bench.write(id, revisionOf(page), "/#1", "name", std::string(bench.limits.maxWriteTextBytes + 1, 'x'));
-                                              }),
-                                              std::string{code::tooLarge});
-                                   checkEqual(std::get<1>(write("/#1", "name", std::string(bench.limits.maxWriteTextBytes, 'x'))), std::string{});
-                                   requireEqual(std::get<1>(board).size(), bench.limits.maxWriteTextBytes);
-                               });
-                               then("an insertion before the target makes the write stale: an ancestor no longer shows what it did", [&] {
-                                   std::get<0>(board).insert(std::get<0>(board).begin(), 0);  // /#0/#1 now names the former first element
-                                   const auto answer = write("/#0/#1", "2", "20");
-                                   requireEqual(std::get<1>(answer), std::string{code::stale});
-                                   requireEqual(std::get<0>(board), std::vector<int>({0, 1, 2, 3}));
-                               });
-                               then("a target that was replaced makes the write stale", [&] {
-                                   std::get<0>(board)[1] = 5;
-                                   requireEqual(std::get<1>(write("/#0/#1", "2", "20")), std::string{code::stale});
-                                   requireEqual(std::get<0>(board)[1], 5);
-                                   // And so does a value the inspector did not show, whatever the memory holds.
-                                   requireEqual(std::get<1>(write("/#0/#0", "100", "20")), std::string{code::stale});
-                                   requireEqual(std::get<0>(board)[0], 1);
-                               });
-                               then("an older revision rejects the write, with no effect", [&] {
-                                   const auto old = revisionOf(page);
-                                   page           = bench.children(id, "/#5", old);
-                                   requireEqual(codeOf([&] {
-                                                    return bench.write(id, old, "/#0/#1", "2", "20");
-                                                }),
-                                                std::string{code::stale});
-                                   requireEqual(std::get<0>(board)[1], 2);
-                                   requireEqual(static_cast<double>(bench.memory(id)->revision()), revisionOf(page));
-                               });
-                               then("a node that left the object makes the write stale", [&] {
-                                   std::get<0>(board).clear();
-                                   requireEqual(std::get<1>(write("/#0/#1", "2", "20")), std::string{code::stale});
-                               });
-                           }};
+const Scenario watchWrites{
+    "A value is written only where the application allows it, and only if it still shows what was displayed (ADR-027, section 6)",
+    {"inspector"},
+    [] {
+        Bench bench;
+        using Board = std::tuple<std::vector<int>, std::string, bool, std::bitset<4>, double, std::pair<int, int>>;
+        Board board{
+            {1, 2, 3},
+            "name",
+            false,
+            std::bitset<4>{"0001"},
+            1.5,
+            {7, 8}
+        };
+        const auto id    = bench.watch("board", visiting(board));
+        auto       page  = bench.open(id);
+        page             = bench.children(id, "/#0", revisionOf(page));
+        const auto write = [&](std::string_view path, std::string_view expected, std::string_view text) {
+            const auto answer = bench.write(id, revisionOf(page), path, expected, text);
+            std::get<2>(page) = std::get<0>(answer);  // the inspector adopts the revision of every answer
+            return answer;
+        };
+        then("an accepted write changes the object, gives a new revision, and the next pass tells the value", [&] {
+            const auto before = revisionOf(page);
+            const auto answer = write("/#0/#1", "2", "20");
+            requireEqual(std::get<1>(answer), std::string{});
+            require(std::get<0>(answer) != before);
+            requireEqual(std::get<0>(board)[1], 20);
+            // The memory keeps what the inspector was sent: the next pass tells the value written, as any other change.
+            const auto pass = bench.changes(id, std::get<0>(answer));
+            requireEqual(pathsOf(pass), std::vector<std::string>{"/#0/#1"});
+            requireEqual(valuesOf(pass), std::vector<std::string>{"20"});
+        });
+        then("each writable kind parses its own text", [&] {
+            checkEqual(std::get<1>(write("/#1", "name", "other\nname")), std::string{});
+            checkEqual(std::get<1>(board), std::string{"other\nname"});
+            // The value now shows a control character as its picture: writing what is shown would replace it, so the node
+            // is no longer writable.
+            page = bench.children(id, "/#1", revisionOf(page));  // the node read again, as the panel does
+            checkEqual(codeOf([&] { return bench.write(id, revisionOf(page), "/#1", "other\xE2\x90\x8Aname", "x"); }), std::string{code::readOnly});
+            checkEqual(std::get<1>(write("/#2", "false", "true")), std::string{});
+            check(std::get<2>(board));
+            checkEqual(std::get<1>(write("/#3", "0001", "1010")), std::string{});
+            checkEqual(std::get<3>(board).to_string(), std::string{"1010"});
+            checkEqual(std::get<1>(write("/#4", "1.5", "-0.25")), std::string{});
+            checkEqual(std::get<4>(board), -0.25);
+        });
+        then("a text that is not a value of the node rejects, and nothing changes", [&] {
+            const auto memory = bench.memory(id);
+            for (const auto& [path, expected, text] : std::vector<std::tuple<std::string, std::string, std::string>>{
+                     {"/#0/#1",     "2",         "two"},
+                     {"/#0/#1",     "2", "99999999999"},
+                     {"/#0/#1",     "2",            ""},
+                     {   "/#2", "false",         "yes"},
+                     {   "/#3",  "0001",         "101"},
+                     {   "/#3",  "0001",       "10102"},
+                     {   "/#4",   "1.5",         "nan"}
+            })
+                checkEqual(codeOf([&] { return bench.write(id, revisionOf(page), path, expected, text); }), std::string{code::parse});
+            requireEqual(static_cast<double>(memory->revision()), revisionOf(page));
+            requireEqual(std::get<0>(board)[1], 2);
+        });
+        then("a node that is not writable rejects", [&] {
+            for (const std::string_view path : {"", "/#0", "/#5"})
+                checkEqual(codeOf([&] { return bench.write(id, revisionOf(page), path, "", "1"); }), std::string{code::readOnly});
+            checkEqual(codeOf([&] {
+                           return bench.write(id, revisionOf(page), "/#5/#0", "7", "1");  // not in the memory: its parent is folded
+                       }),
+                       std::string{code::unknown});
+        });
+        then("a text longer than the bound rejects", [&] {
+            checkEqual(codeOf([&] { return bench.write(id, revisionOf(page), "/#1", "name", std::string(bench.limits.maxWriteTextBytes + 1, 'x')); }),
+                       std::string{code::tooLarge});
+            checkEqual(std::get<1>(write("/#1", "name", std::string(bench.limits.maxWriteTextBytes, 'x'))), std::string{});
+            requireEqual(std::get<1>(board).size(), bench.limits.maxWriteTextBytes);
+        });
+        then("an insertion before the target makes the write stale: an ancestor no longer shows what it did", [&] {
+            std::get<0>(board).insert(std::get<0>(board).begin(), 0);  // /#0/#1 now names the former first element
+            const auto answer = write("/#0/#1", "2", "20");
+            requireEqual(std::get<1>(answer), std::string{code::stale});
+            requireEqual(std::get<0>(board), std::vector<int>({0, 1, 2, 3}));
+        });
+        then("a target that was replaced makes the write stale", [&] {
+            std::get<0>(board)[1] = 5;
+            requireEqual(std::get<1>(write("/#0/#1", "2", "20")), std::string{code::stale});
+            requireEqual(std::get<0>(board)[1], 5);
+            // And so does a value the inspector did not show, whatever the memory holds.
+            requireEqual(std::get<1>(write("/#0/#0", "100", "20")), std::string{code::stale});
+            requireEqual(std::get<0>(board)[0], 1);
+        });
+        then("an older revision rejects the write, with no effect", [&] {
+            const auto old = revisionOf(page);
+            page           = bench.children(id, "/#5", old);
+            requireEqual(codeOf([&] { return bench.write(id, old, "/#0/#1", "2", "20"); }), std::string{code::stale});
+            requireEqual(std::get<0>(board)[1], 2);
+            requireEqual(static_cast<double>(bench.memory(id)->revision()), revisionOf(page));
+        });
+        then("a node that left the object makes the write stale", [&] {
+            std::get<0>(board).clear();
+            requireEqual(std::get<1>(write("/#0/#1", "2", "20")), std::string{code::stale});
+        });
+    }};
 
-const Scenario watchWritesDescribed{"The fields of a described type are written within their description, and a scalar root is written itself",
-                                    {"inspector"},
-                                    [] {
-                                        Bench bench;
-                                        then("a field takes a value inside its bounds, a choice one of its names", [&] {
-                                            forms_fixture::Settings settings;
-                                            const auto              id     = bench.watch("settings", visiting(settings));
-                                            auto                    page   = bench.open(id);
-                                            auto                    answer = bench.write(id, revisionOf(page), "/.0", "5", "9");
-                                            requireEqual(std::get<1>(answer), std::string{});
-                                            requireEqual(settings.speed, 9);
-                                            for (const std::string_view text : {"11", "0", "2.5", "fast", "", "99999999999999999999999999", "-"})
-                                                checkEqual(codeOf([&] {
-                                                               return bench.write(id, std::get<0>(answer), "/.0", "9", text);
-                                                           }),
-                                                           std::string{code::parse});
-                                            answer = bench.write(id, std::get<0>(answer), "/.3", "glider", "pulsar");
-                                            requireEqual(std::get<1>(answer), std::string{});
-                                            require(settings.pattern == forms_fixture::Pattern::pulsar);
-                                            checkEqual(codeOf([&] {
-                                                           return bench.write(id, std::get<0>(answer), "/.3", "pulsar", "spaceship");
-                                                       }),
-                                                       std::string{code::parse});
-                                            answer = bench.write(id, std::get<0>(answer), "/.1", "0.25", "0.75");
-                                            requireEqual(settings.density, 0.75);
-                                            answer = bench.write(id, std::get<0>(answer), "/.4", "Life", "Death");
-                                            requireEqual(settings.title, std::string{"Death"});
-                                            requireEqual(settings.speed, 9);
-                                        });
-                                        then("a scalar root is written by the empty path", [&] {
-                                            int        answer = 42;
-                                            const auto id     = bench.watch("answer", visiting(answer));
-                                            const auto page   = bench.open(id);
-                                            const auto done   = bench.write(id, revisionOf(page), "", "42", "43");
-                                            requireEqual(std::get<1>(done), std::string{});
-                                            requireEqual(answer, 43);
-                                        });
-                                        then("an element of a paged source is written by its key, wherever it moved", [&] {
-                                            Scores scores{
-                                                .players = {{"ada", 1}, {"bob", 2}, {"cy", 3}}
-                                            };
-                                            const auto id   = bench.watch("scores", visiting(scores));
-                                            const auto page = bench.open(id);
-                                            requireEqual(pathsOf(page), std::vector<std::string>{"", "/kada", "/kbob", "/kcy"});
-                                            std::swap(scores.players[0], scores.players[2]);  // bob stays second, ada is now last
-                                            const auto answer = bench.write(id, revisionOf(page), "/kada", "1", "100");
-                                            requireEqual(std::get<1>(answer), std::string{});
-                                            requireEqual(scores.players[2].name, std::string{"ada"});
-                                            requireEqual(scores.players[2].score, 100);
-                                            requireEqual(scores.players[0].score, 3);
-                                        });
-                                    }};
+const Scenario watchWritesDescribed{
+    "The fields of a described type are written within their description, and a scalar root is written itself",
+    {"inspector"},
+    [] {
+        Bench bench;
+        then("a field takes a value inside its bounds, a choice one of its names", [&] {
+            forms_fixture::Settings settings;
+            const auto              id     = bench.watch("settings", visiting(settings));
+            auto                    page   = bench.open(id);
+            auto                    answer = bench.write(id, revisionOf(page), "/.0", "5", "9");
+            requireEqual(std::get<1>(answer), std::string{});
+            requireEqual(settings.speed, 9);
+            for (const std::string_view text : {"11", "0", "2.5", "fast", "", "99999999999999999999999999", "-"})
+                checkEqual(codeOf([&] { return bench.write(id, std::get<0>(answer), "/.0", "9", text); }), std::string{code::parse});
+            answer = bench.write(id, std::get<0>(answer), "/.3", "glider", "pulsar");
+            requireEqual(std::get<1>(answer), std::string{});
+            require(settings.pattern == forms_fixture::Pattern::pulsar);
+            checkEqual(codeOf([&] { return bench.write(id, std::get<0>(answer), "/.3", "pulsar", "spaceship"); }), std::string{code::parse});
+            answer = bench.write(id, std::get<0>(answer), "/.1", "0.25", "0.75");
+            requireEqual(settings.density, 0.75);
+            answer = bench.write(id, std::get<0>(answer), "/.4", "Life", "Death");
+            requireEqual(settings.title, std::string{"Death"});
+            requireEqual(settings.speed, 9);
+        });
+        then("a scalar root is written by the empty path", [&] {
+            int        answer = 42;
+            const auto id     = bench.watch("answer", visiting(answer));
+            const auto page   = bench.open(id);
+            const auto done   = bench.write(id, revisionOf(page), "", "42", "43");
+            requireEqual(std::get<1>(done), std::string{});
+            requireEqual(answer, 43);
+        });
+        then("an element of a paged source is written by its key, wherever it moved", [&] {
+            Scores scores{
+                .players = {{"ada", 1}, {"bob", 2}, {"cy", 3}}
+            };
+            const auto id   = bench.watch("scores", visiting(scores));
+            const auto page = bench.open(id);
+            requireEqual(pathsOf(page), std::vector<std::string>{"", "/kada", "/kbob", "/kcy"});
+            std::swap(scores.players[0], scores.players[2]);  // bob stays second, ada is now last
+            const auto answer = bench.write(id, revisionOf(page), "/kada", "1", "100");
+            requireEqual(std::get<1>(answer), std::string{});
+            requireEqual(scores.players[2].name, std::string{"ada"});
+            requireEqual(scores.players[2].score, 100);
+            requireEqual(scores.players[0].score, 3);
+        });
+    }};
 
 const Scenario watchMutators{
     "The application's mutator applies a write its own way, or refuses it (ADR-027, section 6)",
@@ -362,9 +338,7 @@ const Scenario watchMutators{
             requireEqual(valuesOf(pass), std::vector<std::string>({"7", "7", "7"}));
             // The text was parsed for the node first: the mutator is not called for a text that is not a number.
             seenText.clear();
-            checkEqual(codeOf([&] {
-                           return bench.write(id, std::get<0>(answer), "/#1", "7", "seven");
-                       }),
+            checkEqual(codeOf([&] { return bench.write(id, std::get<0>(answer), "/#1", "7", "seven"); }),
                        std::string{code::stale});  // the revision moved with the pass: refused before anything
             require(seenText.empty());
         });
@@ -382,9 +356,7 @@ const Scenario watchMutators{
             requireEqual(flagsOf(nodesOf(pass).front()), flag::childrenChanged);
         });
         then("a mutator may remove the node it was asked to write", [&] {
-            const auto id     = bench.watch("values", visiting(values), [](std::vector<int>& object, std::string_view, std::string_view) {
-                object.clear();
-            });
+            const auto id     = bench.watch("values", visiting(values), [](std::vector<int>& object, std::string_view, std::string_view) { object.clear(); });
             const auto page   = bench.open(id);
             const auto answer = bench.write(id, revisionOf(page), "/#1", "2", "5");
             requireEqual(std::get<1>(answer), std::string{});
@@ -416,15 +388,10 @@ const Scenario watchMutators{
         then("a text that is not a value of a described field is refused before the mutator is called", [&] {
             Game       game;
             int        calls = 0;
-            const auto id    = bench.watch("game", visiting(game), [&](Game&, std::string_view, std::string_view) {
-                ++calls;
-            });
+            const auto id    = bench.watch("game", visiting(game), [&](Game&, std::string_view, std::string_view) { ++calls; });
             const auto page  = bench.open(id);
             for (const std::string_view text : {"", "-", "1e", "101", "99999999999999999999999999", "1.00000000000000001", "1e-1", "1.5"})
-                checkEqual(codeOf([&] {
-                               return bench.write(id, revisionOf(page), "/.0", "0", text);
-                           }),
-                           std::string{code::parse});
+                checkEqual(codeOf([&] { return bench.write(id, revisionOf(page), "/.0", "0", text); }), std::string{code::parse});
             requireEqual(calls, 0);
             auto answer = bench.write(id, revisionOf(page), "/.0", "0", "42");
             requireEqual(std::get<1>(answer), std::string{});
@@ -443,18 +410,16 @@ const Scenario watchMutators{
             requireEqual(inspect::detail::exactInteger(".").value_or("none"), std::string{"none"});
         });
         then("a diagnostic that fails does not replace the answer of a write that was applied", [&] {
-            bench.registry->diagnostic = [](std::string_view) {
-                throw std::runtime_error("the diagnostics are down");
-            };
-            bool       failAfter = false;
-            const auto id        = bench.watch("late", [&](Visit<std::vector<int>> visit) {
+            bench.registry->diagnostic = [](std::string_view) { throw std::runtime_error("the diagnostics are down"); };
+            bool       failAfter       = false;
+            const auto id              = bench.watch("late", [&](Visit<std::vector<int>> visit) {
                 visit(values);
                 if (failAfter)
                     throw std::runtime_error("after the visit");
             });
-            const auto page      = bench.open(id);
-            failAfter            = true;
-            const auto answer    = bench.write(id, revisionOf(page), "/#1", "2", "20");
+            const auto page            = bench.open(id);
+            failAfter                  = true;
+            const auto answer          = bench.write(id, revisionOf(page), "/#1", "2", "20");
             requireEqual(std::get<1>(answer), std::string{});
             requireEqual(values[1], 20);
         });
@@ -472,15 +437,10 @@ const Scenario watchMutators{
         then("a whole number is compared exactly with the bounds of its field", [&] {
             Big        big;
             int        calls = 0;
-            const auto id    = bench.watch("big", visiting(big), [&](Big&, std::string_view, std::string_view) {
-                ++calls;
-            });
+            const auto id    = bench.watch("big", visiting(big), [&](Big&, std::string_view, std::string_view) { ++calls; });
             const auto page  = bench.open(id);
             // 2^53 + 1 rounds onto 2^53 as a double: it must still be refused.
-            requireEqual(codeOf([&] {
-                             return bench.write(id, revisionOf(page), "/.0", "0", "9007199254740993");
-                         }),
-                         std::string{code::parse});
+            requireEqual(codeOf([&] { return bench.write(id, revisionOf(page), "/.0", "0", "9007199254740993"); }), std::string{code::parse});
             requireEqual(calls, 0);
             requireEqual(std::get<1>(bench.write(id, revisionOf(page), "/.0", "0", "9007199254740992")), std::string{});
             requireEqual(calls, 1);
@@ -533,9 +493,7 @@ const Scenario watchWriteRequestBudget{
             std::string text = "t";
             const auto  id   = bench.watch("text", visiting(text));
             const auto  page = bench.open(id);
-            requireEqual(codeOf([&] {
-                             return bench.write(id, revisionOf(page), "", "t", std::string(limits.maxWriteTextBytes + 1, 'x'));
-                         }),
+            requireEqual(codeOf([&] { return bench.write(id, revisionOf(page), "", "t", std::string(limits.maxWriteTextBytes + 1, 'x')); }),
                          std::string{code::tooLarge});
             requireEqual(std::get<1>(bench.write(id, revisionOf(page), "", "t", std::string(limits.maxWriteTextBytes, 'x'))), std::string{});
             requireEqual(std::get<0>(inspect::WatchRegistry::limits(limits)), static_cast<double>(limits.maxWriteTextBytes));
@@ -565,24 +523,12 @@ const Scenario watchRegistrations{
                            std::string{code::unknown});
             };
             const auto old = revisionOf(page);
-            refused([&] {
-                static_cast<void>(bench.children(first, "", old));
-            });
-            refused([&] {
-                static_cast<void>(bench.changes(first, old));
-            });
-            refused([&] {
-                static_cast<void>(bench.fold(first, "", old));
-            });
-            refused([&] {
-                static_cast<void>(bench.reset(first));
-            });
-            refused([&] {
-                static_cast<void>(bench.value(first, ""));
-            });
-            refused([&] {
-                static_cast<void>(bench.write(first, old, "", "1", "2"));
-            });
+            refused([&] { static_cast<void>(bench.children(first, "", old)); });
+            refused([&] { static_cast<void>(bench.changes(first, old)); });
+            refused([&] { static_cast<void>(bench.fold(first, "", old)); });
+            refused([&] { static_cast<void>(bench.reset(first)); });
+            refused([&] { static_cast<void>(bench.value(first, "")); });
+            refused([&] { static_cast<void>(bench.write(first, old, "", "1", "2")); });
             requireEqual(value, 1);
             requireEqual(nodesOf(bench.open(second)).size(), std::size_t{1});
         });
@@ -606,10 +552,7 @@ const Scenario watchRegistrations{
             static_cast<void>(bench.open(second));
             const auto kept = bench.value(second, "");
             state->drop     = true;
-            requireEqual(codeOf([&] {
-                             return bench.value(id, "");
-                         }),
-                         std::string{code::unknown});
+            requireEqual(codeOf([&] { return bench.value(id, ""); }), std::string{code::unknown});
             require(bench.session->find(id) == nullptr);
             require(std::get<2>(kept) > 0.0);  // the reading of the other watch has fragments left
             requireEqual(std::get<0>(bench.value(second, "", std::get<4>(kept), std::get<2>(kept))).front(), 'o');
@@ -636,10 +579,7 @@ const Scenario watchRegistrations{
             bench.registry->forget(1);
             requireEqual(bench.registry->sessionCount(), std::size_t{0});
             require(bench.session->find(id) == nullptr);
-            requireEqual(codeOf([&] {
-                             return bench.open(id);
-                         }),
-                         std::string{bridge_code::disconnected});
+            requireEqual(codeOf([&] { return bench.open(id); }), std::string{bridge_code::disconnected});
         });
     }};
 
@@ -654,11 +594,7 @@ const Scenario watchDestruction{"Destroying a watch's handle waits for an operat
                                             gate.pass();
                                             visit(values);
                                         });
-                                        auto             reading = std::async(std::launch::async, [&] {
-                                            return codeOf([&] {
-                                                return bench.open(id);
-                                            });
-                                        });
+                                        auto             reading = std::async(std::launch::async, [&] { return codeOf([&] { return bench.open(id); }); });
                                         gate.waitInside();
                                         std::atomic<bool> removed{false};
                                         auto              removing = std::async(std::launch::async, [&] {
@@ -668,9 +604,7 @@ const Scenario watchDestruction{"Destroying a watch's handle waits for an operat
                                         const Opening     opening{gate};
                                         // The registry forgets the watch before it waits for the operation: once it is gone
                                         // from the registry, the removal has begun.
-                                        requireEventually([&] {
-                                            return !bench.registry->contains(id);
-                                        });
+                                        requireEventually([&] { return !bench.registry->contains(id); });
                                         require(!removed);  // the operation still reads the application's objects
                                         gate.release();
                                         removing.get();
@@ -687,19 +621,11 @@ const Scenario watchDestruction{"Destroying a watch's handle waits for an operat
                                             gate.pass();
                                             visit(values);
                                         });
-                                        auto             reading = std::async(std::launch::async, [&] {
-                                            return codeOf([&] {
-                                                return bench.open(id);
-                                            });
-                                        });
+                                        auto             reading = std::async(std::launch::async, [&] { return codeOf([&] { return bench.open(id); }); });
                                         gate.waitInside();
-                                        auto          removing = std::async(std::launch::async, [&] {
-                                            bench.registry->remove(id);
-                                        });
+                                        auto          removing = std::async(std::launch::async, [&] { bench.registry->remove(id); });
                                         const Opening opening{gate};
-                                        requireEventually([&] {
-                                            return bench.diagnosticCount() == 1;
-                                        });
+                                        requireEventually([&] { return bench.diagnosticCount() == 1; });
                                         require(bench.lastDiagnostic().contains("'slow'"));
                                         require(bench.lastDiagnostic().contains("test.cpp:1"));
                                         require(removing.wait_for(0ms) != std::future_status::ready);
@@ -727,14 +653,8 @@ const Scenario watchDestruction{"Destroying a watch's handle waits for an operat
                                              std::future<std::string> reading;
                                              {
                                                  std::scoped_lock lock{state->mutex};
-                                                 reading = std::async(std::launch::async, [&] {
-                                                     return codeOf([&] {
-                                                         return bench.open(id);
-                                                     });
-                                                 });
-                                                 requireEventually([&] {
-                                                     return asked.load();
-                                                 });
+                                                 reading = std::async(std::launch::async, [&] { return codeOf([&] { return bench.open(id); }); });
+                                                 requireEventually([&] { return asked.load(); });
                                                  bench.registry->remove(id);  // under the lock the source takes: it does not wait
                                                  require(!bench.registry->contains(id));
                                              }
@@ -761,10 +681,7 @@ const Scenario watchDestruction{"Destroying a watch's handle waits for an operat
                                         state->handle                 = inspect::Watch{bench.registry, id};
                                         state.reset();
                                         require(!alive.expired());
-                                        requireEqual(codeOf([&] {
-                                                         return bench.open(id);
-                                                     }),
-                                                     std::string{code::unknown});
+                                        requireEqual(codeOf([&] { return bench.open(id); }), std::string{code::unknown});
                                         require(finished);
                                         require(alive.expired());
                                         require(!bench.registry->contains(id));
@@ -779,9 +696,7 @@ const Scenario watchDestruction{"Destroying a watch's handle waits for an operat
                                         const auto id = bench.registry->add(inspect::makeWatch<inspect::OwnedSourceShape<void (*)(State&, Visit<int>), State>>(
                                             "written",
                                             "test.cpp:1",
-                                            +[](State& owned, Visit<int> visit) {
-                                                visit(owned.value);
-                                            },
+                                            +[](State& owned, Visit<int> visit) { visit(owned.value); },
                                             state,
                                             inspect::NoExecutor{},
                                             [&](int& value, std::string_view, std::string_view text) {
@@ -792,93 +707,76 @@ const Scenario watchDestruction{"Destroying a watch's handle waits for an operat
                                         state->handle = inspect::Watch{bench.registry, id};
                                         const auto page  = bench.open(id);
                                         drop             = true;
-                                        const auto error = messageOf([&] {
-                                            return bench.write(id, revisionOf(page), "", "1", "2");
-                                        });
+                                        const auto error = messageOf([&] { return bench.write(id, revisionOf(page), "", "1", "2"); });
                                         requireEqual(error, std::string{"The watch was removed after the write"});
                                         requireEqual(state->value, 2);
                                     });
                                 }};
 
-const Scenario watchExecutors{"With an executor, a watch's operations run on the thread that owns its object, in the order asked (ADR-027, section 5)",
-                              {"inspector"},
-                              [] {
-                                  Bench                        bench;
-                                  LoopThread                   owner;
-                                  std::vector<int>             values{1, 2, 3};
-                                  std::atomic<int>             reads{0};
-                                  std::atomic<std::thread::id> reader{};
-                                  const auto                   scheduler = owner.loop.get_scheduler();
-                                  using Accessor                         = std::function<std::vector<int>&()>;
-                                  const auto id                          = bench.registry->add(
-                                      inspect::makeWatch<inspect::SourceShape<Accessor>>("values",
-                                                                                         "test.cpp:1",
-                                                                                         Accessor{[&]() -> std::vector<int>& {
-                                                                                             ++reads;
-                                                                                             reader = std::this_thread::get_id();
-                                                                                             return values;
-                                                                                         }},
-                                                                                         std::shared_ptr<inspect::NoState>{},
-                                                                                         scheduler,
-                                                                                         inspect::NoMutator{}));
-                                  const auto children = [&](double revision) {
-                                      return inspect::onWatch<Page>(bench.registry, static_cast<double>(id), [&, revision] {
-                                          return bench.children(id, "", revision);
-                                      });
-                                  };
-                                  then("the source and the whole operation run on the executor's thread, and a non-constant reference there is writable", [&] {
-                                      owner.start();
-                                      const auto revision = await(inspect::onWatch<double>(bench.registry, static_cast<double>(id), [&] {
-                                          return bench.reset(id);
-                                      }));
-                                      const auto page     = await(children(revision));
-                                      requireEqual(nodesOf(page).size(), std::size_t{4});
-                                      require(reader.load() == owner.thread.get_id());
-                                      requireEqual(flagsOf(nodesOf(page)[1]), flag::writable);
-                                      const auto answer = await(inspect::onWatch<inspect::WriteAnswer>(bench.registry, static_cast<double>(id), [&] {
-                                          return bench.write(id, revisionOf(page), "/#0", "1", "10");
-                                      }));
-                                      requireEqual(std::get<1>(answer), std::string{});
-                                      requireEqual(values[0], 10);
-                                  });
-                                  then("calls sent together are run one by one, in order: the second, with the same revision, is stale", [&] {
-                                      const auto revision = bench.reset(id);  // nothing runs yet: the loop has not started
-                                      // Two calls with the same revision, asked one after the other while the executor's loop has not started.
-                                      const auto ask = [&] {
-                                          return std::async(std::launch::async, [&] {
-                                              return await(children(revision));
-                                          });
-                                      };
-                                      // Whichever is queued first is served first; the other one then carries a revision
-                                      // that is no longer the memory's. Nothing here depends on the order the threads ran.
-                                      auto first  = ask();
-                                      auto second = ask();
-                                      requireEqual(reads.load(), 0);  // queued on the executor, not run where they were asked
-                                      owner.start();
-                                      const auto one   = first.get();
-                                      const auto other = second.get();
-                                      require(resyncOf(one) != resyncOf(other));
-                                      const auto& answered = resyncOf(one) ? other : one;
-                                      requireEqual(nodesOf(answered).size(), std::size_t{4});
-                                      requireEqual(reads.load(), 1);  // the stale one never reached the source
-                                  });
-                                  then("an operation queued when the watch is removed is refused without calling the source", [&] {
-                                      const auto revision = bench.reset(id);
-                                      auto       queued   = std::async(std::launch::async, [&] {
-                                          return codeOf([&] {
-                                              return await(children(revision));
-                                          });
-                                      });
-                                      std::this_thread::sleep_for(20ms);
-                                      bench.registry->remove(id);  // nothing has started: it does not wait
-                                      owner.start();
-                                      requireEqual(queued.get(), std::string{code::unknown});
-                                      requireEqual(reads.load(), 0);
-                                      // And a call made afterwards is refused the same way, before it reaches the executor.
-                                      requireEqual(codeOf([&] {
-                                                       return await(children(revision));
-                                                   }),
-                                                   std::string{code::unknown});
-                                  });
-                              }};
+const Scenario watchExecutors{
+    "With an executor, a watch's operations run on the thread that owns its object, in the order asked (ADR-027, section 5)",
+    {"inspector"},
+    [] {
+        Bench                        bench;
+        LoopThread                   owner;
+        std::vector<int>             values{1, 2, 3};
+        std::atomic<int>             reads{0};
+        std::atomic<std::thread::id> reader{};
+        const auto                   scheduler = owner.loop.get_scheduler();
+        using Accessor                         = std::function<std::vector<int>&()>;
+        const auto id                          = bench.registry->add(inspect::makeWatch<inspect::SourceShape<Accessor>>("values",
+                                                                                                                        "test.cpp:1",
+                                                                                                                        Accessor{[&]() -> std::vector<int>& {
+                                                                                                   ++reads;
+                                                                                                   reader = std::this_thread::get_id();
+                                                                                                   return values;
+                                                                                                                        }},
+                                                                                                                        std::shared_ptr<inspect::NoState>{},
+                                                                                                                        scheduler,
+                                                                                                                        inspect::NoMutator{}));
+        const auto children                    = [&](double revision) {
+            return inspect::onWatch<Page>(bench.registry, static_cast<double>(id), [&, revision] { return bench.children(id, "", revision); });
+        };
+        then("the source and the whole operation run on the executor's thread, and a non-constant reference there is writable", [&] {
+            owner.start();
+            const auto revision = await(inspect::onWatch<double>(bench.registry, static_cast<double>(id), [&] { return bench.reset(id); }));
+            const auto page     = await(children(revision));
+            requireEqual(nodesOf(page).size(), std::size_t{4});
+            require(reader.load() == owner.thread.get_id());
+            requireEqual(flagsOf(nodesOf(page)[1]), flag::writable);
+            const auto answer = await(inspect::onWatch<inspect::WriteAnswer>(bench.registry, static_cast<double>(id), [&] {
+                return bench.write(id, revisionOf(page), "/#0", "1", "10");
+            }));
+            requireEqual(std::get<1>(answer), std::string{});
+            requireEqual(values[0], 10);
+        });
+        then("calls sent together are run one by one, in order: the second, with the same revision, is stale", [&] {
+            const auto revision = bench.reset(id);  // nothing runs yet: the loop has not started
+            // Two calls with the same revision, asked one after the other while the executor's loop has not started.
+            const auto ask = [&] { return std::async(std::launch::async, [&] { return await(children(revision)); }); };
+            // Whichever is queued first is served first; the other one then carries a revision
+            // that is no longer the memory's. Nothing here depends on the order the threads ran.
+            auto first  = ask();
+            auto second = ask();
+            requireEqual(reads.load(), 0);  // queued on the executor, not run where they were asked
+            owner.start();
+            const auto one   = first.get();
+            const auto other = second.get();
+            require(resyncOf(one) != resyncOf(other));
+            const auto& answered = resyncOf(one) ? other : one;
+            requireEqual(nodesOf(answered).size(), std::size_t{4});
+            requireEqual(reads.load(), 1);  // the stale one never reached the source
+        });
+        then("an operation queued when the watch is removed is refused without calling the source", [&] {
+            const auto revision = bench.reset(id);
+            auto       queued   = std::async(std::launch::async, [&] { return codeOf([&] { return await(children(revision)); }); });
+            std::this_thread::sleep_for(20ms);
+            bench.registry->remove(id);  // nothing has started: it does not wait
+            owner.start();
+            requireEqual(queued.get(), std::string{code::unknown});
+            requireEqual(reads.load(), 0);
+            // And a call made afterwards is refused the same way, before it reaches the executor.
+            requireEqual(codeOf([&] { return await(children(revision)); }), std::string{code::unknown});
+        });
+    }};
 }  // namespace watch_write

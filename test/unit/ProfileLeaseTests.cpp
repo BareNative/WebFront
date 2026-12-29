@@ -68,11 +68,7 @@ const Scenario profileLease{"A browser profile is never used by two live instanc
                                     const auto profile = scratch("broken");
                                     std::filesystem::create_directories(profile / ".webfront-lock");  // a directory where the lock file should be
                                     then("the error is reported, not retried with new directories", [&] {
-                                        requireThrows<std::system_error>(
-                                            [&] {
-                                                (void)frontend::leaseProfileDirectory(profile);
-                                            },
-                                            contains(".webfront-lock"));
+                                        requireThrows<std::system_error>([&] { (void)frontend::leaseProfileDirectory(profile); }, contains(".webfront-lock"));
                                         require(!std::filesystem::exists(profile.string() + ".instances"));
                                     });
                                     std::filesystem::remove_all(profile);

@@ -87,9 +87,7 @@ struct Stage {
         });
         require(attached.has_value());
         session = std::make_shared<Session>(std::move(*attached));
-        channel = std::make_unique<RegionChannel<AppDouble>>(router, [this] {
-            return session;
-        });
+        channel = std::make_unique<RegionChannel<AppDouble>>(router, [this] { return session; });
         channel->install(app);
         const auto made = container->present();
         require(made.has_value());
@@ -157,22 +155,12 @@ const Scenario publication{"The page of the view publishes its regions", {"graph
                                        require(stage.router.diagnostic().empty());
                                    });
                                    then("too many, malformed or infinite values are rejected and drop the regions", [&] {
-                                       require(rejected([&] {
-                                           stage.publish(page, std::vector<double>(5 * (maxRegions + 1), 1.0));
-                                       }));
+                                       require(rejected([&] { stage.publish(page, std::vector<double>(5 * (maxRegions + 1), 1.0)); }));
                                        require(stage.router.regionsState() == RegionsState::refused && stage.at(300, 200) == Recipient::page);
-                                       require(rejected([&] {
-                                           stage.publish(page, {1, 2, 3});
-                                       }));
-                                       require(rejected([&] {
-                                           stage.publish(page, {0, 0, 10, 10, 2});
-                                       }));
-                                       require(rejected([&] {
-                                           stage.publish(page, {0, 0, -1, 10, 0});
-                                       }));
-                                       require(rejected([&] {
-                                           stage.publish(page, {0, 0, 100, 50, 0}, 7, 2);
-                                       }));
+                                       require(rejected([&] { stage.publish(page, {1, 2, 3}); }));
+                                       require(rejected([&] { stage.publish(page, {0, 0, 10, 10, 2}); }));
+                                       require(rejected([&] { stage.publish(page, {0, 0, -1, 10, 0}); }));
+                                       require(rejected([&] { stage.publish(page, {0, 0, 100, 50, 0}, 7, 2); }));
                                        stage.publish(page);
                                        require(stage.at(300, 200) == Recipient::scene);
                                    });
@@ -212,9 +200,7 @@ const Scenario publication{"The page of the view publishes its regions", {"graph
                                        require(stage.at(300, 200) == Recipient::scene);
                                    });
                                    then("a publication that cannot be read drops what was accepted", [&] {
-                                       require(rejected([&] {
-                                           stage.publish(page, {1, 2, 3});
-                                       }));
+                                       require(rejected([&] { stage.publish(page, {1, 2, 3}); }));
                                        require(stage.router.regionsState() == RegionsState::refused);
                                        require(stage.at(300, 200) == Recipient::page);
                                    });
@@ -237,15 +223,9 @@ const Scenario publication{"The page of the view publishes its regions", {"graph
                                    then("another view's page is refused", [&] {
                                        Stage      other;
                                        const auto stranger = other.page();
-                                       require(rejected([&] {
-                                           stage.attach(stranger);
-                                       }));
-                                       require(rejected([&] {
-                                           stage.publish(stranger);
-                                       }));
-                                       require(rejected([&] {
-                                           stage.publish(PageDouble{});
-                                       }));
+                                       require(rejected([&] { stage.attach(stranger); }));
+                                       require(rejected([&] { stage.publish(stranger); }));
+                                       require(rejected([&] { stage.publish(PageDouble{}); }));
                                        require(stage.at(300, 200) == Recipient::scene);
                                    });
                                    then("a replaced view loses its regions and its right to publish, the surface stays for the new one", [&] {
@@ -253,9 +233,7 @@ const Scenario publication{"The page of the view publishes its regions", {"graph
                                        stage.loop.runUntilIdle();
                                        static_cast<void>(stage.channel->synchronize());
                                        require(stage.router.regionsState() == RegionsState::absent);
-                                       require(rejected([&] {
-                                           stage.publish(page);
-                                       }));
+                                       require(rejected([&] { stage.publish(page); }));
                                    });
                                });
                                when("the channel is gone", [&] {
@@ -343,13 +321,9 @@ const Scenario heard{"The application hears the regions in force and their appea
                              then("a refused one is heard as the loss of the regions, once", [&] {
                                  auto values = panels;
                                  values[11]  = 1.5;  // an opacity
-                                 require(rejected([&] {
-                                     publishStyled(stage, page, values, panelTags);
-                                 }));
+                                 require(rejected([&] { publishStyled(stage, page, values, panelTags); }));
                                  require(calls.size() == 2 && !calls[1]);
-                                 require(rejected([&] {
-                                     publishStyled(stage, page, {1, 2, 3}, {});
-                                 }));
+                                 require(rejected([&] { publishStyled(stage, page, {1, 2, 3}, {}); }));
                                  require(calls.size() == 2);
                                  publishStyled(stage, page, panels, panelTags);
                                  require(calls.size() == 3 && calls[2]);
@@ -373,9 +347,7 @@ const Scenario heard{"The application hears the regions in force and their appea
                              });
                              then("a listener set later hears them at once, and the previous one nothing more", [&] {
                                  int later = 0;
-                                 stage.channel->onRegions([&](const RegionSet* regions, const Geometry&) {
-                                     later += regions ? 1 : 100;
-                                 });
+                                 stage.channel->onRegions([&](const RegionSet* regions, const Geometry&) { later += regions ? 1 : 100; });
                                  require(later == 1);
                                  publishStyled(stage, page, panels, panelTags);
                                  require(later == 2 && calls.size() == 1);
@@ -402,9 +374,7 @@ const Scenario heard{"The application hears the regions in force and their appea
                                  stage.loop.runUntilIdle();
                                  static_cast<void>(stage.channel->synchronize());
                                  int later = 0;
-                                 stage.channel->onRegions([&](const RegionSet*, const Geometry&) {
-                                     ++later;
-                                 });
+                                 stage.channel->onRegions([&](const RegionSet*, const Geometry&) { ++later; });
                                  static_cast<void>(stage.channel->synchronize());
                                  require(later == 0);
                              });
@@ -427,18 +397,15 @@ const Scenario heard{"The application hears the regions in force and their appea
                                  });
                              });
                              then("a listener may end the channel", [&] {
-                                 stage.channel->onRegions([&](const RegionSet*, const Geometry&) {
-                                     stage.channel.reset();
-                                 });
+                                 stage.channel->onRegions([&](const RegionSet*, const Geometry&) { stage.channel.reset(); });
                                  require(!stage.channel);
                                  stage.loop.runUntilIdle();
                              });
                          });
                          when("a page tags nothing", [&] {
                              stage.publish(page);
-                             then("its version 1 publication is heard without appearance", [&] {
-                                 require(calls.size() == 1 && calls[0]->version == regionsVersion && !calls[0]->regions[0].appearance);
-                             });
+                             then("its version 1 publication is heard without appearance",
+                                  [&] { require(calls.size() == 1 && calls[0]->version == regionsVersion && !calls[0]->regions[0].appearance); });
                          });
                      }};
 
@@ -447,9 +414,7 @@ const Scenario bounds{"The appearance of a region has bounds, and needs its vers
                           const auto page = stage.page();
                           stage.attach(page);
                           const auto refused = [&](std::vector<double> values, std::vector<std::string> given, double version = 2) {
-                              return rejected([&] {
-                                  publishStyled(stage, page, std::move(values), std::move(given), version);
-                              });
+                              return rejected([&] { publishStyled(stage, page, std::move(values), std::move(given), version); });
                           };
                           then("what is not finite, negative, too long or of another count is refused", [&] {
                               const auto with = [&](std::size_t index, double value) {

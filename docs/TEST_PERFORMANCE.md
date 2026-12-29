@@ -176,6 +176,9 @@ Two unit scenarios of `test/unit/WebFrontTests.cpp` (a failing `open()` stops th
 calling thread) are removed: `test/unit/FrontendContractTests.cpp` checks both for the two actions of a frontend, with the state of
 the server loop at each step.
 
+The tests keep a short lambda on one line (`AllowShortLambdasOnASingleLine: All` in `test/.clang-format` only): the C++ sources of
+`test/` went from 94,972 lines to 88,499 with no other change than their format. The library and the examples keep their style.
+
 ## Persistent HTTP connections (#765)
 
 Ninety 4 KiB responses of one route, fetched one after another by one `curl` 8.18.0 invocation over the loopback, median of

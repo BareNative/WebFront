@@ -36,15 +36,11 @@ struct Gate {
         entered = true;
         worker  = std::this_thread::get_id();
         changed.notify_all();
-        changed.wait(lock, [&] {
-            return released;
-        });
+        changed.wait(lock, [&] { return released; });
     }
     void wait() {
         std::unique_lock lock(mutex);
-        changed.wait(lock, [&] {
-            return entered;
-        });
+        changed.wait(lock, [&] { return entered; });
     }
     void release() {
         std::lock_guard lock(mutex);
@@ -74,9 +70,7 @@ struct Completion {
     std::optional<Executor::Lease> result;
     void                           wait() {
         std::unique_lock lock(mutex);
-        changed.wait(lock, [&] {
-            return done;
-        });
+        changed.wait(lock, [&] { return done; });
     }
 };
 struct Receiver {
@@ -316,9 +310,7 @@ const Scenario gatedCold{"A gated cold gzip decode leaves HTTP and WebSocket upg
                              const auto                                   port = freePort();
                              auto                                         gate = std::make_shared<Gate>();
                              Server<Net, NeutralFS, OneJob, GatedDecoder> server("127.0.0.1", port, ".", {}, {gate});
-                             std::jthread                                 io([&] {
-                                 server.run();
-                             });
+                             std::jthread                                 io([&] { server.run(); });
                              Net::IoContext                               clients;
                              Net::Socket cold(clients), plain(clients), upgrade(clients), saturated(clients), pass(clients), warm(clients);
                              Finally     cleanup{[&] {
@@ -357,9 +349,7 @@ const Scenario hTTPStop{"HTTP stop and disconnected clients cannot outlive the o
                             const auto                                                 port = freePort();
                             auto                                                       gate = std::make_shared<Gate>();
                             Server<Net, NeutralFS, DefaultBuffersPolicy, GatedDecoder> server("127.0.0.1", port, ".", {}, {gate});
-                            std::jthread                                               io([&] {
-                                server.run();
-                            });
+                            std::jthread                                               io([&] { server.run(); });
                             Net::IoContext                                             clients;
                             Net::Socket                                                client(clients);
                             Finally                                                    cleanup{[&] {
@@ -499,9 +489,7 @@ const Scenario gzipCompletion{"Gzip completion resumes on the supplied I/O sched
                                   Completion     result;
                                   auto op = ex::connect(ex::continues_on(executor.submit(std::string(gzipfixtures::fixed), 23768), context.get_scheduler()),
                                                         Receiver{result, {}});
-                                  std::jthread io([&] {
-                                      context.run();
-                                  });
+                                  std::jthread io([&] { context.run(); });
                                   const auto   ioThread = io.get_id();
                                   Finally      cleanup{[&] {
                                       gate->release();
@@ -523,9 +511,7 @@ const Scenario disconnectedGzip{"A disconnected gzip requester leaves the shared
                                     const auto                                   port = freePort();
                                     auto                                         gate = std::make_shared<Gate>();
                                     Server<Net, NeutralFS, OneJob, GatedDecoder> server("127.0.0.1", port, ".", {}, {gate});
-                                    std::jthread                                 io([&] {
-                                        server.run();
-                                    });
+                                    std::jthread                                 io([&] { server.run(); });
                                     Net::IoContext                               clients;
                                     Net::Socket                                  lost(clients), plain(clients), next(clients);
                                     Finally                                      cleanup{[&] {
@@ -553,9 +539,7 @@ const Scenario hTTPGzip{"HTTP gzip workers preserve failure statuses and remain 
                             gate->release();
                             given("ordinary and pass-through responses need no worker", [&] {
                                 Server<Net, NeutralFS, OneJob, GatedDecoder> server("127.0.0.1", port, ".", {}, {gate});
-                                std::jthread                                 io([&] {
-                                    server.run();
-                                });
+                                std::jthread                                 io([&] { server.run(); });
                                 Net::IoContext                               clients;
                                 Net::Socket                                  plain(clients), encoded(clients), allocationFailure(clients);
                                 Finally                                      cleanup{[&] {
@@ -577,9 +561,7 @@ const Scenario hTTPGzip{"HTTP gzip workers preserve failure statuses and remain 
                                         // A received response can precede release of its server-side lease. Give each
                                         // error case its own one-job server so this tests 500, rather than admission (503).
                                         Server<Net, NeutralFS, OneJob, GatedDecoder> server("127.0.0.1", port, ".", {}, {gate, fail});
-                                        std::jthread                                 io([&] {
-                                            server.run();
-                                        });
+                                        std::jthread                                 io([&] { server.run(); });
                                         Net::IoContext                               clients;
                                         Net::Socket                                  client(clients);
                                         Finally                                      cleanup{[&] {
@@ -622,9 +604,7 @@ const Scenario hTTPRejects{"HTTP rejects oversized fallback input before enqueue
                                }
                                const auto                         port = freePort();
                                Server<Net, NeutralFS, SmallInput> server("127.0.0.1", port);
-                               std::jthread                       io([&] {
-                                   server.run();
-                               });
+                               std::jthread                       io([&] { server.run(); });
                                Net::IoContext                     clients;
                                Net::Socket                        fallback(clients), encoded(clients);
                                Finally                            cleanup{[&] {
@@ -641,9 +621,7 @@ const Scenario hTTPRejects{"HTTP rejects oversized fallback input before enqueue
 
 const Scenario hTTPRechecks{"HTTP rechecks the output budget after a suspended worker finishes", [] {
                                 const auto oldLimit = ShrinkingBudget::maxDecodedAssetSize;
-                                Finally    restore{[oldLimit] {
-                                    ShrinkingBudget::maxDecodedAssetSize = oldLimit;
-                                }};
+                                Finally    restore{[oldLimit] { ShrinkingBudget::maxDecodedAssetSize = oldLimit; }};
                                 ShrinkingBudget::maxDecodedAssetSize                 = 23768;
                                 auto                                            gate = std::make_shared<Gate>();
                                 Executor                                        executor({}, {gate});
@@ -683,9 +661,7 @@ const Scenario newGzip{"New gzip consumers retry work skipped or interrupted by 
                                auto c = ex::connect(executor.submit(bytes, 23768), Receiver{retry, {}});
                                // Reenter admission during completion: the worker still owns the completed Work.
                                auto& first        = failed ? active : abandoned;
-                               first.onCompletion = [&] {
-                                   ex::start(c);
-                               };
+                               first.onCompletion = [&] { ex::start(c); };
                                Finally cleanup{[&] {
                                    gate->release();
                                    executor.stop();

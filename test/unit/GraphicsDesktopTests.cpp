@@ -186,9 +186,7 @@ const Scenario viewLoadPlan{"The view of a desktop window loads its URL with its
 const Scenario desktopAdapterFixture{"The conformance fixture of the desktop adapters passes on the test host", {"graphics"}, [] {
                                          given("a window of the test host that derives from DesktopContainer", [] {
                                              then("the fixture finds nothing wrong", [] {
-                                                 const auto  failures = adapterConformance([](AdapterKind kind) {
-                                                     return std::make_unique<FakeDriver>(kind);
-                                                 });
+                                                 const auto  failures = adapterConformance([](AdapterKind kind) { return std::make_unique<FakeDriver>(kind); });
                                                  std::string joined;
                                                  for (const auto& failure : failures)
                                                      joined += failure + "\n";

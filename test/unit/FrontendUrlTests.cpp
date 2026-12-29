@@ -52,18 +52,14 @@ const Scenario systemBrowserSession{"The system browser session waits only after
                                             });
                                         });
                                         given("a failed desktop launcher", [&] {
-                                            requireThrows(
-                                                [&] {
-                                                    webfront::browser::open("9002", "index.html", {rejectLaunch, input, output});
-                                                },
-                                                equals("desktop launcher failed"));
+                                            requireThrows([&] { webfront::browser::open("9002", "index.html", {rejectLaunch, input, output}); },
+                                                          equals("desktop launcher failed"));
                                             require(input.peek() == '\n');
                                             require(output.str().empty());
                                         });
                                         given("an invalid address", [&] {
-                                            requireThrows<std::invalid_argument>([&] {
-                                                webfront::browser::open("bad/address", "9002", "index.html", {recordLaunch, input, output});
-                                            });
+                                            requireThrows<std::invalid_argument>(
+                                                [&] { webfront::browser::open("bad/address", "9002", "index.html", {recordLaunch, input, output}); });
                                             require(output.str().empty());
                                         });
                                     }};
@@ -98,9 +94,8 @@ const Scenario everyFrontend{"Every frontend builds the application URL the same
                                                  == "http://127.0.0.1:9002/folder/a%20b%23c%3Fd%25%C3%A9.html");
                                          require(applicationUrl("9002", "encoded path %23.html") == "http://127.0.0.1:9002/encoded%20path%20%23.html");
                                      });
-                                     then("quotes and backticks are escaped", [&] {
-                                         require(applicationUrl("9002", "a&b;c`d$e\"f'g.html") == "http://127.0.0.1:9002/a&b;c%60d$e%22f%27g.html");
-                                     });
+                                     then("quotes and backticks are escaped",
+                                          [&] { require(applicationUrl("9002", "a&b;c`d$e\"f'g.html") == "http://127.0.0.1:9002/a&b;c%60d$e%22f%27g.html"); });
                                  });
                              }};
 
@@ -120,12 +115,8 @@ const Scenario defaultBrowser{"The default browser opens a quoted, encoded URL",
 
                                   given("a port that is not a decimal number", [&] {
                                       then("the command is refused instead of reaching a shell", [&] {
-                                          requireThrows<std::invalid_argument>([&] {
-                                              webfront::browser::command("9002; touch x", "index.html");
-                                          });
-                                          requireThrows<std::invalid_argument>([&] {
-                                              webfront::browser::command("", "index.html");
-                                          });
+                                          requireThrows<std::invalid_argument>([&] { webfront::browser::command("9002; touch x", "index.html"); });
+                                          requireThrows<std::invalid_argument>([&] { webfront::browser::command("", "index.html"); });
                                       });
                                   });
                                   given("a WSL desktop launch with percent escapes and shell metacharacters", [&] {

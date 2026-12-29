@@ -34,18 +34,13 @@ const Scenario severalHandlers{"Several handlers subscribe to connected browsers
                                    given("two subscriptions", [&] {
                                        auto           subscribers = make_shared<Subscribers>();
                                        vector<string> calls;
-                                       auto           first  = subscribers->subscribe([&calls](FakeUI ui) {
-                                           calls.push_back("first " + to_string(ui.id));
-                                       });
-                                       auto           second = subscribers->subscribe([&calls](FakeUI ui) {
-                                           calls.push_back("second " + to_string(ui.id));
-                                       });
+                                       auto           first  = subscribers->subscribe([&calls](FakeUI ui) { calls.push_back("first " + to_string(ui.id)); });
+                                       auto           second = subscribers->subscribe([&calls](FakeUI ui) { calls.push_back("second " + to_string(ui.id)); });
 
                                        when("a browser connects", [&] {
                                            subscribers->notify(FakeUI{7});
-                                           then("every handler receives it, in subscription order", [&] {
-                                               require(calls == vector<string>{"first 7", "second 7"});
-                                           });
+                                           then("every handler receives it, in subscription order",
+                                                [&] { require(calls == vector<string>{"first 7", "second 7"}); });
                                        });
                                        when("the first subscription is reset", [&] {
                                            first.reset();
@@ -56,14 +51,10 @@ const Scenario severalHandlers{"Several handlers subscribe to connected browsers
                                            });
                                        });
                                        when("a subscription is destroyed", [&] {
-                                           optional<UISubscription> scoped{subscribers->subscribe([&calls](FakeUI) {
-                                               calls.push_back("scoped");
-                                           })};
+                                           optional<UISubscription> scoped{subscribers->subscribe([&calls](FakeUI) { calls.push_back("scoped"); })};
                                            scoped.reset();
                                            subscribers->notify(FakeUI{9});
-                                           then("its handler is no longer called", [&] {
-                                               require(calls == vector<string>{"first 9", "second 9"});
-                                           });
+                                           then("its handler is no longer called", [&] { require(calls == vector<string>{"first 9", "second 9"}); });
                                        });
                                    });
                                }};
@@ -72,9 +63,7 @@ const Scenario subscriptionsMove{"Subscriptions are move-only handles", [] {
                                      given("a subscription moved into another one", [&] {
                                          auto           subscribers = make_shared<Subscribers>();
                                          int            calls       = 0;
-                                         auto           original    = subscribers->subscribe([&calls](FakeUI) {
-                                             ++calls;
-                                         });
+                                         auto           original    = subscribers->subscribe([&calls](FakeUI) { ++calls; });
                                          UISubscription moved{std::move(original)};
 
                                          then("the handler stays subscribed and only the destination owns it", [&] {
@@ -85,9 +74,7 @@ const Scenario subscriptionsMove{"Subscriptions are move-only handles", [] {
                                          });
                                          when("a subscription is assigned over an active one", [&] {
                                              moved = subscribers->subscribe([](FakeUI) { });
-                                             then("the overwritten handler is unsubscribed", [&] {
-                                                 require(subscribers->size() == 1);
-                                             });
+                                             then("the overwritten handler is unsubscribed", [&] { require(subscribers->size() == 1); });
                                          });
                                      });
                                  }};
@@ -99,9 +86,7 @@ const Scenario subscriptionMay{"A subscription may outlive its application", [] 
                                        subscribers.reset();
 
                                        then("resetting it is harmless", [&] {
-                                           requireNothrow([&] {
-                                               subscription.reset();
-                                           });
+                                           requireNothrow([&] { subscription.reset(); });
                                            require(!subscription.active());
                                        });
                                    });
@@ -115,18 +100,15 @@ const Scenario handlersMay{"Handlers may change the subscriptions while being no
                                    UISubscription added;
                                    self = subscribers->subscribe([&](FakeUI) {
                                        calls.push_back("self");
-                                       added = subscribers->subscribe([&calls](FakeUI) {
-                                           calls.push_back("added");
-                                       });
+                                       added = subscribers->subscribe([&calls](FakeUI) { calls.push_back("added"); });
                                        self.reset();
                                    });
 
                                    when("two browsers connect", [&] {
                                        subscribers->notify(FakeUI{1});
                                        subscribers->notify(FakeUI{2});
-                                       then("the changes apply from the next browser, without deadlock", [&] {
-                                           require(calls == vector<string>{"self", "added"});
-                                       });
+                                       then("the changes apply from the next browser, without deadlock",
+                                            [&] { require(calls == vector<string>{"self", "added"}); });
                                    });
                                });
                            }};
@@ -140,9 +122,7 @@ const Scenario handlerMayOwn{"A handler may own another subscription to the same
 
                                      when("the outer subscription is reset", [&] {
                                          outer.reset();  // destroying the outer handler unsubscribes the inner one
-                                         then("both are unsubscribed, without deadlock", [&] {
-                                             require(subscribers->size() == 0);
-                                         });
+                                         then("both are unsubscribed, without deadlock", [&] { require(subscribers->size() == 0); });
                                      });
                                  });
                              }};

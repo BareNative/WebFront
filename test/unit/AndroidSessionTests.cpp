@@ -99,10 +99,8 @@ struct ApplicationDouble {
 
     std::shared_ptr<const DirectAccess> access() {
         return std::make_shared<const DirectAccess>(DirectAccess{
-            .connect = []() -> int {
-                throw std::runtime_error("no server behind this double");
-            },
-            .host = "app",
+            .connect = []() -> int { throw std::runtime_error("no server behind this double"); },
+            .host    = "app",
             .openBridge =
                 [this](DirectAccess::Send send, std::function<void()> stopped) {
                     auto opened     = std::make_shared<Opened>();
@@ -113,10 +111,7 @@ struct ApplicationDouble {
                                                     [opened](std::vector<std::byte> message) {
                                                         opened->received.emplace_back(reinterpret_cast<const char*>(message.data()), message.size());
                                                     },
-                                                .closed =
-                                                    [opened] {
-                                                        ++opened->closed;
-                                                    }};
+                                                .closed = [opened] { ++opened->closed; }};
                 }});
     }
 };
@@ -208,9 +203,8 @@ const Scenario androidSessionScript{"The script of the first document is bound t
                                                 requireEqual(first.portName().size(), std::size_t{34});
                                                 require(first.portName() != second.portName());
                                             });
-                                            then("the first page is on the engine's origin", [&] {
-                                                requireEqual(first.address(), std::string(engineOrigin) + "/index.html");
-                                            });
+                                            then("the first page is on the engine's origin",
+                                                 [&] { requireEqual(first.address(), std::string(engineOrigin) + "/index.html"); });
                                         });
                                     }};
 
@@ -337,9 +331,7 @@ const Scenario androidSessionResources{"The resources of the engine's origin com
                                                    };
                                                    return reply;
                                                });
-                                               std::thread                server([&app] {
-                                                   app.run();
-                                               });
+                                               std::thread                server([&app] { app.run(); });
                                                struct Stopped {
                                                    decltype(app)& application;
                                                    std::thread&   thread;
@@ -522,9 +514,7 @@ const Scenario androidSessionShutdown{
                 });
                 then("a send after the end fails at once", [&] {
                     std::optional<std::error_code> outcome;
-                    opened.send(bytesOf("late"), [&](std::error_code error) {
-                        outcome = error;
-                    });
+                    opened.send(bytesOf("late"), [&](std::error_code error) { outcome = error; });
                     host->run();
                     require(outcome.has_value());
                     require(static_cast<bool>(*outcome));

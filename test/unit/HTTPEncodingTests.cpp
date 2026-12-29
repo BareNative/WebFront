@@ -62,9 +62,7 @@ struct AssetServerNet : Net {
     static inline std::condition_variable sent;
     static std::string                    waitForResponse() {
         std::unique_lock lock(mutex);
-        sent.wait(lock, [] {
-            return !statusLine.empty();
-        });
+        sent.wait(lock, [] { return !statusLine.empty(); });
         return statusLine;
     }
 
@@ -121,9 +119,8 @@ const Scenario hTTPDecodes{"HTTP decodes gzip when the stored encoding is unavai
                                            require(response.getHeaderValue("Content-Length") == "23768");
                                            require(response.getHeaderValue("Vary") == "Accept-Encoding");
                                        });
-                                       then("the resource keeps its JavaScript MIME type", [&] {
-                                           require(response.getHeaderValue("Content-Type") == "application/javascript");
-                                       });
+                                       then("the resource keeps its JavaScript MIME type",
+                                            [&] { require(response.getHeaderValue("Content-Type") == "application/javascript"); });
                                    });
                                }
                            }};
@@ -155,15 +152,12 @@ const Scenario hTTPConsiders{"HTTP considers explicit encoding preferences acros
                                  given("multiple Accept-Encoding fields", [&] {
                                      request.headers.emplace_back("Accept-Encoding", "br");
                                      request.headers.emplace_back("accept-encoding", "gzip;q=0.5");
-                                     then("all fields participate in negotiation", [&] {
-                                         require(handler.handleRequest(request).getHeaderValue("Content-Encoding") == "gzip");
-                                     });
+                                     then("all fields participate in negotiation",
+                                          [&] { require(handler.handleRequest(request).getHeaderValue("Content-Encoding") == "gzip"); });
                                  });
                                  given("an explicit identity preference overrides the wildcard exclusion", [&] {
                                      request.headers.emplace_back("Accept-Encoding", "gzip;q=0, *;q=0, identity;q=0.5");
-                                     then("the server can serve identity", [&] {
-                                         require(handler.handleRequest(request).statusCode == Response::ok);
-                                     });
+                                     then("the server can serve identity", [&] { require(handler.handleRequest(request).statusCode == Response::ok); });
                                  });
                              }};
 
@@ -173,9 +167,8 @@ const Scenario hTTPRejectsUnavailable{"HTTP rejects unavailable representations"
                                           for (const auto header : {"gzip;q=0, identity;q=0", "*;q=0"}) {
                                               given("Accept-Encoding: ", header, [&] {
                                                   request.headers.emplace_back("Accept-Encoding", header);
-                                                  then("the server responds with 406", [&] {
-                                                      require(handler.handleRequest(request).statusCode == Response::notAcceptable);
-                                                  });
+                                                  then("the server responds with 406",
+                                                       [&] { require(handler.handleRequest(request).statusCode == Response::notAcceptable); });
                                               });
                                           }
                                           given("an unavailable custom content coding", [&] {
@@ -245,16 +238,13 @@ const Scenario hTTPGzipFallback{"HTTP gzip fallback respects the configured deco
                                     });
                                     given("a client accepting the stored gzip representation", [&] {
                                         request.headers.emplace_back("Accept-Encoding", "gzip");
-                                        then("pass-through is independent of the decoded byte budget", [&] {
-                                            require(handler.handleRequest(request).statusCode == Response::ok);
-                                        });
+                                        then("pass-through is independent of the decoded byte budget",
+                                             [&] { require(handler.handleRequest(request).statusCode == Response::ok); });
                                     });
                                     given("a budget exactly matching the decoded size", [&] {
                                         using Exact = CustomBuffersPolicy<8192, 8192, 32768, defaultMaxMessageSize, 23768>;
                                         RequestHandler<Net, EncodedAssetFS, Exact> exact{"."};
-                                        then("the identity response is allowed", [&] {
-                                            require(exact.handleRequest(request).content.size() == 23768);
-                                        });
+                                        then("the identity response is allowed", [&] { require(exact.handleRequest(request).content.size() == 23768); });
                                     });
                                 }};
 
@@ -271,9 +261,8 @@ const Scenario hTTPServer{"HTTP Server forwards the application policy to gzip f
                               using Limited = CustomBuffersPolicy<8192, 8192, 32768, defaultMaxMessageSize, 23767>;
                               given("an application policy below the requested asset size", [&] {
                                   Server<AssetServerNet, EncodedAssetFS, Limited> server("127.0.0.1", "0");
-                                  then("the connection receives the bounded fallback error", [&] {
-                                      require(AssetServerNet::waitForResponse() == "HTTP/1.1 500 Internal Server Error\r\n");
-                                  });
+                                  then("the connection receives the bounded fallback error",
+                                       [&] { require(AssetServerNet::waitForResponse() == "HTTP/1.1 500 Internal Server Error\r\n"); });
                               });
                           }};
 
@@ -374,9 +363,8 @@ const Scenario hTTPCache{"HTTP cache ownership and policy remain local to the ap
                                  require(handler.fallbackCacheStatistics().decodes == 2);
                                  require(handler.fallbackCacheStatistics().retainedBytes == 0);
                              });
-                             then("legacy policies retain the default cache budget", [&] {
-                                 require(maxDecodedAssetCacheSize<LegacyPolicy>() == defaultMaxDecodedAssetCacheSize);
-                             });
+                             then("legacy policies retain the default cache budget",
+                                  [&] { require(maxDecodedAssetCacheSize<LegacyPolicy>() == defaultMaxDecodedAssetCacheSize); });
                              given("two independent handlers", [&] {
                                  RequestHandler<Net, EncodedAssetFS> first{"."}, second{"."};
                                  require(first.handleRequest(request).statusCode == Response::ok);
@@ -397,9 +385,7 @@ const Scenario hTTPServerDrains{"HTTP server drains and destroys a populated fal
                                                 server.stop();
                                                 server.drain();
                                             }
-                                            then("shutdown completes with no cache work outstanding", [&] {
-                                                require(AssetServerNet::accepts >= 1);
-                                            });
+                                            then("shutdown completes with no cache work outstanding", [&] { require(AssetServerNet::accepts >= 1); });
                                         }
                                     });
                                 }};

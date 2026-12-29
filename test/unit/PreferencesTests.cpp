@@ -269,9 +269,7 @@ const Scenario preferencesTold{"every change of the preferences is told to who s
                                              == Lines{"2 language=ar", "language seen, direction rtl", "3 direction=rtl", "direction seen, direction rtl"});
                                    });
                                    then("a handler that throws keeps neither the change nor the others from being told", [&] {
-                                       const auto throwing = store.subscribe([](const PreferenceChange&) {
-                                           throw std::runtime_error("handler");
-                                       });
+                                       const auto throwing = store.subscribe([](const PreferenceChange&) { throw std::runtime_error("handler"); });
                                        const auto last     = store.subscribe(record);
                                        check(store.set("theme", "1").has_value());
                                        check(told == Lines{"2 theme=1", "2 theme=1"});

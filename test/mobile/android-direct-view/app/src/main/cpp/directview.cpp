@@ -39,27 +39,13 @@ std::string textOf(JNIEnv* env, jstring text) {
 void start(JNIEnv* env, jobject view, const std::string& root) {
     application = std::make_unique<App>(webfront::WebFrontConfig{.port = "0", .documentRoot = root, .directView = true, .listen = false});
     auto& app   = *application;
-    app.cppFunction("twice", [](int value) {
-        return 2 * value;
-    });
-    app.cppFunction("echoBytes", [](std::vector<std::uint8_t> bytes) {
-        return bytes;
-    });
-    app.cppFunction("echoText", [](std::string text) {
-        return text;
-    });
-    app.cppFunction("fails", []() -> int {
-        throw std::runtime_error("a callback that throws");
-    });
-    app.cppFunction("isEmbedded", [](App::UI ui) {
-        return ui.isEmbeddedView();
-    });
-    app.cppFunction("poke", [](App::UI ui) {
-        ui.jsFunction("cppSaid")(std::string{"from C++"});
-    });
-    app.cppFunction("report", [](std::string text) {
-        std::ofstream(resultFile) << text;
-    });
+    app.cppFunction("twice", [](int value) { return 2 * value; });
+    app.cppFunction("echoBytes", [](std::vector<std::uint8_t> bytes) { return bytes; });
+    app.cppFunction("echoText", [](std::string text) { return text; });
+    app.cppFunction("fails", []() -> int { throw std::runtime_error("a callback that throws"); });
+    app.cppFunction("isEmbedded", [](App::UI ui) { return ui.isEmbeddedView(); });
+    app.cppFunction("poke", [](App::UI ui) { ui.jsFunction("cppSaid")(std::string{"from C++"}); });
+    app.cppFunction("report", [](std::string text) { std::ofstream(resultFile) << text; });
     static const auto reportRoute = app.addRoute("/report/", [](const webfront::http::RouteRequest& request) {
         std::ofstream(resultFile) << webfront::uri::decode(request.query, false);
         return webfront::http::RouteReply{};

@@ -48,12 +48,9 @@ const std::vector<int>& sharedValues() {
 
 const Scenario watchTexts{"The texts of a watch are bounded and made visible (ADR-027, sections 3 and 4)", {"inspector"}, [] {
                               given("texts of the application", [&] {
-                                  then("control characters become their visible pictures", [&] {
-                                      requireEqual(inspect::boundedText("a\nb\x7f"), std::string{"a␊b␡"});
-                                  });
-                                  then("a short text is kept whole", [&] {
-                                      requireEqual(inspect::boundedText("grid"), std::string{"grid"});
-                                  });
+                                  then("control characters become their visible pictures",
+                                       [&] { requireEqual(inspect::boundedText("a\nb\x7f"), std::string{"a␊b␡"}); });
+                                  then("a short text is kept whole", [&] { requireEqual(inspect::boundedText("grid"), std::string{"grid"}); });
                                   then("a long text is cut on a character boundary and ends with an ellipsis", [&] {
                                       const std::string long_(255, 'x');
                                       const auto        cut = inspect::boundedText(long_ + "\xC3\xA9\xC3\xA9");  // the é crosses 256 bytes
@@ -66,9 +63,8 @@ const Scenario watchTexts{"The texts of a watch are bounded and made visible (AD
                                       requireEqual(inspect::boundedText("\xC3\xA9t\xC3\xA9", 2), std::string{"\xC3\xA9"});
                                       requireEqual(inspect::boundedText("abc", 0), std::string{});
                                   });
-                                  then("an unbounded limit keeps the whole text", [&] {
-                                      requireEqual(inspect::boundedText("abcdef", std::string_view::npos), std::string{"abcdef"});
-                                  });
+                                  then("an unbounded limit keeps the whole text",
+                                       [&] { requireEqual(inspect::boundedText("abcdef", std::string_view::npos), std::string{"abcdef"}); });
                                   then("a long location keeps the end of the path", [&] {
                                       const auto text = inspect::locationText(std::source_location::current());
                                       require(text.size() <= inspect::maxTextBytes);
@@ -103,15 +99,11 @@ const Scenario watchKinds{"The kind of a watch's root follows the order of ADR-0
                                   requireEqual(inspect::kindOf<Unprintable>(), std::string_view{"opaque"});
                               });
                               then("a source's object and whether it writes come from its form", [&] {
-                                  int  value     = 0;
-                                  auto reader    = [](inspect::Visit<const int>) { };
-                                  auto writer    = [](inspect::Visit<std::vector<int>>) { };
-                                  auto reference = [&value]() -> int& {
-                                      return value;
-                                  };
-                                  auto copy = [] {
-                                      return std::string{};
-                                  };
+                                  int  value        = 0;
+                                  auto reader       = [](inspect::Visit<const int>) { };
+                                  auto writer       = [](inspect::Visit<std::vector<int>>) { };
+                                  auto reference    = [&value]() -> int& { return value; };
+                                  auto copy         = [] { return std::string{}; };
                                   using ReaderShape = inspect::SourceShape<decltype(reader)>;
                                   static_assert(std::is_same_v<ReaderShape::Object, const int> && !ReaderShape::writable);
                                   static_assert(inspect::SourceShape<decltype(writer)>::writable);
@@ -227,9 +219,7 @@ const Scenario watchPages{
                 requireEqual(namesOf(next), std::vector<std::string>{"c", "d"});
             });
             then("a budget that cannot hold the next watch is refused, not answered as the end of the list", [&] {
-                checkThrows<std::length_error>([&] {
-                    static_cast<void>(registry.page(revision, 0, 200, inspect::responseHeaderBytes + 10));
-                });
+                checkThrows<std::length_error>([&] { static_cast<void>(registry.page(revision, 0, 200, inspect::responseHeaderBytes + 10)); });
                 // Only the revision is asked for: no descriptor has to fit.
                 require(std::get<0>(registry.page(revision, 0, 0, 0)).empty());
             });
@@ -244,29 +234,23 @@ const Scenario watchPages{
                 requireEqual(namesOf(rest), std::vector<std::string>{"w1000"});
                 requireEqual(std::get<1>(rest), 0.0);
                 for (const double bad : {-1.0, 0.5, 1e300})
-                    checkThrows<std::invalid_argument>([&] {
-                        static_cast<void>(registry.page(bad, 0, 0, 32768));
-                    });
-                checkThrows<std::invalid_argument>([&] {
-                    static_cast<void>(registry.page(revision, 0, 2.5, 32768));
-                });
+                    checkThrows<std::invalid_argument>([&] { static_cast<void>(registry.page(bad, 0, 0, 32768)); });
+                checkThrows<std::invalid_argument>([&] { static_cast<void>(registry.page(revision, 0, 2.5, 32768)); });
             });
         });
         given("a watch whose texts are at their bounds", [&] {
             WatchRegistry registry;
             static_cast<void>(registry.add(std::string(inspect::maxTextBytes, 'n'), "formatted", std::string(inspect::maxTextBytes, 'l'), true, nullptr));
-            then("a page of it fits the smallest budget", [&] {
-                requireEqual(std::get<0>(registry.page(0, 0, 1, inspect::minPageBytes)).size(), std::size_t{1});
-            });
+            then("a page of it fits the smallest budget",
+                 [&] { requireEqual(std::get<0>(registry.page(0, 0, 1, inspect::minPageBytes)).size(), std::size_t{1}); });
             then("a longer location is bounded when it is registered, and a longer kind refused", [&] {
                 WatchRegistry bounded;
                 static_cast<void>(bounded.add("long", "formatted", std::string(4096, 'l'), false, nullptr));
                 const auto page = bounded.page(0, 0, 200, inspect::minPageBytes);
                 requireEqual(std::get<0>(page).size(), std::size_t{1});
                 require(std::get<3>(std::get<0>(page)[0]).size() <= inspect::maxTextBytes);
-                checkThrows<std::invalid_argument>([&] {
-                    static_cast<void>(bounded.add("kind", std::string(inspect::maxKindBytes + 1, 'k'), "app.cpp:1", false, nullptr));
-                });
+                checkThrows<std::invalid_argument>(
+                    [&] { static_cast<void>(bounded.add("kind", std::string(inspect::maxKindBytes + 1, 'k'), "app.cpp:1", false, nullptr)); });
             });
         });
         given("watches whose names hold control characters", [&] {
@@ -286,11 +270,8 @@ const Scenario watchPages{
                 require(names[2].size() <= inspect::maxTextBytes);
                 require(names[2].ends_with("\xE2\x80\xA6"));
             });
-            then("a second watch of the same name is still refused", [&] {
-                checkThrows<std::invalid_argument>([&] {
-                    static_cast<void>(addWatch(registry, "line\none"));
-                });
-            });
+            then("a second watch of the same name is still refused",
+                 [&] { checkThrows<std::invalid_argument>([&] { static_cast<void>(addWatch(registry, "line\none")); }); });
         });
     }};
 
@@ -384,18 +365,15 @@ const Scenario watchHandles{
                                      registry->add("first", "integer", "app.cpp:1", false, std::make_shared<Reassigning>(*registry, *handle, registry))};
             when("the handle is destroyed", [&] {
                 delete owned.release();
-                then("the handle takes no new watch, and the one the source registered is removed with its temporary", [&] {
-                    requireEqual(registry->size(), std::size_t{0});
-                });
+                then("the handle takes no new watch, and the one the source registered is removed with its temporary",
+                     [&] { requireEqual(registry->size(), std::size_t{0}); });
             });
         });
         given("an application outside the developer environment", [&] {
             BasicWF<NetProvider, fs::DefaultFS> app{WebFrontConfig{.port = "0"}};
             int                                 value = 0;
             then("watch() registers nothing and returns an empty handle", [&] {
-                auto handle = app.watch("value", [&value]() -> const int& {
-                    return value;
-                });
+                auto handle = app.watch("value", [&value]() -> const int& { return value; });
                 require(!handle);
                 require(!app.watch("byName", sharedValues));  // a function given by name
                 requireEqual(handle.id(), std::uint64_t{0});
@@ -404,25 +382,13 @@ const Scenario watchHandles{
                 struct State {
                     std::vector<int> values;
                 };
-                auto       state     = std::make_shared<State>();
-                const auto reference = [&value]() -> int& {
-                    return value;
-                };
-                const auto visitor = [&value](inspect::Visit<int> visit) {
-                    visit(value);
-                };
-                const auto mutator = [](int& target, std::string_view, std::string_view text) {
-                    target = static_cast<int>(text.size());
-                };
-                const auto owned = [](State& kept, inspect::Visit<std::vector<int>> visit) {
-                    visit(kept.values);
-                };
-                const auto ownedReference = [](State& kept) -> std::vector<int>& {
-                    return kept.values;
-                };
-                const auto ownedMutator = [](std::vector<int>& target, std::string_view, std::string_view) {
-                    target.clear();
-                };
+                auto       state          = std::make_shared<State>();
+                const auto reference      = [&value]() -> int& { return value; };
+                const auto visitor        = [&value](inspect::Visit<int> visit) { visit(value); };
+                const auto mutator        = [](int& target, std::string_view, std::string_view text) { target = static_cast<int>(text.size()); };
+                const auto owned          = [](State& kept, inspect::Visit<std::vector<int>> visit) { visit(kept.values); };
+                const auto ownedReference = [](State& kept) -> std::vector<int>& { return kept.values; };
+                const auto ownedMutator   = [](std::vector<int>& target, std::string_view, std::string_view) { target.clear(); };
                 require(!app.watch("executor", reference, app.uiExecutor()));
                 require(!app.watch("mutator", visitor, mutator));
                 require(!app.watch("both", reference, app.uiExecutor(), mutator));
@@ -432,36 +398,19 @@ const Scenario watchHandles{
                 require(!app.watch("owned both", state, ownedReference, app.uiExecutor(), ownedMutator));
                 // A source of an ordinary form is accepted with a state it keeps alive.
                 require(!app.watch("owned plain", state, visitor));
-                checkThrows<std::invalid_argument>([&] {
-                    static_cast<void>(app.watch("no state", std::shared_ptr<State>{}, owned));
-                });
+                checkThrows<std::invalid_argument>([&] { static_cast<void>(app.watch("no state", std::shared_ptr<State>{}, owned)); });
                 static_assert(inspect::OwnedSourceShape<std::decay_t<decltype(owned)>, State>::writable);
                 static_assert(!inspect::OwnedSourceShape<std::decay_t<decltype(ownedReference)>, State>::visitor);
                 static_assert(inspect::WatchExecutor<frontend::UIExecutor> && !inspect::WatchExecutor<int>);
                 static_assert(inspect::WatchMutator<decltype(mutator), int> && !inspect::WatchMutator<decltype(mutator), const int>);
             });
-            then("an invalid name is refused all the same", [&] {
-                checkThrows<std::invalid_argument>([&] {
-                    static_cast<void>(app.watch("", [&value]() -> const int& {
-                        return value;
-                    }));
-                });
-            });
+            then("an invalid name is refused all the same",
+                 [&] { checkThrows<std::invalid_argument>([&] { static_cast<void>(app.watch("", [&value]() -> const int& { return value; })); }); });
             then("cppFunction refuses the names reserved to the inspectors", [&] {
-                checkThrows<std::invalid_argument>([&] {
-                    app.cppFunction("webfront.inspector.containers", [] {
-                        return true;
-                    });
-                });
-                checkThrows<std::invalid_argument>([&] {
-                    app.cppFunction<bool>("webfront.inspector.watches", [] {
-                        return true;
-                    });
-                });
+                checkThrows<std::invalid_argument>([&] { app.cppFunction("webfront.inspector.containers", [] { return true; }); });
+                checkThrows<std::invalid_argument>([&] { app.cppFunction<bool>("webfront.inspector.watches", [] { return true; }); });
                 require(!app.hasCppFunction("webfront.inspector.containers"));
-                require(app.cppFunction("webfront.inspectorish", [] {
-                    return true;
-                }));
+                require(app.cppFunction("webfront.inspectorish", [] { return true; }));
             });
         });
     }};

@@ -68,23 +68,15 @@ const Scenario earlierBrowser{"An earlier browser cannot claim the launched auto
                                   require(earlier.scripts->size() == 1);
                                   require(earlier.scripts->front().find(token) == std::string::npos);
                                   require(earlier.scripts->front().find("importKey") == std::string::npos);
-                                  requireThrows([&] {
-                                      app.claim(earlier, std::string(64, '0'));
-                                  });
+                                  requireThrows([&] { app.claim(earlier, std::string(64, '0')); });
                                   app.closed(earlier);
                                   require(!session->isClosed());
                                   app.started(launched);
-                                  requireNothrow([&] {
-                                      app.claim(launched, token);
-                                  });
+                                  requireNothrow([&] { app.claim(launched, token); });
                                   require(launched.scripts->size() == 2);
                                   require(launched.scripts->back().find("importKey") != std::string::npos);
-                                  requireThrows([&] {
-                                      app.claim(earlier, token);
-                                  });
-                                  requireThrows([&] {
-                                      app.claim(launched, token);
-                                  });
+                                  requireThrows([&] { app.claim(earlier, token); });
+                                  requireThrows([&] { app.claim(launched, token); });
                                   app.closed(earlier);
                                   require(!session->isClosed());
                                   app.closed(launched);
@@ -98,49 +90,31 @@ Object         query(const Session& session, std::string id) {
 }
 }  // namespace
 
-const Scenario pageCallback{"Page callback authentication matches RFC 4231 and refuses wire replay or forgery", [] {
-                                using namespace webfront::automation::authentication;
-                                require(hmac(std::string(20, '\x0b'), "Hi There") == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
-                                require(hmac("Jefe", "what do ya want for nothing?") == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
-                                require(hmac(std::string(131, static_cast<char>(0xaa)), "Test Using Larger Than Block-Size Key - Hash Key First")
-                                        == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
-                                const std::string  key(64, 'a');
-                                PageAuthentication auth{key};
-                                const auto         captured = hmac(key, payload("1", "poll", {"latest output é😀"}));
-                                requireThrows([&] {
-                                    auth.authorize("1", captured, "failed", {"forged by a frame"});
-                                });
-                                requireThrows([&] {
-                                    auth.authorize("1", captured, "poll", {"tampered output"});
-                                });
-                                requireNothrow([&] {
-                                    auth.authorize("1", captured, "poll", {"latest output é😀"});
-                                });
-                                requireThrows([&] {
-                                    auth.authorize("1", captured, "poll", {"latest output é😀"});
-                                });
-                                const auto completed = hmac(key, payload("2", "complete", {"run-1", R"({"exitCode":0})"}));
-                                requireThrows([&] {
-                                    auth.authorize("2", completed, "complete", {"run-2", R"({"exitCode":0})"});
-                                });
-                                requireNothrow([&] {
-                                    auth.authorize("2", completed, "complete", {"run-1", R"({"exitCode":0})"});
-                                });
-                                requireThrows([&] {
-                                    auth.authorize("3", captured, "poll", {"latest output é😀"});
-                                });
-                                requireNothrow([&] {
-                                    auth.authorize("5", hmac(key, payload("5", "poll", {"after dropped messages"})), "poll", {"after dropped messages"});
-                                });
-                                requireThrows([&] {
-                                    auth.authorize("4", hmac(key, payload("4", "poll", {"late"})), "poll", {"late"});
-                                });
-                                requireNothrow([&] {
-                                    auth.authorize("8", hmac(key, payload("8", "failed", {"transport failure"})), "failed", {"transport failure"});
-                                });
-                                require(hmac(key, payload("3", "complete", {"a", "bc"})) != hmac(key, payload("3", "complete", {"ab", "c"})));
-                                require(hmac(key, payload("3", "reply:poll", {"null"})) != hmac(key, payload("3", "poll", {"null"})));
-                            }};
+const Scenario pageCallback{
+    "Page callback authentication matches RFC 4231 and refuses wire replay or forgery",
+    [] {
+        using namespace webfront::automation::authentication;
+        require(hmac(std::string(20, '\x0b'), "Hi There") == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+        require(hmac("Jefe", "what do ya want for nothing?") == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+        require(hmac(std::string(131, static_cast<char>(0xaa)), "Test Using Larger Than Block-Size Key - Hash Key First")
+                == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
+        const std::string  key(64, 'a');
+        PageAuthentication auth{key};
+        const auto         captured = hmac(key, payload("1", "poll", {"latest output é😀"}));
+        requireThrows([&] { auth.authorize("1", captured, "failed", {"forged by a frame"}); });
+        requireThrows([&] { auth.authorize("1", captured, "poll", {"tampered output"}); });
+        requireNothrow([&] { auth.authorize("1", captured, "poll", {"latest output é😀"}); });
+        requireThrows([&] { auth.authorize("1", captured, "poll", {"latest output é😀"}); });
+        const auto completed = hmac(key, payload("2", "complete", {"run-1", R"({"exitCode":0})"}));
+        requireThrows([&] { auth.authorize("2", completed, "complete", {"run-2", R"({"exitCode":0})"}); });
+        requireNothrow([&] { auth.authorize("2", completed, "complete", {"run-1", R"({"exitCode":0})"}); });
+        requireThrows([&] { auth.authorize("3", captured, "poll", {"latest output é😀"}); });
+        requireNothrow([&] { auth.authorize("5", hmac(key, payload("5", "poll", {"after dropped messages"})), "poll", {"after dropped messages"}); });
+        requireThrows([&] { auth.authorize("4", hmac(key, payload("4", "poll", {"late"})), "poll", {"late"}); });
+        requireNothrow([&] { auth.authorize("8", hmac(key, payload("8", "failed", {"transport failure"})), "failed", {"transport failure"}); });
+        require(hmac(key, payload("3", "complete", {"a", "bc"})) != hmac(key, payload("3", "complete", {"ab", "c"})));
+        require(hmac(key, payload("3", "reply:poll", {"null"})) != hmac(key, payload("3", "poll", {"null"})));
+    }};
 
 const Scenario automationAuthorization{
     "Automation authorization stays native and binds requests to a project session",
@@ -152,19 +126,13 @@ const Scenario automationAuthorization{
         Session other{
             {directory.path(), {"build"}}
         };
-        requireThrows([&] {
-            session.start(command(session, "build"));
-        });
+        requireThrows([&] { session.start(command(session, "build")); });
         session.poll();
         given("a ready session and an authorized operation", [&] {
             const auto id = Object(session.start(command(session, "build", R"({"entry":"main"})"))).string("runId");
             require(Object(session.poll()).string("operation") == "build");
-            requireThrows([&] {
-                session.start(command(session, "test"));
-            });
-            requireThrows([&] {
-                session.complete("wrong", R"({"exitCode":0,"output":"","report":null})");
-            });
+            requireThrows([&] { session.start(command(session, "test")); });
+            requireThrows([&] { session.complete("wrong", R"({"exitCode":0,"output":"","report":null})"); });
             session.complete(id, R"({"exitCode":1,"output":"build error","diagnostics":[{"file":"main.ts","line":2,"text":"failure"}],"report":null})");
             const Object result{session.result(query(session, id))};
             require(result.string("state") == "failed");
@@ -172,36 +140,20 @@ const Scenario automationAuthorization{
         });
         given("the accessibility tree, under the inspection grant", [&] {
             require(session.versionedOperations().empty());  // an inspect grant stays usable with an older environment
-            requireThrows([&] {
-                other.start(command(other, "accessibility"));
-            });
-            requireThrows([&] {
-                session.start(command(session, "accessibility", R"({"entry":"main"})"));
-            });
+            requireThrows([&] { other.start(command(other, "accessibility")); });
+            requireThrows([&] { session.start(command(session, "accessibility", R"({"entry":"main"})")); });
             const auto id = Object(session.start(command(session, "accessibility"))).string("runId");
             require(Object(session.poll()).string("operation") == "accessibility");
             session.complete(id, R"({"exitCode":0,"output":"","report":null,"data":{"nodes":[]}})");
         });
         given("operations and arguments outside the native grant", [&] {
             for (const auto operation : {"run", "exec", "install", "restore", "shell", "eval", "preview", "fill"})
-                requireThrows([&] {
-                    session.start(command(session, operation));
-                });
-            requireThrows([&] {
-                session.start(command(other, "build"));
-            });
-            requireThrows([&] {
-                session.start(command(session, "build", R"({"entry":"../escape"})"));
-            });
-            requireThrows([&] {
-                session.start(command(session, "build", R"({"entry":"--help"})"));
-            });
-            requireThrows([&] {
-                session.start(command(session, "build", R"({"allow":["exec"]})"));
-            });
-            requireThrows([&] {
-                session.start(command(session, "test", R"({"pattern":"--timeout"})"));
-            });
+                requireThrows([&] { session.start(command(session, operation)); });
+            requireThrows([&] { session.start(command(other, "build")); });
+            requireThrows([&] { session.start(command(session, "build", R"({"entry":"../escape"})")); });
+            requireThrows([&] { session.start(command(session, "build", R"({"entry":"--help"})")); });
+            requireThrows([&] { session.start(command(session, "build", R"({"allow":["exec"]})")); });
+            requireThrows([&] { session.start(command(session, "test", R"({"pattern":"--timeout"})")); });
             require(Object(session.describe()).raw("audit").find("denied") != std::string::npos);
         });
     }};
@@ -231,9 +183,7 @@ const Scenario automationEntries{"Automation entries accept manifest labels whil
                                              const auto arguments = objectJson({
                                                  {"entry", webfront::json::quote(entry)}
                                              });
-                                             requireThrows([&] {
-                                                 session.start(command(session, "build", arguments));
-                                             });
+                                             requireThrows([&] { session.start(command(session, "build", arguments)); });
                                          }
                                      });
                                  }};
@@ -277,42 +227,18 @@ const Scenario projectSetup{"Project setup operations need their own grants and 
                                     accepted("embed", R"({"entry":"ui/main.tsx","output":"generated/LifeUI.hpp"})");
                                 });
                                 given("options, escapes and incomplete requests", [&] {
-                                    requireThrows([&] {
-                                        session.start(command(session, "create", "{}"));
-                                    });
-                                    requireThrows([&] {
-                                        session.start(command(session, "create", R"({"starter":"--help"})"));
-                                    });
-                                    requireThrows([&] {
-                                        session.start(command(session, "create", R"({"starter":"life","directory":"../escape"})"));
-                                    });
-                                    requireThrows([&] {
-                                        session.start(command(session, "create", R"({"starter":"life","directory":"/absolute"})"));
-                                    });
-                                    requireThrows([&] {
-                                        session.start(command(session, "install", R"({"package":"--update"})"));
-                                    });
-                                    requireThrows([&] {
-                                        session.start(command(session, "install", R"({"package":"a b"})"));
-                                    });
-                                    requireThrows([&] {
-                                        session.start(command(session, "init", R"({"name":"-x"})"));
-                                    });
-                                    requireThrows([&] {
-                                        session.start(command(session, "restore", R"({"offline":"true"})"));
-                                    });
-                                    requireThrows([&] {
-                                        session.start(command(session, "embed", "{}"));
-                                    });
-                                    requireThrows([&] {
-                                        session.start(command(session, "embed", R"({"entry":"ui/main.tsx"})"));
-                                    });
-                                    requireThrows([&] {
-                                        session.start(command(session, "embed", R"({"provider":"LifeUI","output":"a.hpp"})"));
-                                    });
-                                    requireThrows([&] {
-                                        session.start(command(session, "embed", R"({"entry":"ui/main.tsx","output":"../a.hpp"})"));
-                                    });
+                                    requireThrows([&] { session.start(command(session, "create", "{}")); });
+                                    requireThrows([&] { session.start(command(session, "create", R"({"starter":"--help"})")); });
+                                    requireThrows([&] { session.start(command(session, "create", R"({"starter":"life","directory":"../escape"})")); });
+                                    requireThrows([&] { session.start(command(session, "create", R"({"starter":"life","directory":"/absolute"})")); });
+                                    requireThrows([&] { session.start(command(session, "install", R"({"package":"--update"})")); });
+                                    requireThrows([&] { session.start(command(session, "install", R"({"package":"a b"})")); });
+                                    requireThrows([&] { session.start(command(session, "init", R"({"name":"-x"})")); });
+                                    requireThrows([&] { session.start(command(session, "restore", R"({"offline":"true"})")); });
+                                    requireThrows([&] { session.start(command(session, "embed", "{}")); });
+                                    requireThrows([&] { session.start(command(session, "embed", R"({"entry":"ui/main.tsx"})")); });
+                                    requireThrows([&] { session.start(command(session, "embed", R"({"provider":"LifeUI","output":"a.hpp"})")); });
+                                    requireThrows([&] { session.start(command(session, "embed", R"({"entry":"ui/main.tsx","output":"../a.hpp"})")); });
                                 });
                             }};
 
@@ -378,9 +304,7 @@ const Scenario automationCancellation{"Automation cancellation and native deadli
                                               session.cancel(query(session, id));
                                               require(session.poll() == "null");
                                               require(Object(session.result(query(session, id))).string("state") == "cancelled");
-                                              requireNothrow([&] {
-                                                  session.start(command(session, "build"));
-                                              });
+                                              requireNothrow([&] { session.start(command(session, "build")); });
                                           });
                                           given("cancellation after dispatch", [&] {
                                               session.poll();
@@ -401,12 +325,8 @@ const Scenario automationCancellation{"Automation cancellation and native deadli
                                               requireEqual(session.revokedBy(), std::string{Session::operationDeadline});
                                               requireEqual(Object(session.describe()).string("failure"),
                                                            std::string{"Native operation deadline exceeded; session revoked"});
-                                              requireThrows([&] {
-                                                  session.complete(id, R"({"exitCode":0,"output":"","report":null})");
-                                              });
-                                              requireThrows([&] {
-                                                  session.start(command(session, "build"));
-                                              });
+                                              requireThrows([&] { session.complete(id, R"({"exitCode":0,"output":"","report":null})"); });
+                                              requireThrows([&] { session.start(command(session, "build")); });
                                           });
                                       }};
 
@@ -431,9 +351,7 @@ const Scenario automationStartup{"Automation startup expiry respects readiness a
                                          require(session.isClosed());
                                          requireEqual(session.revokedBy(), std::string{Session::startupDeadline});
                                          requireEqual(Object(session.describe()).string("revocation"), std::string{Session::startupDeadline});
-                                         requireThrows([&] {
-                                             session.start(command(session, "build"));
-                                         });
+                                         requireThrows([&] { session.start(command(session, "build")); });
                                          require(!session.expireStartup(deadline, deadline));
                                      });
                                  }};
@@ -480,26 +398,18 @@ const Scenario automationAudit{"Automation audit retains authorization decisions
                                    Session                            session{
                                        {directory.path(), {"build"}}
                                    };
-                                   requireThrows([&] {
-                                       session.start(command(session, "build"));
-                                   });
+                                   requireThrows([&] { session.start(command(session, "build")); });
                                    require(Object(session.describe()).raw("audit") == "[]");
                                    session.poll();
-                                   requireThrows([&] {
-                                       session.start(command(session, "test"));
-                                   });
+                                   requireThrows([&] { session.start(command(session, "test")); });
                                    const auto denied = Object(session.describe()).raw("audit");
                                    require(denied.find("\"operation\":\"test\"") != std::string::npos);
                                    const auto id    = Object(session.start(command(session, "build"))).string("runId");
                                    const auto audit = Object(session.describe()).raw("audit");
                                    require(audit.find(id) != std::string::npos);
                                    for (int i = 0; i < 100; ++i) {
-                                       requireThrows([&] {
-                                           session.start(command(session, "build"));
-                                       });
-                                       requireThrows([&] {
-                                           session.start(command(session, "build", R"({"entry":"../escape"})"));
-                                       });
+                                       requireThrows([&] { session.start(command(session, "build")); });
+                                       requireThrows([&] { session.start(command(session, "build", R"({"entry":"../escape"})")); });
                                    }
                                    require(Object(session.describe()).raw("audit") == audit);
                                    session.poll();
@@ -508,24 +418,12 @@ const Scenario automationAudit{"Automation audit retains authorization decisions
                                }};
 
 const Scenario automationJSON{"Automation JSON rejects duplicate keys, non-UTF8 and deeply nested or oversized input", [] {
-                                  requireThrows([&] {
-                                      Object(R"({"operation":"build","operation":"exec"})");
-                                  });
-                                  requireThrows([&] {
-                                      Object(std::string(60001, ' '));
-                                  });
-                                  requireThrows([&] {
-                                      Object(std::string("{\"x\":\"") + std::string("\xC0\xAF", 2) + "\"}");
-                                  });
-                                  requireThrows([&] {
-                                      Object(std::string("{\"x\":") + std::string(33, '[') + "0" + std::string(33, ']') + "}");
-                                  });
-                                  requireNothrow([&] {
-                                      Object(R"({"x":"é😀","nested":[{"number":-1.25e+2}]})");
-                                  });
-                                  requireThrows([&] {
-                                      Object("{} trailing");
-                                  });
+                                  requireThrows([&] { Object(R"({"operation":"build","operation":"exec"})"); });
+                                  requireThrows([&] { Object(std::string(60001, ' ')); });
+                                  requireThrows([&] { Object(std::string("{\"x\":\"") + std::string("\xC0\xAF", 2) + "\"}"); });
+                                  requireThrows([&] { Object(std::string("{\"x\":") + std::string(33, '[') + "0" + std::string(33, ']') + "}"); });
+                                  requireNothrow([&] { Object(R"({"x":"é😀","nested":[{"number":-1.25e+2}]})"); });
+                                  requireThrows([&] { Object("{} trailing"); });
                               }};
 
 const Scenario versionedOperation{"The versioned operation schema projects the same fields and permissions to native and MCP clients", [] {
@@ -588,9 +486,7 @@ const Scenario completionNative{"A completion the native side cannot validate fa
                                         const auto id = Object(session.start(command(session, "build"))).string("runId");
                                         require(Object(session.poll()).string("operation") == "build");
                                         when("the page reports a lone surrogate, which no bridge string can carry", [&] {
-                                            requireNothrow([&] {
-                                                session.complete(id, "{\"exitCode\":0,\"output\":\"cut \\ud83d\"}");
-                                            });
+                                            requireNothrow([&] { session.complete(id, "{\"exitCode\":0,\"output\":\"cut \\ud83d\"}"); });
                                             then("the run fails with the reason and the session stays usable", [&] {
                                                 const Object result{session.result(query(session, id))};
                                                 require(result.string("state") == "failed");
@@ -598,16 +494,13 @@ const Scenario completionNative{"A completion the native side cannot validate fa
                                                         != std::string::npos);
                                                 require(!session.expire(std::chrono::steady_clock::now() + std::chrono::hours{1}));
                                                 require(!session.isClosed());
-                                                requireNothrow([&] {
-                                                    session.start(command(session, "build"));
-                                                });
+                                                requireNothrow([&] { session.start(command(session, "build")); });
                                             });
                                         });
                                         when("the page reports an exit code out of range", [&] {
                                             session.complete(id, R"({"exitCode":999,"output":""})");
-                                            then("the run fails as well", [&] {
-                                                require(Object(session.result(query(session, id))).string("state") == "failed");
-                                            });
+                                            then("the run fails as well",
+                                                 [&] { require(Object(session.result(query(session, id))).string("state") == "failed"); });
                                         });
                                         when("an invalid completion has a very long unexpected member name", [&] {
                                             session.complete(id,
@@ -618,9 +511,7 @@ const Scenario completionNative{"A completion the native side cannot validate fa
                                             require(result.string("state") == "failed");
                                             require(result.string("output").size() < 1200);
                                             require(result.string("output") == Object(result.raw("result")).string("output"));
-                                            requireNothrow([&] {
-                                                session.start(command(session, "build"));
-                                            });
+                                            requireNothrow([&] { session.start(command(session, "build")); });
                                         });
                                     });
                                 }};
@@ -715,18 +606,13 @@ const Scenario applicationCallback{
         given("a callback that was not allow-listed", [&] {
             then("it is refused and audited, whatever its name", [&] {
                 for (const auto* name : {"app.secret", "app.render.extra", "app", "APP.RENDER"})
-                    requireThrows<webfront::automation::OperationError>([&] {
-                        session.start(command(session, "call", std::string(R"({"callback":")") + name + "\"}"));
-                    });
+                    requireThrows<webfront::automation::OperationError>(
+                        [&] { session.start(command(session, "call", std::string(R"({"callback":")") + name + "\"}")); });
                 require(Object(session.describe()).raw("audit").find("\"decision\":\"denied\"") != std::string::npos);
             });
             then("a session without a list, or without the grant, refuses every call", [&] {
-                requireThrows([&] {
-                    withoutList.start(command(withoutList, "call", R"({"callback":"app.render"})"));
-                });
-                requireThrows([&] {
-                    withoutGrant.start(command(withoutGrant, "call", R"({"callback":"app.render"})"));
-                });
+                requireThrows([&] { withoutList.start(command(withoutList, "call", R"({"callback":"app.render"})")); });
+                requireThrows([&] { withoutGrant.start(command(withoutGrant, "call", R"({"callback":"app.render"})")); });
             });
         });
         given("names and arguments that could reach internals", [&] {
@@ -736,27 +622,13 @@ const Scenario applicationCallback{
                         webfront::automation::SessionOptions{.project = directory.path(), .allow = std::move(allow), .callbacks = std::move(callbacks)}
                     };
                 };
-                requireThrows([&] {
-                    make({"call"}, {"webfront.developer.read"});
-                });
-                requireThrows([&] {
-                    make({"call"}, {"app render"});
-                });
-                requireThrows([&] {
-                    make({"call"}, {""});
-                });
-                requireThrows([&] {
-                    make({"check"}, {"app.render"});
-                });  // names need the grant
-                requireThrows([&] {
-                    session.start(command(session, "call", "{}"));
-                });
-                requireThrows([&] {
-                    session.start(command(session, "call", R"({"callback":"app.render","args":"x"})"));
-                });
-                requireThrows([&] {
-                    session.start(command(session, "call", R"({"callback":"webfront.automation.poll"})"));
-                });
+                requireThrows([&] { make({"call"}, {"webfront.developer.read"}); });
+                requireThrows([&] { make({"call"}, {"app render"}); });
+                requireThrows([&] { make({"call"}, {""}); });
+                requireThrows([&] { make({"check"}, {"app.render"}); });  // names need the grant
+                requireThrows([&] { session.start(command(session, "call", "{}")); });
+                requireThrows([&] { session.start(command(session, "call", R"({"callback":"app.render","args":"x"})")); });
+                requireThrows([&] { session.start(command(session, "call", R"({"callback":"webfront.automation.poll"})")); });
             });
         });
     }};

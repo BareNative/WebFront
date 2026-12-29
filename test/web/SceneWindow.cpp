@@ -75,14 +75,7 @@ void forTests(NativeOptions& options) {
 template <typename NativeWindow>
 bool seen(NativeWindow& window) {
     if constexpr (requires { window.ignoreOcclusion(true); }) {
-        if (!until(
-                [&] {
-                    window.pump();
-                },
-                [&] {
-                    return !window.environment().occluded;
-                },
-                2s)) {
+        if (!until([&] { window.pump(); }, [&] { return !window.environment().occluded; }, 2s)) {
             window.ignoreOcclusion(true);
             return false;
         }
@@ -135,9 +128,7 @@ struct Served {
         result.proofs     = app.viewProofs();
         // No engine here: where the window shows images, no import can be proved.
         result.cpuCopyFallback = true;
-        result.adapt           = [](scene::adapter::Options& native) {
-            forTests(native);
-        };
+        result.adapt           = [](scene::adapter::Options& native) { forTests(native); };
         return result;
     }
 };
@@ -158,19 +149,10 @@ scene::Window openOrSkip(scene::Options options) {
 /// The services of an open window, whatever its layout: the page is the application's, the engine borrows, the window closes last.
 void use(scene::Window& window, Served& served) {
     const bool shown = seen(window.native());
-    const auto turn  = [&] {
-        window.pump();
-    };
-    require(until(turn,
-                  [&] {
-                      return served.embedded == 1 && window.evaluate("document.title", 1s) == "served";
-                  }),
+    const auto turn  = [&] { window.pump(); };
+    require(until(turn, [&] { return served.embedded == 1 && window.evaluate("document.title", 1s) == "served"; }),
             "the page of the application was not loaded in the view of the window");
-    require(until(turn,
-                  [&] {
-                      return window.surface().snapshot().presentable();
-                  }),
-            "the surface never became presentable");
+    require(until(turn, [&] { return window.surface().snapshot().presentable(); }), "the surface never became presentable");
     const auto dark = window.evaluate("String(matchMedia('(prefers-color-scheme: dark)').matches)");
     require(dark == "true", "the page does not see the dark theme: " + dark.value_or("no answer"));
     window.setTitle("renamed");
@@ -205,9 +187,7 @@ void use(scene::Window& window, Served& served) {
         while (!stop)
             std::this_thread::sleep_for(1ms);
     }};
-    const bool        lent  = until(turn, [&] {
-        return borrowed.load();
-    });
+    const bool        lent  = until(turn, [&] { return borrowed.load(); });
     const bool        early = window.shutdown(50ms);
     stop                    = true;
     engine.join();
@@ -271,10 +251,7 @@ struct Serviced {
     std::vector<std::string>                     closed;
     std::unique_ptr<scene::Window>               window;
 
-    Serviced()
-        : closings(served.app.subscribeWindowClosed([this](const std::string& page) {
-              closed.push_back(page);
-          })) {
+    Serviced() : closings(served.app.subscribeWindowClosed([this](const std::string& page) { closed.push_back(page); })) {
         served.connected = [this](App::UI ui) {
             const std::lock_guard lock(mutex);
             pages.push_back(ui.windowPage().value_or(""));
@@ -292,28 +269,18 @@ struct Serviced {
         require(window->evaluate(script).has_value(), "the page did not run: " + script);
     }
     [[nodiscard]] bool waitFor(const std::string& script, const std::string& expected, std::chrono::milliseconds within = 10s) const {
-        return until(
-            [&] {
-                turn();
-            },
-            [&] {
-                return window->evaluate(script, 1s) == expected;
-            },
-            within);
+        return until([&] { turn(); }, [&] { return window->evaluate(script, 1s) == expected; }, within);
     }
     /// What a call of the page settles with: its value in JSON, or "!" and the code of the refusal.
     [[nodiscard]] std::string answer(const std::string& call) const {
         run("globalThis.answer = ''; (async () => { try { answer = JSON.stringify(await " + call
             + ") ?? 'void'; } catch (error) { answer = '!' + (error.code ?? error.message); } })(); 'ok'");
         std::string found;
-        require(until(
-                    [&] {
-                        turn();
-                    },
-                    [&] {
-                        found = window->evaluate("globalThis.answer", 1s).value_or("");
-                        return !found.empty();
-                    }),
+        require(until([&] { turn(); },
+                      [&] {
+                          found = window->evaluate("globalThis.answer", 1s).value_or("");
+                          return !found.empty();
+                      }),
                 "no answer to " + call);
         std::cout << call << " -> " << found << '\n';
         return found;
@@ -368,14 +335,7 @@ int services() {
     } else {
         host.window->close();
     }
-    require(until(
-                [&] {
-                    host.turn();
-                },
-                [&] {
-                    return host.window->closed();
-                }),
-            "the window did not close from its own menu");
+    require(until([&] { host.turn(); }, [&] { return host.window->closed(); }), "the window did not close from its own menu");
     require(!host.window->windowControl().get(), "a closed window still gives its control");
     require(host.window->shutdown(5s), "the surface did not come back");
     return 0;
@@ -385,24 +345,8 @@ int services() {
 /// that ends before them.
 int satellites() {
     Serviced   host;
-    const auto connected = [&](int count) {
-        return until(
-            [&] {
-                host.turn();
-            },
-            [&] {
-                return host.served.embedded == count;
-            });
-    };
-    const auto told = [&](std::size_t count) {
-        return until(
-            [&] {
-                host.turn();
-            },
-            [&] {
-                return host.closed.size() == count;
-            });
-    };
+    const auto connected = [&](int count) { return until([&] { host.turn(); }, [&] { return host.served.embedded == count; }); };
+    const auto told      = [&](std::size_t count) { return until([&] { host.turn(); }, [&] { return host.closed.size() == count; }); };
     require(host.answer("call('watchWindows')") == "void", "the page cannot watch the windows");
     require(host.answer("call('openSatellite', '?panel=1', 'Panel', 420, 300, '')") == "void", "the page cannot open a satellite");
     require(connected(2), "the satellite does not show a page of the application with a proof of its own");
@@ -492,10 +436,7 @@ int packages() {
                       return title == "@webfront/services function function";
                   }),
             "the page did not import the packages of the library: " + title.value_or("no answer"));
-    require(until(turn,
-                  [&] {
-                      return router.regionsState() == gfx::RegionsState::valid;
-                  }),
+    require(until(turn, [&] { return router.regionsState() == gfx::RegionsState::valid; }),
             "the regions of the page did not reach the router: " + router.diagnostic());
     const auto bounds = window->surface().snapshot().geometry->bounds;
     require(router.recipientAt({bounds.x + bounds.width / 2, bounds.y + bounds.height / 4}) == gfx::Recipient::page
@@ -541,9 +482,7 @@ int refused() {
     };
     openOrSkip(served.options()).close();
     auto refusing  = served.options();
-    refusing.adapt = [](scene::adapter::Options&) {
-        throw std::runtime_error("refused by the application");
-    };
+    refusing.adapt = [](scene::adapter::Options&) { throw std::runtime_error("refused by the application"); };
     failsAt(std::move(refusing), scene::Step::window, "refused by the application");
     auto nowhere = served.options();
     nowhere.url.clear();
@@ -562,13 +501,7 @@ public:
     explicit Driver(gfx::AdapterKind kind) : platform(optionsFor(kind)) {
         if (const auto made = platform.make(scene::Layout::panel); !made)
             throw std::runtime_error(made.error());
-        until(
-            [&] {
-                pump();
-            },
-            [&] {
-                return platform.drawn();
-            });
+        until([&] { pump(); }, [&] { return platform.drawn(); });
         seen(*platform.window);
         // Where the window shows images, no engine proves an import here.
         presentation = platform.presentation().value_or(gfx::Presentation::cpuImageCopy);
@@ -603,15 +536,12 @@ public:
     }
     void resize(int width, int height) override {
         platform.window->resize(width, height);
-        until(
-            [&] {
-                pump();
-            },
-            [&] {
-                const auto& now = platform.window->publishedGeometry();
-                return now && static_cast<int>(now->bounds.width) == width && static_cast<int>(now->bounds.height) == height;
-            },
-            5s);
+        until([&] { pump(); },
+              [&] {
+                  const auto& now = platform.window->publishedGeometry();
+                  return now && static_cast<int>(now->bounds.width) == width && static_cast<int>(now->bounds.height) == height;
+              },
+              5s);
     }
     void closeWindow() override {
         platform.window->close();
@@ -657,9 +587,7 @@ int conformance() {
         Served served;
         openOrSkip(served.options()).close();
     }
-    const auto failures = gfx::adapterConformance([](gfx::AdapterKind kind) {
-        return std::make_unique<Driver>(kind);
-    });
+    const auto failures = gfx::adapterConformance([](gfx::AdapterKind kind) { return std::make_unique<Driver>(kind); });
     for (const auto& failure : failures)
         std::cerr << failure << '\n';
     return failures.empty() ? 0 : 1;

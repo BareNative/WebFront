@@ -32,9 +32,7 @@ public:
         acceptor.listen();
         endpointUrl = "ws://127.0.0.1:" + std::to_string(acceptor.local_endpoint().port());
         spawn(acceptConnections());
-        worker = std::jthread([this] {
-            context.run();
-        });
+        worker = std::jthread([this] { context.run(); });
     }
 
     // Stopping cancels the pending operations; the worker returns once their tasks have ended.

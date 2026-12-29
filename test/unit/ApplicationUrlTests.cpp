@@ -23,18 +23,10 @@ const Scenario frontendURLs{"Frontend URLs use the configured listening address"
                                     require(applicationUrl("localhost", "9010", "index.html") == "http://localhost:9010/index.html");
                                 });
                                 then("addresses and ports cannot inject URL authority or shell syntax", [&] {
-                                    requireThrows<std::invalid_argument>([&] {
-                                        applicationUrl("", "9010", "index.html");
-                                    });
-                                    requireThrows<std::invalid_argument>([&] {
-                                        applicationUrl("127.0.0.1/evil", "9010", "index.html");
-                                    });
-                                    requireThrows<std::invalid_argument>([&] {
-                                        applicationUrl("127.0.0.1", "", "index.html");
-                                    });
-                                    requireThrows<std::invalid_argument>([&] {
-                                        applicationUrl("127.0.0.1", "90'10", "index.html");
-                                    });
+                                    requireThrows<std::invalid_argument>([&] { applicationUrl("", "9010", "index.html"); });
+                                    requireThrows<std::invalid_argument>([&] { applicationUrl("127.0.0.1/evil", "9010", "index.html"); });
+                                    requireThrows<std::invalid_argument>([&] { applicationUrl("127.0.0.1", "", "index.html"); });
+                                    requireThrows<std::invalid_argument>([&] { applicationUrl("127.0.0.1", "90'10", "index.html"); });
                                 });
                             }};
 

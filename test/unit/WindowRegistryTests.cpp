@@ -112,9 +112,7 @@ bool openPage(Registry& windows, const std::string& page, bool closeOnStart = fa
             events.push_back("create " + page);
             return session;
         },
-        [](FakeSession& session, FakeSession&) {
-            session.start();
-        });
+        [](FakeSession& session, FakeSession&) { session.start(); });
 }
 
 bool happened(const std::string& event) {
@@ -218,39 +216,27 @@ const Scenario secondaryWindowRegistry{
             when("a window closes by itself while it starts", [&] {
                 then("the caller learns why, and the page is not registered", [&] {
                     checkThrows<std::runtime_error>(
-                        [&] {
-                            openPage(windows, "a.html", true, std::make_exception_ptr(std::runtime_error("navigation failed")));
-                        },
+                        [&] { openPage(windows, "a.html", true, std::make_exception_ptr(std::runtime_error("navigation failed"))); },
                         contains("navigation failed"));
                     check(windows.secondary.empty());
                 });
                 andWhen("it closed without a failure", [&] {
                     then("the caller still gets an error that names the page", [&] {
-                        checkThrows<std::runtime_error>(
-                            [&] {
-                                openPage(windows, "b.html", true);
-                            },
-                            contains("'b.html' closed while it started"));
+                        checkThrows<std::runtime_error>([&] { openPage(windows, "b.html", true); }, contains("'b.html' closed while it started"));
                         check(windows.secondary.empty());
                     });
                 });
                 andWhen("the page is opened once more", [&] {
                     windows.reap();
                     openPage(windows, "a.html");
-                    then("it works", [&] {
-                        check(windows.secondary.size() == 1);
-                    });
+                    then("it works", [&] { check(windows.secondary.size() == 1); });
                 });
             });
 
             when("the first window closes in the pass that handles the request", [&] {
                 first.closed = true;
                 then("nothing is built and the caller is told", [&] {
-                    checkThrows<std::logic_error>(
-                        [&] {
-                            openPage(windows, "a.html");
-                        },
-                        contains("FakeFrontend: no window of the application is open"));
+                    checkThrows<std::logic_error>([&] { openPage(windows, "a.html"); }, contains("FakeFrontend: no window of the application is open"));
                     check(!happened("create a.html"));
                 });
             });
@@ -301,13 +287,8 @@ const Scenario secondaryWindowRegistry{
         });
         given("a registry without a first window", [&] {
             Registry windows;
-            then("opening is refused", [&] {
-                checkThrows<std::logic_error>(
-                    [&] {
-                        openPage(windows, "a.html");
-                    },
-                    contains("show() it before opening another"));
-            });
+            then("opening is refused",
+                 [&] { checkThrows<std::logic_error>([&] { openPage(windows, "a.html"); }, contains("show() it before opening another")); });
         });
     }};
 
@@ -321,9 +302,7 @@ const Scenario interfaceSessionOrder{
             int         handle     = 0;
             Registry    windows;
             FakeSession first("first");
-            const auto  published = [&] {
-                return windowHost.window();
-            };
+            const auto  published = [&] { return windowHost.window(); };
             when("the session is held", [&] {
                 {
                     frontend::detail::InterfaceSession<Registry> session(host,
@@ -341,11 +320,8 @@ const Scenario interfaceSessionOrder{
                     });
                     andWhen("another open() starts", [&] {
                         then("it is refused", [&] {
-                            checkThrows<std::logic_error>(
-                                [&] {
-                                    frontend::detail::InterfaceSession<Registry>::refuseSecond(host, "FakeFrontend");
-                                },
-                                contains("FakeFrontend: open() is already running"));
+                            checkThrows<std::logic_error>([&] { frontend::detail::InterfaceSession<Registry>::refuseSecond(host, "FakeFrontend"); },
+                                                          contains("FakeFrontend: open() is already running"));
                         });
                     });
                     openPage(windows, "a.html");
@@ -364,11 +340,7 @@ const Scenario interfaceSessionOrder{
                     check(!published().get().has_value());
                 });
                 andWhen("a later open() starts", [&] {
-                    then("it is accepted", [&] {
-                        checkNothrow([&] {
-                            frontend::detail::InterfaceSession<Registry>::refuseSecond(host, "FakeFrontend");
-                        });
-                    });
+                    then("it is accepted", [&] { checkNothrow([&] { frontend::detail::InterfaceSession<Registry>::refuseSecond(host, "FakeFrontend"); }); });
                 });
             });
         });
@@ -525,11 +497,8 @@ const Scenario embeddedFrontendFacade{
                 then("nothing can be closed, and a second window is refused with the frontend's name", [&] {
                     check(!FakeFrontend::requestClose());
                     check(!FakeFrontend::closeSecondaryWindow("a.html"));
-                    checkThrows<std::logic_error>(
-                        [&] {
-                            FakeFrontend::openSecondaryWindow("127.0.0.1", "9000", "a.html", {}, {}, {});
-                        },
-                        contains("FakeFrontend: no window of the application is open"));
+                    checkThrows<std::logic_error>([&] { FakeFrontend::openSecondaryWindow("127.0.0.1", "9000", "a.html", {}, {}, {}); },
+                                                  contains("FakeFrontend: no window of the application is open"));
                 });
             });
         });
@@ -573,29 +542,16 @@ const Scenario embeddedFrontendFacade{
                                               ContentPolicy{.devToolsEnabled = false},
                                               WindowOptions{.title = "T"},
                                               ViewLaunch{"s", ""});
-            then("the secondary window receives the policy", [&] {
-                check(FakeFrontend::openedSecondary == std::vector<std::string>{"a.html nodevtools T s"});
-            });
+            then("the secondary window receives the policy",
+                 [&] { check(FakeFrontend::openedSecondary == std::vector<std::string>{"a.html nodevtools T s"}); });
             host.close();
         });
         given("a frontend whose engine is not part of the build", [&] {
             then("every entry point explains what to enable", [&] {
                 const auto message = equals("AbsentFrontend is unavailable. Configure on Nowhere with -DNOWHERE=ON");
-                checkThrows<std::runtime_error>(
-                    [&] {
-                        AbsentFrontend::initialize();
-                    },
-                    message);
-                checkThrows<std::runtime_error>(
-                    [&] {
-                        AbsentFrontend::open("9000", "a.html");
-                    },
-                    message);
-                checkThrows<std::runtime_error>(
-                    [&] {
-                        AbsentFrontend::openSecondaryWindow("127.0.0.1", "9000", "a.html", {}, {}, {});
-                    },
-                    message);
+                checkThrows<std::runtime_error>([&] { AbsentFrontend::initialize(); }, message);
+                checkThrows<std::runtime_error>([&] { AbsentFrontend::open("9000", "a.html"); }, message);
+                checkThrows<std::runtime_error>([&] { AbsentFrontend::openSecondaryWindow("127.0.0.1", "9000", "a.html", {}, {}, {}); }, message);
                 check(!AbsentFrontend::requestClose());
             });
         });
@@ -605,49 +561,37 @@ const Scenario windowPresentation{"A window is made opaque once, by the first fr
                                       given("a presentation", [&] {
                                           frontend::detail::Presentation presentation;
                                           int                            announced = 0;
-                                          presentation.windowShown                 = [&] {
-                                              ++announced;
-                                          };
+                                          presentation.windowShown                 = [&] { ++announced; };
                                           when("the delay expires and then the page paints", [&] {
                                               check(presentation.begin(false));
                                               presentation.announce();
                                               check(!presentation.begin(true));
-                                              then("it was shown once, by the delay", [&] {
-                                                  check(announced == 1 && presentation.shown && !presentation.byFrame);
-                                              });
+                                              then("it was shown once, by the delay",
+                                                   [&] { check(announced == 1 && presentation.shown && !presentation.byFrame); });
                                           });
                                           when("the first frame comes first", [&] {
                                               check(presentation.begin(true));
                                               check(!presentation.begin(false));
-                                              then("the frame made it opaque", [&] {
-                                                  check(presentation.byFrame);
-                                              });
+                                              then("the frame made it opaque", [&] { check(presentation.byFrame); });
                                           });
                                       });
                                   }};
 
 const Scenario startupTimeoutRange{"A startup deadline a timer cannot hold is refused", {"window-registry"}, [] {
                                        using std::chrono::milliseconds;
-                                       then("a positive deadline is kept", [&] {
-                                           check(frontend::detail::timerMilliseconds(milliseconds{30000}, "FakeFrontend") == 30000u);
-                                       });
+                                       then("a positive deadline is kept",
+                                            [&] { check(frontend::detail::timerMilliseconds(milliseconds{30000}, "FakeFrontend") == 30000u); });
                                        then("a facade refuses them before any window is opened", [&] {
                                            FakeFrontend::opened.clear();
                                            ViewOptions options;
                                            options.startupTimeout = milliseconds{-1};
-                                           checkThrows<std::invalid_argument>(
-                                               [&] {
-                                                   FakeFrontend::open("127.0.0.1", "9000", "a.html", options);
-                                               },
-                                               contains("FakeFrontend: startupTimeout must be positive and at most"));
+                                           checkThrows<std::invalid_argument>([&] { FakeFrontend::open("127.0.0.1", "9000", "a.html", options); },
+                                                                              contains("FakeFrontend: startupTimeout must be positive and at most"));
                                            check(FakeFrontend::opened.empty());
                                        });
                                        then("zero, negative and oversized deadlines are refused with the frontend's name", [&] {
                                            for (const auto bad : {milliseconds{0}, milliseconds{-1}, milliseconds{-86400000}, milliseconds{4294967296LL}})
-                                               checkThrows<std::invalid_argument>(
-                                                   [&] {
-                                                       (void)frontend::detail::timerMilliseconds(bad, "FakeFrontend");
-                                                   },
-                                                   contains("FakeFrontend: startupTimeout must be positive and at most"));
+                                               checkThrows<std::invalid_argument>([&] { (void)frontend::detail::timerMilliseconds(bad, "FakeFrontend"); },
+                                                                                  contains("FakeFrontend: startupTimeout must be positive and at most"));
                                        });
                                    }};

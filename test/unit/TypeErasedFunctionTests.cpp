@@ -31,9 +31,7 @@ void function4(const char* text, int plusValue, int minusValue) {
 
 const Scenario typeErasedFunctions{"TypeErasedFunctions", [] {
                                        given("Different free functions, member functions and lambdas", [&] {
-                                           auto function1 = [&](int value) {
-                                               testCounter += static_cast<size_t>(value);
-                                           };
+                                           auto function1 = [&](int value) { testCounter += static_cast<size_t>(value); };
 
                                            auto function2 = [&](int value, std::string text) {
                                                testString += text;
@@ -61,9 +59,7 @@ const Scenario typeErasedFunctions{"TypeErasedFunctions", [] {
                                                functions.try_emplace("function2", function2);
 
                                                Test test(testCounter, testString);
-                                               functions.try_emplace("function3", [&](int value, std::string_view text) {
-                                                   test.function3(value, text);
-                                               });
+                                               functions.try_emplace("function3", [&](int value, std::string_view text) { test.function3(value, text); });
 
                                                functions.try_emplace("function4", function4);
 
@@ -75,9 +71,7 @@ const Scenario typeErasedFunctions{"TypeErasedFunctions", [] {
                                                    require(testCounter == 13);
                                                    require(testString == "Sponge");
 
-                                                   requireThrows<std::invalid_argument>([&] {
-                                                       functions.at("function2")(8, "Bob");
-                                                   });
+                                                   requireThrows<std::invalid_argument>([&] { functions.at("function2")(8, "Bob"); });
 
                                                    functions.at("function3")(3, std::string_view("Bob"));
                                                    require(testCounter == 16);

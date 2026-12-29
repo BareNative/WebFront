@@ -33,9 +33,7 @@ const Scenario uRLEncoding{"URL encoding", [] {
                                    string all;
                                    for (int byte = 0; byte < 256; ++byte)
                                        all += static_cast<char>(byte);
-                                   then("decoding the encoded string restores it", [&] {
-                                       require(uri::decode(uri::encode(all)) == all);
-                                   });
+                                   then("decoding the encoded string restores it", [&] { require(uri::decode(uri::encode(all)) == all); });
                                });
                            }};
 
@@ -91,9 +89,7 @@ const Scenario uRIParsing{"URI parsing", [] {
                               });
 
                               given("A function which returns an URI from a string", [&] {
-                                  auto parse = [](std::string text) {
-                                      return uri::URI(text);
-                                  };
+                                  auto parse = [](std::string text) { return uri::URI(text); };
 
                                   when("parsing URI without userinfo", [&] {
                                       auto u = parse("https://www.example.com:123/forum/questions/?tag=networking&order=newest#top");

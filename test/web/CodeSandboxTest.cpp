@@ -181,9 +181,7 @@ struct Suite {
                                                    .limits  = limits,
                                                    .context = mcp::Call{.tool = "code_run", .session = 1, .client = "test", .visibility = {}}
             },
-                                               [ended](code::Outcome outcome) {
-                                                   ended->set_value(std::move(outcome));
-                                               });
+                                               [ended](code::Outcome outcome) { ended->set_value(std::move(outcome)); });
             started.set_value();
         }));
         started.get_future().wait();
@@ -526,9 +524,7 @@ void cases(Suite& suite, Witness& witness, const Counter& counter, const std::st
                 .limits  = {},
                 .context = mcp::Call{.tool = "code_run", .session = 1, .client = "test", .visibility = {}}
         },
-            [ended](code::Outcome outcome) {
-                ended->set_value(std::move(outcome));
-            });
+            [ended](code::Outcome outcome) { ended->set_value(std::move(outcome)); });
         const bool ready = wait.wait_for(10s) == std::future_status::ready;
         suite.expect(ready && wait.get().value == R"({"value":14})", "a script started by the runner");
     }
@@ -545,9 +541,7 @@ void cases(Suite& suite, Witness& witness, const Counter& counter, const std::st
                 .limits  = quick,
                 .context = mcp::Call{.tool = "code_run", .session = 1, .client = "test", .visibility = {}}
         },
-            [ended](code::Outcome outcome) {
-                ended->set_value(std::move(outcome));
-            });
+            [ended](code::Outcome outcome) { ended->set_value(std::move(outcome)); });
         const bool ready   = wait.wait_for(10s) == std::future_status::ready;
         const auto outcome = ready ? wait.get() : code::Outcome{};
         suite.expect(ready && !outcome.succeeded && outcome.code == webfront::bridge_code::timeout,
@@ -599,9 +593,7 @@ void cases(Suite& suite, Witness& witness, const Counter& counter, const std::st
                 .limits  = {},
                 .context = mcp::Call{.tool = "code_run", .session = 1, .client = "test", .visibility = {}}
         },
-            [ended](code::Outcome outcome) {
-                ended->set_value(std::move(outcome));
-            });
+            [ended](code::Outcome outcome) { ended->set_value(std::move(outcome)); });
         std::this_thread::sleep_for(500ms);
         suite.view.addScript("location.reload();");
         const bool ready   = wait.wait_for(10s) == std::future_status::ready;
@@ -644,21 +636,12 @@ int runCodeSandbox(int argc, char** argv) {
             };
             app.mcpTool(
                 "measure",
-                [](const Probe& probe) {
-                    return probe.pin * 2;
-                },
+                [](const Probe& probe) { return probe.pin * 2; },
                 mcp::expose{.model = true, .readOnly = true, .description = "Measure a pin"});
-            app.mcpTool(
-                "set_stage",
-                [](const Probe& probe) {
-                    return probe.pin;
-                },
-                mcp::expose{.model = true, .description = "Apply a stage"});
+            app.mcpTool("set_stage", [](const Probe& probe) { return probe.pin; }, mcp::expose{.model = true, .description = "Apply a stage"});
             app.mcpTool(
                 "explode",
-                []() -> int {
-                    throw webfront::BridgeError("bench:overheated", "The probe overheated");
-                },
+                []() -> int { throw webfront::BridgeError("bench:overheated", "The probe overheated"); },
                 mcp::expose{.model = true, .readOnly = true, .description = "Fails with a code of its own"});
             app.mcpTool("panel", [](const Probe&) { }, mcp::expose{.app = true, .description = "Only a view calls it"});
             auto tools   = code::CodeTools<App>::enable(app);

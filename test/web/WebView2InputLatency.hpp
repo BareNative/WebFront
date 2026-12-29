@@ -152,12 +152,7 @@ bool turn(win32::Window& window, Done done, std::chrono::milliseconds within) {
 }
 
 inline void sleepTurning(win32::Window& window, std::chrono::milliseconds time) {
-    turn(
-        window,
-        [] {
-            return false;
-        },
-        time);
+    turn(window, [] { return false; }, time);
 }
 
 inline bool mouseButton(DWORD flags) {
@@ -218,12 +213,7 @@ inline std::string measurePath(Path path, int samples, int blockedSamples, std::
     attach.url     = "http://127.0.0.1:" + nativerender::ServerOnlyFrontend::port() + "/";
     attach.proofs  = app.viewProofs();
     auto attaching = gfx::attachDesktop(window->interfaceLoop().executor(), window, std::move(attach));
-    if (!turn(
-            *window,
-            [&] {
-                return attaching.wait_for(0s) == std::future_status::ready;
-            },
-            20s))
+    if (!turn(*window, [&] { return attaching.wait_for(0s) == std::future_status::ready; }, 20s))
         return "the attachment never completed";
     auto attached = attaching.get();
     if (!attached)
@@ -252,15 +242,8 @@ inline std::string measurePath(Path path, int samples, int blockedSamples, std::
     nativerender::Presenter presenter{session.surface(), engine, controls, presenting};
     presenter.start();
 
-    const auto script = [&](const std::string& text) {
-        return window->evaluate(text).value_or("");
-    };
-    if (!turn(
-            *window,
-            [&] {
-                return script("String(window.ready===true)") == "true";
-            },
-            20s))
+    const auto script = [&](const std::string& text) { return window->evaluate(text).value_or(""); };
+    if (!turn(*window, [&] { return script("String(window.ready===true)") == "true"; }, 20s))
         return "the page never became ready";
     if (path == Path::page)
         static_cast<void>(script("window.relay=true"));
@@ -394,9 +377,7 @@ inline std::string measurePath(Path path, int samples, int blockedSamples, std::
                 ++(late ? cell.late : cell.lost);
                 continue;
             }
-            const auto since = [injected](std::int64_t stamp) {
-                return static_cast<double>(stamp - injected) / 1e6;
-            };
+            const auto since = [injected](std::int64_t stamp) { return static_cast<double>(stamp - injected) / 1e6; };
             if (stamps.system != 0)
                 cell.system.push_back(since(stamps.system));
             if (stamps.received != 0)
@@ -447,11 +428,9 @@ inline int run(int samples) {
         if (!uncaptured.empty())
             std::cout << toString(path) << ": the desktop could not be captured (" << uncaptured << "), no display time for this path\n";
         for (std::size_t load = 0; load < cells.size(); ++load) {
-            auto&      cell   = cells[load];
-            const auto column = [](std::vector<double>& values) {
-                return text(gfx::measure::percentiles(std::move(values)));
-            };
-            const auto         dated = cell.shown.size();
+            auto&              cell   = cells[load];
+            const auto         column = [](std::vector<double>& values) { return text(gfx::measure::percentiles(std::move(values))); };
+            const auto         dated  = cell.shown.size();
             std::ostringstream row;
             row << "| " << toString(path) << " | " << toString(static_cast<Load>(load));
             for (auto* values : {&cell.system, &cell.window, &cell.deliver, &cell.submit, &cell.complete, &cell.shown})

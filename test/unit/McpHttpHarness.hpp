@@ -28,9 +28,7 @@ struct Reply {
         std::istringstream lines{head};
         std::string        line;
         const auto         lower = [](std::string text) {
-            std::ranges::transform(text, text.begin(), [](unsigned char c) {
-                return static_cast<char>(std::tolower(c));
-            });
+            std::ranges::transform(text, text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             return text;
         };
         while (std::getline(lines, line)) {

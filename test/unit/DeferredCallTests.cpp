@@ -43,9 +43,7 @@ struct DeferredNet : testing::InjectableNetworking {
     }
     /// A timer is a gate the test opens.
     static testing::ManualSender ResumeAfter(Acceptor&, std::chrono::milliseconds) {
-        return testing::ManualSender([](testing::ManualSender::Completion completion) {
-            timers.push_back(std::move(completion));
-        });
+        return testing::ManualSender([](testing::ManualSender::Completion completion) { timers.push_back(std::move(completion)); });
     }
     static inline std::vector<testing::ManualSender::Completion> timers;
 };
@@ -65,9 +63,7 @@ struct DeferredGates {
 DeferredGates deferredGates;
 
 testing::ManualSender deferredGate() {
-    return testing::ManualSender([](testing::ManualSender::Completion completion) {
-        deferredGates.open.push_back(std::move(completion));
-    });
+    return testing::ManualSender([](testing::ManualSender::Completion completion) { deferredGates.open.push_back(std::move(completion)); });
 }
 
 ResultTask<std::string> echoLater(std::string value) {
@@ -173,17 +169,13 @@ const Scenario callbackReturns{"A callback that returns a task answers when the 
                                        });
                                        andWhen("the task completes", [&] {
                                            deferredGates.release(0);
-                                           then("its value is sent as the result of the call", [&] {
-                                               require(Socket::wrote("answered:x"));
-                                           });
+                                           then("its value is sent as the result of the call", [&] { require(Socket::wrote("answered:x")); });
                                        });
                                    });
                                    when("the call asks for no answer", [&] {
                                        browser.call("echoLater", 0, "x");
                                        deferredGates.release(0);
-                                       then("nothing is sent", [&] {
-                                           require(!Socket::wrote("answered:x"));
-                                       });
+                                       then("nothing is sent", [&] { require(!Socket::wrote("answered:x")); });
                                    });
                                }};
 
@@ -201,11 +193,9 @@ const Scenario deferredCallback{"A deferred callback that fails rejects the call
 
 const Scenario deferredCallbackThrows{"A deferred callback that throws before returning its task rejects the call at once", {"deferred"}, [] {
                                           DeferredBrowser browser;
-                                          browser.app.cppFunction<ResultTask<std::string>, std::string>("throwsNow",
-                                                                                                        [](const std::string&) -> ResultTask<std::string> {
-                                                                                                            throw BridgeError("early",
-                                                                                                                              "refused before it started");
-                                                                                                        });
+                                          browser.app.cppFunction<ResultTask<std::string>, std::string>(
+                                              "throwsNow",
+                                              [](const std::string&) -> ResultTask<std::string> { throw BridgeError("early", "refused before it started"); });
                                           browser.connect();
                                           browser.call("throwsNow", 4, "x");
                                           then("the rejection is sent without waiting", [&] {
@@ -220,9 +210,7 @@ const Scenario deferredCallbackWhose{"A deferred callback whose operation is sto
                                          browser.connect();
                                          browser.call("echoLater", 3, "x");
                                          deferredGates.stopOne(0);
-                                         then("the cancellation code is sent", [&] {
-                                             require(Socket::wrote(std::string(bridge_code::cancelled)));
-                                         });
+                                         then("the cancellation code is sent", [&] { require(Socket::wrote(std::string(bridge_code::cancelled))); });
                                      }};
 
 const Scenario callbackMay{"A callback may be a task without result", {"deferred"}, [] {
@@ -234,24 +222,18 @@ const Scenario callbackMay{"A callback may be a task without result", {"deferred
                                browser.call("voidLater", 2);
                                require(Socket::discardedBytes() == before);
                                deferredGates.release(0);
-                               then("a return without value is sent", [&] {
-                                   require(Socket::discardedBytes() > before);
-                               });
+                               then("a return without value is sent", [&] { require(Socket::discardedBytes() > before); });
                            }};
 
 const Scenario callbackTaking{"A callback taking the caller can answer later", {"deferred"}, [] {
                                   DeferredBrowser browser;
                                   browser.app.cppFunction<ResultTask<std::string>, DeferredApp::UI, std::string>(
                                       "withCaller",
-                                      [](DeferredApp::UI, const std::string& value) -> ResultTask<std::string> {
-                                          return echoLater(value);
-                                      });
+                                      [](DeferredApp::UI, const std::string& value) -> ResultTask<std::string> { return echoLater(value); });
                                   browser.connect();
                                   browser.call("withCaller", 6, "who");
                                   deferredGates.release(0);
-                                  then("the browser receives the value", [&] {
-                                      require(Socket::wrote("answered:who"));
-                                  });
+                                  then("the browser receives the value", [&] { require(Socket::wrote("answered:who")); });
                               }};
 
 const Scenario severalDeferred{"Several deferred calls of one connection are answered independently", {"deferred"}, [] {
@@ -277,9 +259,7 @@ const Scenario severalDeferred{"Several deferred calls of one connection are ans
 const Scenario callReuses{"A call that reuses the identifier of a running call is dropped without any answer", {"deferred"}, [] {
                               DeferredBrowser browser;
                               browser.app.cppFunction("echoLater", &echoLater);
-                              browser.app.cppFunction<std::string>("plain", [] {
-                                  return std::string("plain-result");
-                              });
+                              browser.app.cppFunction<std::string>("plain", [] { return std::string("plain-result"); });
                               browser.connect();
                               browser.call("echoLater", 7, "first");
                               browser.call("echoLater", 7, "again");
@@ -299,9 +279,7 @@ const Scenario callReuses{"A call that reuses the identifier of a running call i
                               andWhen("it was answered", [&] {
                                   deferredGates.release(0);
                                   browser.call("echoLater", 7, "later");
-                                  then("the identifier is free again", [&] {
-                                      require(deferredGates.open.size() == 2);
-                                  });
+                                  then("the identifier is free again", [&] { require(deferredGates.open.size() == 2); });
                               });
                           }};
 
@@ -315,9 +293,8 @@ std::vector<std::byte> cancelMessage(msg::CallId callId) {
 const Scenario cancelStops{"A cancellation from the browser stops the task of that call alone, which sends nothing", {"deferred"}, [] {
                                DeferredBrowser    browser;
                                std::weak_ptr<int> observed;
-                               browser.app.cppFunction<ResultTask<std::string>>("watched", [&observed] {
-                                   return watchedLater(&observed, std::make_shared<int>(1));
-                               });
+                               browser.app.cppFunction<ResultTask<std::string>>("watched",
+                                                                                [&observed] { return watchedLater(&observed, std::make_shared<int>(1)); });
                                browser.app.cppFunction("echoLater", &echoLater);
                                browser.connect();
                                browser.call("watched", 8);
@@ -393,15 +370,11 @@ const Scenario identifiersFlight{"The identifiers of in-flight calls are claimed
                                      require(calls.reserve(0) != 0);
                                      when("the call finishes, as a task the server refused does at once", [&] {
                                          calls.finish(5, key);
-                                         then("the identifier can be claimed again", [&] {
-                                             require(calls.reserve(5) != 0);
-                                         });
+                                         then("the identifier can be claimed again", [&] { require(calls.reserve(5) != 0); });
                                      });
                                      when("the connection closes", [&] {
                                          calls.close();
-                                         then("nothing can be claimed any more", [&] {
-                                             require(calls.reserve(6) == 0);
-                                         });
+                                         then("nothing can be claimed any more", [&] { require(calls.reserve(6) == 0); });
                                      });
                                  }};
 
@@ -413,9 +386,7 @@ const Scenario decodedArguments{"The decoded arguments of a deferred callback li
                                                  3,
                                                  std::string(60, 'r'));  // beyond the small string buffer: a dangling reference would read freed memory
                                     deferredGates.release(0);
-                                    then("the coroutine still reads its argument", [&] {
-                                        require(Socket::wrote("reference:" + std::string(60, 'r')));
-                                    });
+                                    then("the coroutine still reads its argument", [&] { require(Socket::wrote("reference:" + std::string(60, 'r'))); });
                                 }};
 
 const Scenario callRefused{"A call refused as a duplicate does not run the callback", {"deferred"}, [] {
@@ -464,9 +435,7 @@ const Scenario callUnknown{"A call to an unknown function is rejected with the n
 const Scenario callDelays{"A typed call to JavaScript that is not answered within its delay fails with webfront.timeout", {"deferred"}, [] {
                               DeferredBrowser                browser;
                               std::optional<DeferredApp::UI> ui;
-                              browser.app.onUIStarted([&ui](DeferredApp::UI started) {
-                                  ui.emplace(started);
-                              });
+                              browser.app.onUIStarted([&ui](DeferredApp::UI started) { ui.emplace(started); });
                               browser.connect();
                               require(ui.has_value());
                               const auto codeOf = [](std::future<int>& result) {
@@ -509,15 +478,11 @@ const Scenario streamedCallback{"A callback that returns a Stream sends each val
                                         });
                                         andWhen("the producer goes on", [&] {
                                             deferredGates.release(0);
-                                            then("the next value follows", [&] {
-                                                require(Socket::wrote("item-second"));
-                                            });
+                                            then("the next value follows", [&] { require(Socket::wrote("item-second")); });
                                         });
                                         andWhen("the browser leaves the stream", [&] {
                                             Socket::receive(cancelMessage(4));
-                                            then("the producer is stopped and sends nothing more", [&] {
-                                                require(!Socket::wrote("item-second"));
-                                            });
+                                            then("the producer is stopped and sends nothing more", [&] { require(!Socket::wrote("item-second")); });
                                         });
                                     });
                                 }};

@@ -107,9 +107,7 @@ inline Spent spent() {
     std::error_code                            gone;
     for (const auto& entry : std::filesystem::directory_iterator("/proc", gone)) {
         const auto name = entry.path().filename().string();
-        if (!std::ranges::all_of(name, [](char digit) {
-                return digit >= '0' && digit <= '9';
-            }))
+        if (!std::ranges::all_of(name, [](char digit) { return digit >= '0' && digit <= '9'; }))
             continue;
         std::ifstream file{entry.path() / "stat"};
         std::string   line;

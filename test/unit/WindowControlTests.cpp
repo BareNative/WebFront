@@ -100,18 +100,8 @@ const Scenario fileDialogs{"the file dialogs a window shows", {"window-control"}
                                BareWindow bare;
                                check(!bare.features().fileDialogs);
                                int answers = 0;
-                               check(bare.showFileDialog({},
-                                                         [&](auto) {
-                                                             ++answers;
-                                                         })
-                                         .error()
-                                     == WindowFailure::unsupported);
-                               check(bare.showFileDialog({.title = "two\nlines"},
-                                                         [&](auto) {
-                                                             ++answers;
-                                                         })
-                                         .error()
-                                     == WindowFailure::invalid);
+                               check(bare.showFileDialog({}, [&](auto) { ++answers; }).error() == WindowFailure::unsupported);
+                               check(bare.showFileDialog({.title = "two\nlines"}, [&](auto) { ++answers; }).error() == WindowFailure::invalid);
                                check(bare.showFileDialog({}, {}).error() == WindowFailure::invalid);
                                checkEqual(answers, 0);
                                // The test injection answers in place of the system, once, with what it is asked.
@@ -137,11 +127,7 @@ const Scenario fileDialogs{"the file dialogs a window shows", {"window-control"}
                                checkEqual(answers, 2);
                                check(chosen.empty());
                                // An invalid request is refused before the injection is asked.
-                               check(bare.showFileDialog({.kind = Kind::open, .suggestedName = "a.hex"},
-                                                         [&](auto) {
-                                                             ++answers;
-                                                         })
-                                         .error()
+                               check(bare.showFileDialog({.kind = Kind::open, .suggestedName = "a.hex"}, [&](auto) { ++answers; }).error()
                                      == WindowFailure::invalid);
                                checkEqual(answers, 2);
                            }};
@@ -182,9 +168,7 @@ const Scenario globalShortcuts{"global shortcuts every toolkit can register", {"
                                        {
                                            {.id = "show", .shortcut = "F9"}
                                    },
-                                       [&](const std::string& id) {
-                                           pressed = id;
-                                       }));
+                                       [&](const std::string& id) { pressed = id; }));
                                    require(window.activate(MenuSource::global, "show"));
                                    checkEqual(pressed, std::string("show"));
                                    check(window.activate(MenuSource::global, "absent").error() == WindowFailure::invalid);
@@ -309,13 +293,9 @@ const Scenario closedWindows{"the handlers of closed windows are told once per w
                                  SecondaryWindowControls  controls{UIExecutor{}};
                                  BareWindow               scope, newer;
                                  std::vector<std::string> first, second;
-                                 auto                     one = controls.whenClosed([&](const std::string& page) {
-                                     first.push_back(page);
-                                 });
+                                 auto                     one = controls.whenClosed([&](const std::string& page) { first.push_back(page); });
                                  {
-                                     const auto two = controls.whenClosed([&](const std::string& page) {
-                                         second.push_back(page);
-                                     });
+                                     const auto two = controls.whenClosed([&](const std::string& page) { second.push_back(page); });
                                      controls.publish("scope.html", scope);
                                      controls.retract("scope.html", scope);
                                      controls.retract("scope.html", scope);  // the destruction of a window that already closed
@@ -345,12 +325,8 @@ const Scenario closedWindows{"the handlers of closed windows are told once per w
                                  controls.retract("a.html", scope);
                                  check(first.empty());
                                  // A handler that throws does not keep the next one from being told.
-                                 const auto thrower = controls.whenClosed([](const std::string&) {
-                                     throw std::runtime_error("refused");
-                                 });
-                                 const auto after   = controls.whenClosed([&](const std::string& page) {
-                                     first.push_back(page);
-                                 });
+                                 const auto thrower = controls.whenClosed([](const std::string&) { throw std::runtime_error("refused"); });
+                                 const auto after   = controls.whenClosed([&](const std::string& page) { first.push_back(page); });
                                  controls.publish("b.html", scope);
                                  controls.retract("b.html", scope);
                                  requireEqual(first.size(), std::size_t{1});
@@ -372,9 +348,7 @@ const Scenario controlDefaults{"what a toolkit does not do is unsupported", {"wi
                                          == WindowFailure::unsupported);
                                    check(window.showContextMenu({}, 0, 0, [](auto) { }).error() == WindowFailure::invalid);
                                    std::string chosen;
-                                   window.answerContextMenu = [](const webfront::Menu& menu) {
-                                       return std::optional<std::string>{menu.back().id};
-                                   };
+                                   window.answerContextMenu = [](const webfront::Menu& menu) { return std::optional<std::string>{menu.back().id}; };
                                    require(window
                                                .showContextMenu(
                                                    {
@@ -382,9 +356,7 @@ const Scenario controlDefaults{"what a toolkit does not do is unsupported", {"wi
                                    },
                                                    0,
                                                    0,
-                                                   [&](auto id) {
-                                                       chosen = id.value_or("");
-                                                   })
+                                                   [&](auto id) { chosen = id.value_or(""); })
                                                .has_value());
                                    checkEqual(chosen, std::string("a"));
                                    check(WindowControlRef{}.get().error() == WindowFailure::unsupported);

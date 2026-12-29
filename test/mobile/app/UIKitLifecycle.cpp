@@ -102,17 +102,10 @@ void scenario() {
         }
         return false;
     };
-    note("first",
-         waitFor([] {
-             return hellos >= 1;
-         })
-             ? "connected"
-             : "timeout");
+    note("first", waitFor([] { return hellos >= 1; }) ? "connected" : "timeout");
     // A call of C++ to the page that the page never answers.
     std::future<int> pending;
-    application->forEachUI([&](App::UI ui) {
-        pending = ui.jsFunction<int>("neverAnswers")();
-    });
+    application->forEachUI([&](App::UI ui) { pending = ui.jsFunction<int>("neverAnswers")(); });
     std::this_thread::sleep_for(300ms);
 
     onMain(killWebProcess);
@@ -123,32 +116,19 @@ void scenario() {
     } catch (const std::exception&) {
         note("pendingOutcome", "failed-as-lost");
     }
-    note("reloaded",
-         waitFor([] {
-             return hellos >= 2;
-         })
-             ? "second-ui"
-             : "timeout");
+    note("reloaded", waitFor([] { return hellos >= 2; }) ? "second-ui" : "timeout");
     note("hellos", std::to_string(hellosNow()));
     // The page is a new UI and answers; the application sees one connection.
     int answered = 0;
-    application->forEachUI([&](App::UI ui) {
-        answered = ui.jsFunction<int>("echoLoad")(41).get() + 1;
-    });
+    application->forEachUI([&](App::UI ui) { answered = ui.jsFunction<int>("echoLoad")(41).get() + 1; });
     note("newUiAnswers", std::to_string(answered));
 
     // The system sends the application to the background and brings it back (the notifications are the system's own, posted by the test).
-    onMain([] {
-        postNotification("UIApplicationDidEnterBackgroundNotification");
-    });
+    onMain([] { postNotification("UIApplicationDidEnterBackgroundNotification"); });
     std::this_thread::sleep_for(300ms);
-    onMain([] {
-        postNotification("UIApplicationDidReceiveMemoryWarningNotification");
-    });
+    onMain([] { postNotification("UIApplicationDidReceiveMemoryWarningNotification"); });
     std::this_thread::sleep_for(300ms);
-    onMain([] {
-        postNotification("UIApplicationWillEnterForegroundNotification");
-    });
+    onMain([] { postNotification("UIApplicationWillEnterForegroundNotification"); });
     std::this_thread::sleep_for(300ms);
     std::string joined;
     {
@@ -157,9 +137,7 @@ void scenario() {
             joined += event + ",";
     }
     note("events", joined);
-    application->forEachUI([&](App::UI ui) {
-        answered = ui.jsFunction<int>("echoLoad")(1).get();
-    });
+    application->forEachUI([&](App::UI ui) { answered = ui.jsFunction<int>("echoLoad")(1).get(); });
     note("afterResume", std::to_string(answered));
     note("hellosAfterResume", std::to_string(hellosNow()));
     onMain(finish);

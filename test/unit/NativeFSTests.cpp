@@ -150,9 +150,8 @@ const Scenario nativeDebugFSOpens{"NativeDebugFS opens an existing text file usi
                                       DebugFS debugFS(testEnv.getTestDir().string());
 
                                       when("The file sample.txt is opened", [&] {
-                                          then("The file is opened and the content is correct", [&] {
-                                              checkFileRead(debugFS, "sample.txt", "This is a sample text file\nwith multiple lines\nfor testing.");
-                                          });
+                                          then("The file is opened and the content is correct",
+                                               [&] { checkFileRead(debugFS, "sample.txt", "This is a sample text file\nwith multiple lines\nfor testing."); });
                                       });
                                   }};
 
@@ -211,9 +210,8 @@ const Scenario nativeDebugFSOpensFile{"NativeDebugFS opens a file in a subdirect
                                           DebugFS debugFS(testEnv.getTestDir().string());
 
                                           when("The file subdir/nested.txt is opened", [&] {
-                                              then("The file is opened successfully", [&] {
-                                                  checkFileRead(debugFS, "subdir/nested.txt", "This is a nested file in a subdirectory");
-                                              });
+                                              then("The file is opened successfully",
+                                                   [&] { checkFileRead(debugFS, "subdir/nested.txt", "This is a nested file in a subdirectory"); });
                                           });
                                       }};
 
@@ -223,16 +221,12 @@ const Scenario nativeDebugFSAttempts{"NativeDebugFS attempts to open a non-exist
 
                                          when("An attempt is made to open non_existent.txt", [&] {
                                              auto file = debugFS.open("non_existent.txt");
-                                             then("An empty optional is returned", [&] {
-                                                 require(!file.has_value());
-                                             });
+                                             then("An empty optional is returned", [&] { require(!file.has_value()); });
                                          });
 
                                          when("An attempt is made to open ../unauthorized.txt", [&] {
                                              auto file = debugFS.open("../unauthorized.txt");
-                                             then("An empty optional is returned for security reasons", [&] {
-                                                 require(!file.has_value());
-                                             });
+                                             then("An empty optional is returned for security reasons", [&] { require(!file.has_value()); });
                                          });
                                      }};
 
@@ -259,9 +253,7 @@ const Scenario nativeDebugFSRoot{"NativeDebugFS root path handling", [] {
                                          when("A file is opened using an absolute path that does not respect the root path", [&] {
                                              auto file = debugFS.open(filesystem::absolute("test_root.txt").string());
 
-                                             then("File access should fail as it is not under the root path", [&] {
-                                                 require(!file.has_value());
-                                             });
+                                             then("File access should fail as it is not under the root path", [&] { require(!file.has_value()); });
                                          });
 
                                          when("The working directory is changed and relative paths are used", [&] {
@@ -413,9 +405,8 @@ const Scenario fontStacksParsing{
     "Font stack detection reads declarations, not quoted text, and ignores the property's case",
     [] {
         given("a quoted string that looks like a declaration", [&] {
-            then("it is not reported", [&] {
-                check(fonts::longStacks("a::before { content: \"font-family: a,b,c,d\"; } b { content: 'x /* font-family: a,b,c,d */'; }").empty());
-            });
+            then("it is not reported",
+                 [&] { check(fonts::longStacks("a::before { content: \"font-family: a,b,c,d\"; } b { content: 'x /* font-family: a,b,c,d */'; }").empty()); });
         });
         given("a property name in capitals", [&] {
             const auto found = fonts::longStacks("body { FONT-FAMILY: a, b, c, d; } p { Font-Family : e, f, g, h }");
@@ -424,9 +415,6 @@ const Scenario fontStacksParsing{
                 check(found[0].costly == 4 && found[1].costly == 4);
             });
         });
-        given("a family whose quoted name contains a semicolon", [&] {
-            then("the value is not cut inside the quotes", [&] {
-                check(fonts::longStacks("x { font-family: \"A;B\", b, c, d; }").size() == 1);
-            });
-        });
+        given("a family whose quoted name contains a semicolon",
+              [&] { then("the value is not cut inside the quotes", [&] { check(fonts::longStacks("x { font-family: \"A;B\", b, c, d; }").size() == 1); }); });
     }};

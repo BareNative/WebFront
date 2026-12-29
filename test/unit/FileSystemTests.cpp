@@ -87,11 +87,8 @@ const Scenario filesystemMulti{"filesystem::Multi can combine multiple FileSyste
                                                require(indexJsFS.open("favicon.ico").has_value());
                                            });
                                        });
-                                       when("opening unknown filenames", [&] {
-                                           then("should return nothing", [&] {
-                                               require(!indexJsFS.open("dummy.file").has_value());
-                                           });
-                                       });
+                                       when("opening unknown filenames",
+                                            [&] { then("should return nothing", [&] { require(!indexJsFS.open("dummy.file").has_value()); }); });
                                    });
 
                                    given("A Multi filesystem combining IndexFS, JsLibFS and MixFS with names which can be served by multiple filesystems", [&] {
@@ -154,9 +151,8 @@ static string readAll(fs::File file, size_t bufferSize) {
 const Scenario embeddedFile{"An embedded file reads the same bytes whatever the buffer size", [] {
                                 for (const size_t bufferSize : array<size_t, 6>{1, 3, 7, 8, 13, 4096}) {
                                     given("A buffer of " + to_string(bufferSize) + " bytes", [&] {
-                                        then("Embedded data reads back unchanged, across its 64-bit words", [&] {
-                                            require(readAll(fs::File{DigitsAndLetters{}}, bufferSize) == "0123456789abcdefghi");
-                                        });
+                                        then("Embedded data reads back unchanged, across its 64-bit words",
+                                             [&] { require(readAll(fs::File{DigitsAndLetters{}}, bufferSize) == "0123456789abcdefghi"); });
                                     });
                                 }
                             }};

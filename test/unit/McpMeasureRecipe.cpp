@@ -25,9 +25,7 @@ int main() {
     // Joined whatever happens below: a thread still joinable at the end of the scope would terminate the process.
     struct Server {
         webfront::WebFront& app;
-        std::thread         thread{[this] {
-            app.run();
-        }};
+        std::thread         thread{[this] { app.run(); }};
         ~Server() {
             app.stop();
             if (thread.joinable())
@@ -44,9 +42,7 @@ int main() {
             status = 1;
         }
     };
-    const auto has = [](const std::string& text, std::string_view part) {
-        return text.find(part) != std::string::npos;
-    };
+    const auto has    = [](const std::string& text, std::string_view part) { return text.find(part) != std::string::npos; };
     const auto client = [&](std::string_view hello) {
         return [&, session = "Mcp-Session-Id: " + openSession(port, token, hello) + "\r\n"](std::string_view method, std::string_view params) {
             const auto body = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"" + std::string(method) + "\",\"params\":" + std::string(params) + "}";

@@ -138,9 +138,7 @@ const Scenario submissionsDoNotClaimADisplay{
         given("the same frames whose presentation stamps come from a GPU timestamp source named as a display", [] {
             auto trace = regular(10, 4'166'667, {Stage::production, Stage::submission, Stage::presentation, Stage::display});
             trace.sources[static_cast<std::size_t>(Stage::display)] = Source::presentFeedback;  // when presented, not when shown
-            then("a present feedback is not a display observation either", [&] {
-                check(!summarize(trace).displayedHz.has_value());
-            });
+            then("a present feedback is not a display observation either", [&] { check(!summarize(trace).displayedHz.has_value()); });
         });
     }};
 

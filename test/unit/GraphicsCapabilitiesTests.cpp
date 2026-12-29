@@ -161,9 +161,5 @@ const Scenario capabilitiesNegotiation{
                 check(selection.error().message().find("does not offer this combination") != std::string::npos);
             });
         });
-        given("an offer with no configuration", [&] {
-            then("it offers no graphics at all", [&] {
-                require(!Offer{}.supportsGraphics());
-            });
-        });
+        given("an offer with no configuration", [&] { then("it offers no graphics at all", [&] { require(!Offer{}.supportsGraphics()); }); });
     }};

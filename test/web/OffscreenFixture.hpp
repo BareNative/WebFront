@@ -126,9 +126,7 @@ struct Loop {
             if (done())
                 return true;
             std::unique_lock lock(mutex);
-            woken.wait_for(lock, sleep, [&] {
-                return due;
-            });
+            woken.wait_for(lock, sleep, [&] { return due; });
             due = false;
         }
         return done();

@@ -113,9 +113,7 @@ std::optional<Page> page(const std::string& body) {
     Page                                   result;
     const auto                             text = object.raw("lines");  // the reader borrows it
     webfront::json::Reader                 reader{text};
-    reader.array([&] {
-        result.lines.push_back(reader.string());
-    });
+    reader.array([&] { result.lines.push_back(reader.string()); });
     if (object.has("next") && object.raw("next") != "null")
         result.next = std::stoi(object.raw("next"));
     return result;
@@ -186,9 +184,7 @@ int runCodeModeReplay() {
                                 const auto               names = webfront::mcp::transport::Object{*list, bodyLimit}.raw("pins");  // the reader borrows it
                                 webfront::json::Reader   reader{names};
                                 std::vector<std::string> pins;
-                                reader.array([&] {
-                                    pins.push_back(reader.string());
-                                });
+                                reader.array([&] { pins.push_back(reader.string()); });
                                 for (const auto& pin : pins) {
                                     if (!pin.starts_with("P1"))
                                         continue;
@@ -315,9 +311,7 @@ int runCodeModeReplay() {
                                 const auto               value = webfront::mcp::transport::Object{*content, bodyLimit}.raw("value");
                                 webfront::json::Reader   reader{value};
                                 std::vector<std::string> elements;
-                                reader.array([&] {
-                                    elements.emplace_back(reader.rawValue());
-                                });
+                                reader.array([&] { elements.emplace_back(reader.rawValue()); });
                                 if (elements.size() == 2) {
                                     const webfront::mcp::transport::Object measured{elements[0], bodyLimit}, built{elements[1], bodyLimit};
                                     both = measured.string("pin") == "P1" && std::abs(std::stod(measured.raw("volts")) - mcp_code::voltsOf(1)) < 1e-9

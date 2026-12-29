@@ -36,9 +36,7 @@ struct Stage {
         AttachOptions options{
             .capabilities = {.preferred = {Composition::adjacentViewport, Presentation::nativeTarget, InputRouting::toolkit}, .fallbacks = {}},
             .url          = "app://scene",
-            .listener     = [this](const SurfaceSnapshot& state) {
-                seen.push_back(state);
-                             }
+            .listener     = [this](const SurfaceSnapshot& state) { seen.push_back(state); }
         };
         auto attached = Session::attach(loop.executor(), container, std::move(options));
         require(attached.has_value());
@@ -202,9 +200,7 @@ const Scenario occlusion{"A surface that would not be seen is not lent and costs
                                  require(stage.container->reshape(generation, hidden));
                                  const auto      seen = stage.surface().snapshot().revision;
                                  SurfaceSnapshot woken;
-                                 std::thread     engine([&, surface = stage.surface()] {
-                                     woken = surface.wait(seen, 30s);
-                                 });
+                                 std::thread     engine([&, surface = stage.surface()] { woken = surface.wait(seen, 30s); });
                                  require(stage.container->reshape(generation, TestContainer::makeGeometry()));
                                  engine.join();
                                  then("it wakes with the latest state, without asking the page", [&] {
@@ -215,15 +211,11 @@ const Scenario occlusion{"A surface that would not be seen is not lent and costs
                              given("waits that nothing can end", [&] {
                                  const auto surface = stage.surface();
                                  const auto seen    = surface.snapshot().revision;
-                                 then("the interface thread does not wait", [&] {
-                                     require(surface.wait(seen, 30s).revision == seen);
-                                 });
+                                 then("the interface thread does not wait", [&] { require(surface.wait(seen, 30s).revision == seen); });
                                  then("a detached session returns at once", [&] {
                                      require(stage.session->detach().has_value());
                                      SurfaceState state{};
-                                     std::thread([&] {
-                                         state = surface.wait(std::numeric_limits<std::uint64_t>::max(), 30s).state;
-                                     }).join();
+                                     std::thread([&] { state = surface.wait(std::numeric_limits<std::uint64_t>::max(), 30s).state; }).join();
                                      require(state == SurfaceState::detached);
                                  });
                              });

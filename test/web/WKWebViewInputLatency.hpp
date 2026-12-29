@@ -90,13 +90,7 @@ inline id makeToolkitView(CGRect frame) {
     const auto cls = cocoa::detail::ownedClass(
         "WebFrontLatencyToolkit",
         [](Class created) {
-            cocoa::detail::addMethod(
-                created,
-                "mouseDown:",
-                +[](id, SEL, id) {
-                    toolkitSink().stamps->deliver(*toolkitSink().controls);
-                },
-                "v@:@");
+            cocoa::detail::addMethod(created, "mouseDown:", +[](id, SEL, id) { toolkitSink().stamps->deliver(*toolkitSink().controls); }, "v@:@");
         },
         "NSView");
     return cocoa::msg(cocoa::msg(reinterpret_cast<id>(cls), "alloc"), "initWithFrame:", frame);
@@ -175,11 +169,7 @@ inline std::vector<Cell> measurePath(Path path, int samples, int blockedSamples,
             window->pumpFor(1ms);
         return done();
     };
-    if (!wait(
-            [&] {
-                return window->evaluate("String(window.ready===true)").value_or("") == "true";
-            },
-            10s))
+    if (!wait([&] { return window->evaluate("String(window.ready===true)").value_or("") == "true"; }, 10s))
         throw std::runtime_error("the page never became ready");
     if (path == Path::page)
         static_cast<void>(window->evaluate("window.relay=true"));
@@ -270,10 +260,8 @@ inline std::vector<Cell> measurePath(Path path, int samples, int blockedSamples,
                 if (!queue->drain().empty())
                     stamps.deliver(controls);
             }
-            const auto completed = [&] {
-                return stamps.completed != 0 && stamps.submitted > 0;
-            };
-            const bool answered = wait(completed, answerLimit);
+            const auto completed = [&] { return stamps.completed != 0 && stamps.submitted > 0; };
+            const bool answered  = wait(completed, answerLimit);
             // Before the button goes up, the page is asked something: a press it was holding arrives with that, a lost one does not.
             if (!answered)
                 static_cast<void>(window->evaluate("'awake'", 10s));

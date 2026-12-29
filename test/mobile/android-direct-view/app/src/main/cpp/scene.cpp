@@ -51,9 +51,7 @@ struct Host {
     std::shared_ptr<graphics::Session>         session;
     std::shared_ptr<graphics::SceneInputQueue> inputs = std::make_shared<graphics::SceneInputQueue>(256);
     graphics::InputRouter                      router{inputs};
-    graphics::RegionChannel<App>               regions{router, [this] {
-                                             return session;
-                                                       }};
+    graphics::RegionChannel<App>               regions{router, [this] { return session; }};
     std::string                                file;
     bool                                       routed{false};  ///< The contacts go through the router: the variant "regions".
     std::atomic<bool>                          still{false};
@@ -195,17 +193,13 @@ void start(JNIEnv* env, jobject view, const std::string& root, const std::string
             if (ui.viewId() != 0 && ui.isEmbeddedView())
                 ++host->proven;
         });
-        host->app.cppFunction("touched", [] {
-            ++host->touches;
-        });
+        host->app.cppFunction("touched", [] { ++host->touches; });
         host->app.cppFunction("saw", [](std::string word) {
             const std::scoped_lock lock{host->writing};
             host->pageSaw += (host->pageSaw.empty() ? "" : ",") + word;
         });
         host->regions.install(host->app);
-        host->regions.onRegions([](const graphics::RegionSet* set, const graphics::Geometry&) {
-            host->valid = set != nullptr;
-        });
+        host->regions.onRegions([](const graphics::RegionSet* set, const graphics::Geometry&) { host->valid = set != nullptr; });
         host->app.start();
         host->noEngine = host->engine.prepare();
         host->engine.presentAs(graphics::Presentation::nativeTarget);
@@ -216,9 +210,7 @@ void start(JNIEnv* env, jobject view, const std::string& root, const std::string
                                              {.layout = layout, .direct = host->app.directViewAccess(), .contentPolicy = {}, .refuseSurface = host->noEngine});
     host->routed      = regions && !beside;
     if (host->routed)
-        host->scene->routeInputs({&host->router, [] {
-                                      return host->regions.synchronize();
-                                  }});
+        host->scene->routeInputs({&host->router, [] { return host->regions.synchronize(); }});
     if (!first && host->session && host->session->attached()) {
         if (const auto moved = host->session->remount(host->scene); !moved)
             throw std::runtime_error(moved.error().message);

@@ -145,9 +145,7 @@ using UI  = App::UI;
 
 /// From any thread while the window's loop runs.
 void loseWebProcess() {
-    webfront::frontend::invokeOnUIThread(Frontend::uiExecutor(), [] {
-        provokeLoss(Frontend::nativeWindow().get().value());
-    });
+    webfront::frontend::invokeOnUIThread(Frontend::uiExecutor(), [] { provokeLoss(Frontend::nativeWindow().get().value()); });
 }
 
 webfront::Task invoke(std::function<void()> work) {
@@ -169,9 +167,7 @@ struct Pages {
     }
     std::optional<UI> at(std::size_t index) {
         std::unique_lock lock{mutex};
-        if (!arrived.wait_for(lock, 30s, [&] {
-                return pages.size() > index;
-            }))
+        if (!arrived.wait_for(lock, 30s, [&] { return pages.size() > index; }))
             return std::nullopt;
         return pages[index];
     }
@@ -205,9 +201,7 @@ int run() {
                                                          .limits  = {},
                                                          .context = mcp::Call{.tool = "code_run", .session = 1, .client = "test", .visibility = {}}
             },
-                                                     [ended](code::Outcome outcome) {
-                                                         ended->set_value(std::move(outcome));
-                                                     }));
+                                                     [ended](code::Outcome outcome) { ended->set_value(std::move(outcome)); }));
         }));
         return wait;
     };

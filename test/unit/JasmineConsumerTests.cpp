@@ -33,9 +33,7 @@ const Scenario consumerJasmine{"Consumer Jasmine configuration is bounded and re
                                                                R"({"files":["j","s"],"report":"r","report":"other"})",
                                                                R"({"files":["j","s"],"report":"r","shell":true})",
                                                                "{} trailing"})
-                                           requireThrows([&] {
-                                               jasmineConfiguration(text);
-                                           });
+                                           requireThrows([&] { jasmineConfiguration(text); });
                                    });
                                }};
 
@@ -88,27 +86,17 @@ const Scenario jasmineSession{"A Jasmine session serves its files in bounded chu
                                                    {         0.0,                       std::nan("")},
                                                    {         0.0,                           HUGE_VAL}
                                           })
-                                              requireThrows([&] {
-                                                  (void)session.read(7, index, offset);
-                                              });
+                                              requireThrows([&] { (void)session.read(7, index, offset); });
                                       });
                                       then("another page cannot read, count or report", [&] {
-                                          requireThrows([&] {
-                                              (void)session.count(8);
-                                          });
-                                          requireThrows([&] {
-                                              (void)session.read(8, 0, 0);
-                                          });
-                                          requireThrows([&] {
-                                              session.result(8, R"({"status":"passed"})");
-                                          });
+                                          requireThrows([&] { (void)session.count(8); });
+                                          requireThrows([&] { (void)session.read(8, 0, 0); });
+                                          requireThrows([&] { session.result(8, R"({"status":"passed"})"); });
                                       });
                                   });
                                   given("a page that was never attached", [&] {
                                       JasmineSession session{{"x"}, report.path};
-                                      requireThrows([&] {
-                                          (void)session.count(1);
-                                      });
+                                      requireThrows([&] { (void)session.count(1); });
                                   });
                               }};
 
@@ -117,9 +105,7 @@ const Scenario reloadedPage{"A reloaded page replaces the previous one, and noth
                                 JasmineSession session{{"x"}, report.path};
                                 require(session.attach(1));
                                 require(session.attach(2));
-                                requireThrows([&] {
-                                    (void)session.count(1);
-                                });
+                                requireThrows([&] { (void)session.count(1); });
                                 require(session.count(2) == 1);
                                 session.result(2, R"({"status":"passed"})");
                                 require(!session.attach(3));
@@ -135,9 +121,7 @@ const Scenario jasmineSessionValidates{
             require(session.attach(1));
             then("a malformed or ambiguous result is rejected and leaves the run failed", [&] {
                 for (const auto text : {"", "{}", R"({"status":"ok"})", R"({"status":"passed","status":"passed"})", "[]", R"({"status":"passed"} x)"})
-                    requireThrows([&] {
-                        session.result(1, text);
-                    });
+                    requireThrows([&] { session.result(1, text); });
                 require(session.exitCode() == 1);
                 require(!std::filesystem::exists(report.path));
             });
@@ -145,9 +129,7 @@ const Scenario jasmineSessionValidates{
                 session.result(1, R"({"format":1,"status":"passed","total":1})");
                 require(session.exitCode() == 0);
                 require(report.text() == "{\"format\":1,\"status\":\"passed\",\"total\":1}\n");
-                requireThrows([&] {
-                    session.result(1, R"({"status":"failed"})");
-                });
+                requireThrows([&] { session.result(1, R"({"status":"failed"})"); });
                 require(session.exitCode() == 0);
             });
             then("failed and error results keep a nonzero status", [&] {
@@ -158,9 +140,7 @@ const Scenario jasmineSessionValidates{
         given("a report that cannot be written", [&] {
             JasmineSession session{{"x"}, std::filesystem::temp_directory_path() / "webfront-missing-dir" / "report.json"};
             require(session.attach(1));
-            requireThrows([&] {
-                session.result(1, R"({"status":"passed"})");
-            });
+            requireThrows([&] { session.result(1, R"({"status":"passed"})"); });
             require(session.exitCode() == 1);
         });
     }};
@@ -208,25 +188,16 @@ const Scenario captureStoreScenario{"A capture store writes images only below it
                                             });
                                             then("a name that could leave the directory or add an extension is refused", [&] {
                                                 for (const auto* name : {"", "../x", "a/b", "a\\b", "a.png", ".", "..", "a b", "caf\xC3\xA9", "\xE9"})
-                                                    requireThrows<std::invalid_argument>([&] {
-                                                        store.screenshot(name);
-                                                    });
-                                                requireThrows<std::invalid_argument>([&] {
-                                                    store.screenshot(std::string(65, 'a'));
-                                                });
+                                                    requireThrows<std::invalid_argument>([&] { store.screenshot(name); });
+                                                requireThrows<std::invalid_argument>([&] { store.screenshot(std::string(65, 'a')); });
                                                 require(!std::filesystem::exists(directory.path));
                                             });
                                         });
                                         given("a window that cannot be captured", [&] {
-                                            CaptureStore store{directory.path, [](std::chrono::milliseconds) -> CaptureResult {
-                                                                   return std::unexpected("no window");
-                                                               }};
+                                            CaptureStore store{directory.path,
+                                                               [](std::chrono::milliseconds) -> CaptureResult { return std::unexpected("no window"); }};
                                             then("the diagnostic reaches the caller and nothing is written", [&] {
-                                                requireThrows(
-                                                    [&] {
-                                                        store.screenshot("x");
-                                                    },
-                                                    equals("Capture failed: no window"));
+                                                requireThrows([&] { store.screenshot("x"); }, equals("Capture failed: no window"));
                                                 require(!std::filesystem::exists(directory.path / "x.png"));
                                             });
                                         });
@@ -241,14 +212,9 @@ const Scenario captureStoreRecords{"A capture store records numbered images at a
                                                               }};
                                        given("a recording at 20 images per second", [&] {
                                            store.startRecording("run", 20);
-                                           then("a second recording is refused while it runs", [&] {
-                                               requireThrows<std::logic_error>([&] {
-                                                   store.startRecording("other", 10);
-                                               });
-                                           });
-                                           requireEventually([&] {
-                                               return calls >= 4;
-                                           });
+                                           then("a second recording is refused while it runs",
+                                                [&] { requireThrows<std::logic_error>([&] { store.startRecording("other", 10); }); });
+                                           requireEventually([&] { return calls >= 4; });
                                            const auto frames = store.stopRecording();
                                            then("the images are numbered from 0001 and roughly match the rate", [&] {
                                                require(frames >= 4);
@@ -257,22 +223,12 @@ const Scenario captureStoreRecords{"A capture store records numbered images at a
                                                require(std::filesystem::exists(directory.path / "run" / "0004.png"));
                                                require(frames == static_cast<std::size_t>(calls.load()));
                                            });
-                                           then("stopping again is an error", [&] {
-                                               requireThrows<std::logic_error>([&] {
-                                                   store.stopRecording();
-                                               });
-                                           });
+                                           then("stopping again is an error", [&] { requireThrows<std::logic_error>([&] { store.stopRecording(); }); });
                                        });
                                        given("a rate outside 1 to 30 or an invalid name", [&] {
-                                           requireThrows<std::invalid_argument>([&] {
-                                               store.startRecording("run", 0);
-                                           });
-                                           requireThrows<std::invalid_argument>([&] {
-                                               store.startRecording("run", 31);
-                                           });
-                                           requireThrows<std::invalid_argument>([&] {
-                                               store.startRecording("../run", 10);
-                                           });
+                                           requireThrows<std::invalid_argument>([&] { store.startRecording("run", 0); });
+                                           requireThrows<std::invalid_argument>([&] { store.startRecording("run", 31); });
+                                           requireThrows<std::invalid_argument>([&] { store.startRecording("../run", 10); });
                                        });
                                    }};
 
@@ -285,26 +241,15 @@ const Scenario recordingLoses{"A recording that loses its window reports the fai
                                                          return std::vector<std::uint8_t>{1};
                                                          }};
                                   store.startRecording("lost", 30);
-                                  requireEventually([&] {
-                                      return calls > 2;
-                                  });
-                                  requireThrows(
-                                      [&] {
-                                          store.stopRecording();
-                                      },
-                                      equals("Recording stopped: Capture failed: the window is closed"));
+                                  requireEventually([&] { return calls > 2; });
+                                  requireThrows([&] { store.stopRecording(); }, equals("Recording stopped: Capture failed: the window is closed"));
                               }};
 
 namespace {
 template <typename Poll>
 double pollUntilDone(Poll poll, std::source_location location = std::source_location::current()) {
     double value = -1;
-    requireEventually(
-        [&] {
-            return (value = poll()) >= 0;
-        },
-        std::chrono::seconds{30},
-        location);
+    requireEventually([&] { return (value = poll()) >= 0; }, std::chrono::seconds{30}, location);
     return value;
 }
 }  // namespace
@@ -321,81 +266,51 @@ const Scenario captureStoreTakes{"A capture store takes a screenshot without mak
                                          store.beginScreenshot("slow");  // returns at once
                                          then("it is pending, a second one is refused, and the result arrives later", [&] {
                                              require(!store.pollScreenshot().has_value());
-                                             requireThrows<std::logic_error>([&] {
-                                                 store.beginScreenshot("other");
-                                             });
+                                             requireThrows<std::logic_error>([&] { store.beginScreenshot("other"); });
                                              release = true;
                                              std::optional<std::size_t> size;
-                                             requireEventually([&] {
-                                                 return (size = store.pollScreenshot()).has_value();
-                                             });
+                                             requireEventually([&] { return (size = store.pollScreenshot()).has_value(); });
                                              require(size == 3);
                                              require(std::filesystem::exists(directory.path / "slow.png"));
-                                             requireThrows<std::logic_error>([&] {
-                                                 store.pollScreenshot();
-                                             });
+                                             requireThrows<std::logic_error>([&] { store.pollScreenshot(); });
                                          });
                                      });
-                                     given("an invalid name", [&] {
-                                         requireThrows<std::invalid_argument>([&] {
-                                             store.beginScreenshot("../x");
-                                         });
-                                     });
+                                     given("an invalid name", [&] { requireThrows<std::invalid_argument>([&] { store.beginScreenshot("../x"); }); });
                                      release = true;
                                  }};
 
 const Scenario asynchronousScreenshot{"An asynchronous screenshot reports a capture failure when polled", [] {
                                           CaptureDirectory directory{"asyncfail"};
-                                          CaptureStore     store{directory.path, [](std::chrono::milliseconds) -> CaptureResult {
-                                                                 return std::unexpected("no window");
-                                                                 }};
+                                          CaptureStore     store{directory.path,
+                                                                 [](std::chrono::milliseconds) -> CaptureResult { return std::unexpected("no window"); }};
                                           store.beginScreenshot("x");
                                           std::optional<std::size_t> size;
-                                          requireThrows(
-                                              [&] {
-                                                  [&] {
-                                                      waitUntil([&] {
-                                                          return (size = store.pollScreenshot()).has_value();
-                                                      });
-                                                  }();
-                                              },
-                                              equals("Capture failed: no window"));
+                                          requireThrows([&] { [&] { waitUntil([&] { return (size = store.pollScreenshot()).has_value(); }); }(); },
+                                                        equals("Capture failed: no window"));
                                       }};
 
 const Scenario recordingStops{"A recording stops on request and reports its count by polling", [] {
                                   CaptureDirectory directory{"stop"};
                                   CaptureStore     store{directory.path, fakeImage};
                                   store.startRecording("run", 30);
-                                  requireEventually([&] {
-                                      return fileExists(directory.path / "run" / "0002.png");
-                                  });
+                                  requireEventually([&] { return fileExists(directory.path / "run" / "0002.png"); });
                                   store.requestStop();
                                   std::optional<std::size_t> frames;
-                                  requireEventually([&] {
-                                      return (frames = store.pollRecording()).has_value();
-                                  });
+                                  requireEventually([&] { return (frames = store.pollRecording()).has_value(); });
                                   require(frames.has_value());
                                   require(*frames >= 2);
-                                  requireThrows<std::logic_error>([&] {
-                                      store.requestStop();
-                                  });
-                                  requireThrows<std::logic_error>([&] {
-                                      store.pollRecording();
-                                  });
+                                  requireThrows<std::logic_error>([&] { store.requestStop(); });
+                                  requireThrows<std::logic_error>([&] { store.pollRecording(); });
                               }};
 
 const Scenario recordingEnds{"A recording ends by itself at the image limit and can still be collected", [] {
                                  CaptureDirectory directory{"limit"};
                                  CaptureStore     store{directory.path, fakeImage, 3};
                                  store.startRecording("run", 30);
-                                 requireEventually([&] {
-                                     return fileExists(directory.path / "run" / "0003.png");
-                                 });
+                                 requireEventually([&] { return fileExists(directory.path / "run" / "0003.png"); });
                                  store.requestStop();  // finished or about to: not an error
                                  std::optional<std::size_t> frames;
-                                 requireEventually([&] {
-                                     return (frames = store.pollRecording()).has_value();
-                                 });
+                                 requireEventually([&] { return (frames = store.pollRecording()).has_value(); });
                                  require(frames == 3);
                                  require(!std::filesystem::exists(directory.path / "run" / "0004.png"));
                                  store.startRecording("again", 30);  // the slot is free once collected
@@ -408,12 +323,8 @@ const Scenario captureNobody{"A capture that nobody collects does not block the 
                                  given("a screenshot that finished but was never polled", [&] {
                                      store.beginScreenshot("a");
                                      then("a concurrent request cannot take over its result", [&] {
-                                         requireEventually([&] {
-                                             return fileExists(directory.path / "a.png");
-                                         });
-                                         requireThrows<std::logic_error>([&] {
-                                             store.beginScreenshot("b");
-                                         });
+                                         requireEventually([&] { return fileExists(directory.path / "a.png"); });
+                                         requireThrows<std::logic_error>([&] { store.beginScreenshot("b"); });
                                          require(pollUntilDone([&] {
                                                      const auto size = store.pollScreenshot();
                                                      return size ? static_cast<double>(*size) : -1.0;
@@ -464,14 +375,10 @@ const Scenario recordingNever{"A recording never erases the images of an earlier
                                   CaptureDirectory directory{"duplicate"};
                                   CaptureStore     store{directory.path, fakeImage};
                                   store.startRecording("run", 30);
-                                  requireEventually([&] {
-                                      return fileExists(directory.path / "run" / "0001.png");
-                                  });
+                                  requireEventually([&] { return fileExists(directory.path / "run" / "0001.png"); });
                                   const auto frames = store.stopRecording();
                                   require(frames >= 1);
-                                  requireThrows<std::logic_error>([&] {
-                                      store.startRecording("run", 30);
-                                  });
+                                  requireThrows<std::logic_error>([&] { store.startRecording("run", 30); });
                                   require(std::filesystem::exists(directory.path / "run" / "0001.png"));
                                   given("images left by an earlier run in a fresh store", [&] {
                                       CaptureStore fresh{directory.path, fakeImage};
@@ -490,13 +397,9 @@ const Scenario stopRequest{"A stop request belongs to its own recording", [] {
                                store.startRecording("one", 30);
                                store.requestStop();
                                std::optional<std::size_t> frames;
-                               requireEventually([&] {
-                                   return (frames = store.pollRecording()).has_value();
-                               });
-                               store.startRecording("two", 30);  // must not inherit, nor lose, the earlier stop request
-                               requireEventually([&] {
-                                   return fileExists(directory.path / "two" / "0003.png");
-                               });
+                               requireEventually([&] { return (frames = store.pollRecording()).has_value(); });
+                               store.startRecording("two", 30);      // must not inherit, nor lose, the earlier stop request
+                               requireEventually([&] { return fileExists(directory.path / "two" / "0003.png"); });
                                require(store.stopRecording() == 3);  // reached its own image limit: it was not stopped early by the first request
                            }};
 
@@ -524,15 +427,11 @@ const Scenario destroyingStore{"Destroying a store does not wait for a window th
                                    {
                                        CaptureStore store{directory.path, blockedUntilReleased(gate)};
                                        store.beginScreenshot("stuck");
-                                       requireEventually([&] {
-                                           return gate->entered.load();
-                                       });
+                                       requireEventually([&] { return gate->entered.load(); });
                                    }
                                    const auto elapsed = std::chrono::steady_clock::now() - started;
                                    gate->release      = true;  // the detached worker ends alone, only touching state it owns
-                                   requireEventually([&] {
-                                       return gate->left.load();
-                                   });
+                                   requireEventually([&] { return gate->left.load(); });
                                    require(elapsed < std::chrono::seconds{5});
                                }};
 
@@ -544,52 +443,30 @@ const Scenario captureCallbacks{"Capture callbacks of a Jasmine session obey the
                                     require(session.attach(1));
                                     then("the instrumented page captures and another page cannot", [&] {
                                         session.screenshotStart(1, "ok");
-                                        require(pollUntilDone([&] {
-                                                    return session.screenshotPoll(1);
-                                                })
-                                                == 4);
-                                        requireThrows([&] {
-                                            session.screenshotStart(2, "no");
-                                        });
-                                        requireThrows([&] {
-                                            (void)session.screenshotPoll(2);
-                                        });
-                                        requireThrows([&] {
-                                            session.recordStart(2, "no", 10);
-                                        });
-                                        requireThrows([&] {
-                                            session.recordStop(2);
-                                        });
-                                        requireThrows([&] {
-                                            (void)session.recordPoll(2);
-                                        });
+                                        require(pollUntilDone([&] { return session.screenshotPoll(1); }) == 4);
+                                        requireThrows([&] { session.screenshotStart(2, "no"); });
+                                        requireThrows([&] { (void)session.screenshotPoll(2); });
+                                        requireThrows([&] { session.recordStart(2, "no", 10); });
+                                        requireThrows([&] { session.recordStop(2); });
+                                        requireThrows([&] { (void)session.recordPoll(2); });
                                     });
                                     then("a recording is stopped and collected through the session", [&] {
                                         session.recordStart(1, "clip", 30);
-                                        requireEventually([&] {
-                                            return fileExists(directory.path / "clip" / "0002.png");
-                                        });
+                                        requireEventually([&] { return fileExists(directory.path / "clip" / "0002.png"); });
                                         session.recordStop(1);
-                                        require(pollUntilDone([&] {
-                                                    return session.recordPoll(1);
-                                                })
-                                                >= 2);
+                                        require(pollUntilDone([&] { return session.recordPoll(1); }) >= 2);
                                     });
                                     then("a page that replaces the instrumented one finds the recording slot free", [&] {
                                         session.recordStart(1, "abandoned", 30);
                                         require(session.attach(2));  // a reload: page 1 can no longer collect its recording
                                         // The slot is free as soon as attach returns, with no polling for the old recording to end.
-                                        requireNothrow([&] {
-                                            session.recordStart(2, "again", 30);
-                                        });
+                                        requireNothrow([&] { session.recordStart(2, "again", 30); });
                                         session.recordStop(2);
                                     });
                                     then("a session without a directory refuses to capture", [&] {
                                         JasmineSession bare{{"x"}, report.path};
                                         require(bare.attach(1));
-                                        requireThrows([&] {
-                                            bare.screenshotStart(1, "ok");
-                                        });
+                                        requireThrows([&] { bare.screenshotStart(1, "ok"); });
                                     });
                                 }};
 
@@ -597,9 +474,7 @@ const Scenario windowRegistration{"A window registration is replaced by a later 
                                       using webfront::frontend::capturePng;
                                       using webfront::frontend::CaptureRegistration;
                                       const auto answer = [](std::uint8_t byte) {
-                                          return [byte](std::chrono::milliseconds) -> CaptureResult {
-                                              return std::vector<std::uint8_t>{byte};
-                                          };
+                                          return [byte](std::chrono::milliseconds) -> CaptureResult { return std::vector<std::uint8_t>{byte}; };
                                       };
                                       require(!capturePng().has_value());  // nothing registered
                                       {
@@ -621,9 +496,8 @@ const Scenario jasmineConfigurationAccepts{"The Jasmine configuration accepts an
                                                using webfront::testing::detail::jasmineConfiguration;
                                                require(jasmineConfiguration(R"({"files":["j","s"],"report":"r","captures":"c"})").captures == "c");
                                                require(jasmineConfiguration(R"({"files":["j","s"],"report":"r"})").captures.empty());
-                                               requireThrows([&] {
-                                                   jasmineConfiguration(R"({"files":["j","s"],"report":"r","captures":"a","captures":"b"})");
-                                               });
+                                               requireThrows(
+                                                   [&] { jasmineConfiguration(R"({"files":["j","s"],"report":"r","captures":"a","captures":"b"})"); });
                                            }};
 
 const Scenario abandoningRecording{"Abandoning a recording frees its slot before it returns, unless the window blocks the worker", [] {
@@ -633,18 +507,12 @@ const Scenario abandoningRecording{"Abandoning a recording frees its slot before
                                            store.startRecording("first", 30);
                                            store.abandon();
                                            then("a new recording starts at once", [&] {
-                                               requireNothrow([&] {
-                                                   store.startRecording("second", 30);
-                                               });
-                                               requireNothrow([&] {
-                                                   store.stopRecording();
-                                               });
+                                               requireNothrow([&] { store.startRecording("second", 30); });
+                                               requireNothrow([&] { store.stopRecording(); });
                                            });
                                            then("abandoning with nothing running is not an error", [&] {
                                                store.abandon();
-                                               requireNothrow([&] {
-                                                   store.abandon();
-                                               });
+                                               requireNothrow([&] { store.abandon(); });
                                            });
                                        });
                                        given("a window that does not answer", [&] {
@@ -652,22 +520,17 @@ const Scenario abandoningRecording{"Abandoning a recording frees its slot before
                                            {
                                                CaptureStore store{directory.path, blockedUntilReleased(gate)};
                                                store.startRecording("blocked", 30);
-                                               requireEventually([&] {
-                                                   return gate->entered.load();
-                                               });  // The worker is inside the window's capture, not yet started.
+                                               requireEventually(
+                                                   [&] { return gate->entered.load(); });  // The worker is inside the window's capture, not yet started.
                                                const auto begin = std::chrono::steady_clock::now();
                                                store.abandon();
                                                then("it waits only the grace period, and the slot stays taken", [&] {
                                                    require(std::chrono::steady_clock::now() - begin < std::chrono::seconds{3});
-                                                   requireThrows<std::logic_error>([&] {
-                                                       store.startRecording("next", 30);
-                                                   });
+                                                   requireThrows<std::logic_error>([&] { store.startRecording("next", 30); });
                                                });
                                                gate->release = true;
                                            }
-                                           requireEventually([&] {
-                                               return gate->left.load();
-                                           });
+                                           requireEventually([&] { return gate->left.load(); });
                                        });
                                    }};
 
@@ -675,25 +538,17 @@ const Scenario twoRecording{"Two recording names that differ only by case are on
                                 CaptureDirectory directory{"case"};
                                 CaptureStore     store{directory.path, fakeImage};
                                 store.startRecording("run", 30);
-                                requireEventually([&] {
-                                    return fileExists(directory.path / "run" / "0002.png");
-                                });
+                                requireEventually([&] { return fileExists(directory.path / "run" / "0002.png"); });
                                 const auto frames = store.stopRecording();
                                 then("the second name is refused before anything is erased", [&] {
-                                    requireThrows<std::logic_error>([&] {
-                                        store.startRecording("Run", 30);
-                                    });
-                                    requireThrows<std::logic_error>([&] {
-                                        store.startRecording("RUN", 30);
-                                    });
+                                    requireThrows<std::logic_error>([&] { store.startRecording("Run", 30); });
+                                    requireThrows<std::logic_error>([&] { store.startRecording("RUN", 30); });
                                     require(fileExists(directory.path / "run" / "0001.png"));
                                     require(fileExists(directory.path / "run" / "0002.png"));
                                     require(frames >= 2);
                                 });
                                 then("a different name is still accepted", [&] {
-                                    requireNothrow([&] {
-                                        store.startRecording("run2", 30);
-                                    });
+                                    requireNothrow([&] { store.startRecording("run2", 30); });
                                     store.stopRecording();
                                 });
                             }};
@@ -722,24 +577,18 @@ const Scenario windowCloses{"A window that closes answers the captures it never 
                                     });
                                     when("the request is answered or gives up before the window closes", [&] {
                                         pending.untrack(request);
-                                        then("closing has nothing left to answer", [&] {
-                                            require(pending.close().empty());
-                                        });
+                                        then("closing has nothing left to answer", [&] { require(pending.close().empty()); });
                                     });
                                 });
                                 given("a window that has not opened yet", [&] {
                                     Pending pending;
-                                    then("no request is accepted", [&] {
-                                        require(!pending.track(std::make_shared<FakeCapture>()));
-                                    });
+                                    then("no request is accepted", [&] { require(!pending.track(std::make_shared<FakeCapture>())); });
                                 });
                                 given("a window that is closed and then opened again", [&] {
                                     Pending pending;
                                     pending.open();
                                     static_cast<void>(pending.close());
                                     pending.open();
-                                    then("requests are accepted again", [&] {
-                                        require(pending.track(std::make_shared<FakeCapture>()));
-                                    });
+                                    then("requests are accepted again", [&] { require(pending.track(std::make_shared<FakeCapture>())); });
                                 });
                             }};

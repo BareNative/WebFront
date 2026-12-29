@@ -75,9 +75,7 @@ struct Client {
 std::vector<Object> rows(std::string_view array) {
     std::vector<Object> values;
     json::Reader        reader{array};
-    reader.array([&] {
-        values.emplace_back(reader.rawValue());
-    });
+    reader.array([&] { values.emplace_back(reader.rawValue()); });
     reader.end();
     return values;
 }
@@ -98,17 +96,11 @@ const Scenario stateToolsRead{
         std::filesystem::create_directory(root.path() / "project");
         StateApp app(root.path() / "project", WebFrontConfig{.port = "0"});
         app.bootstrap("developer", {.environment = environment, .integrity = "sha512-abc"});
-        app.cppFunction("app.greet", [](std::string who) {
-            return "Hello, " + who;
-        });
+        app.cppFunction("app.greet", [](std::string who) { return "Hello, " + who; });
         std::vector<std::string> names{"ada", "grace", "edsger"};
         std::string              essay(200'000, 'x');
-        auto                     watched = app.watch("names", [&]() -> const std::vector<std::string>& {
-            return names;
-        });
-        auto                     written = app.watch("essay", [&](inspect::Visit<std::string> visit) {
-            visit(essay);
-        });
+        auto                     watched = app.watch("names", [&]() -> const std::vector<std::string>& { return names; });
+        auto                     written = app.watch("essay", [&](inspect::Visit<std::string> visit) { visit(essay); });
         require(static_cast<bool>(watched));
         auto   automation = enableAutomation(app, quietly({"state"}, root.path() / "sessions"));
         Client client{*automation->controller()};
@@ -270,9 +262,7 @@ const Scenario stateToolsRead{
         given("the registry of the application", [&] {
             then("the registered functions are listed with their TypeScript signature and where they were registered", [&] {
                 const auto functions = rows(client.read("webfront.state.functions").raw("functions"));
-                const auto greet     = std::ranges::find_if(functions, [](const Object& row) {
-                    return row.string("name") == "app.greet";
-                });
+                const auto greet     = std::ranges::find_if(functions, [](const Object& row) { return row.string("name") == "app.greet"; });
                 require(greet != functions.end());
                 requireEqual(greet->string("signature"), std::string{"(a: string) => Promise<string>"});
                 require(greet->string("location").find("AutomationStateTests.cpp") != std::string::npos);
@@ -375,9 +365,7 @@ const Scenario stateToolsRead{
 
         given("a session that was closed", [&] {
             automation->close();
-            then("its reads are refused", [&] {
-                requireEqual(client.refused("webfront.state.watches"), std::string{"not_ready"});
-            });
+            then("its reads are refused", [&] { requireEqual(client.refused("webfront.state.watches"), std::string{"not_ready"}); });
         });
       }
 };
@@ -393,9 +381,7 @@ const Scenario stateToolsNeedTheGrant{
             StateApp app(root.path() / "project", WebFrontConfig{.port = "0"});
             app.bootstrap("developer", {.environment = environment, .integrity = "sha512-abc"});
             int    counter    = 0;
-            auto   watched    = app.watch("counter", [&]() -> const int& {
-                return counter;
-            });
+            auto   watched    = app.watch("counter", [&]() -> const int& { return counter; });
             auto   automation = enableAutomation(app, quietly({"check", "inspect"}, root.path() / "sessions"));
             Client client{*automation->controller()};
             then("the tools are the four of the session", [&] {
@@ -425,9 +411,7 @@ const Scenario stateToolsNeedTheGrant{
             StateApp app(root.path() / "project", WebFrontConfig{.port = "0"});
             then("it has no reads, and the `state` grant is refused when automation is enabled", [&] {
                 require(app.inspectorReads() == nullptr);
-                requireThrows([&] {
-                    static_cast<void>(enableAutomation(app, quietly({"state"}, root.path() / "sessions")));
-                });
+                requireThrows([&] { static_cast<void>(enableAutomation(app, quietly({"state"}, root.path() / "sessions"))); });
             });
         });
         given("a session built without a reader", [&] {
@@ -464,9 +448,7 @@ const Scenario stateToolsNeedTheGrant{
                 const auto result = client.call("webfront.state.watches");
                 requireEqual(result.raw("isError"), std::string{"true"});
                 requireEqual(Object(result.raw("structuredContent")).string("error"), std::string{"source failed: \xEF\xBF\xBD\xEF\xBF\xBD"});
-                checkNothrow([&] {
-                    validateInput(result.raw("structuredContent"));
-                });
+                checkNothrow([&] { validateInput(result.raw("structuredContent")); });
             });
             then("a read is not audited, so that polling does not evict the refusals", [&] {
                 static_cast<void>(session.read("webfront.state.limits", Object("{\"session\":" + json::quote(identity) + "}")));
@@ -489,24 +471,14 @@ const Scenario packageReads{"The locked packages are read by operations of their
                                     };
                                     session.poll();
                                     then("list takes no argument, why and info take one plain package name", [&] {
-                                        checkNothrow([&] {
-                                            static_cast<void>(start(session, "list", "{}"));
-                                        });
+                                        checkNothrow([&] { static_cast<void>(start(session, "list", "{}")); });
                                         session.complete("run-1", R"({"exitCode":0,"output":"react@19.3.1"})");
-                                        requireThrows([&] {
-                                            static_cast<void>(start(session, "list", R"({"package":"react"})"));
-                                        });
+                                        requireThrows([&] { static_cast<void>(start(session, "list", R"({"package":"react"})")); });
                                         for (const auto* operation : {"why", "info"}) {
-                                            requireThrows([&] {
-                                                static_cast<void>(start(session, operation, "{}"));
-                                            });
-                                            requireThrows([&] {
-                                                static_cast<void>(start(session, operation, R"({"package":"--tree"})"));
-                                            });
+                                            requireThrows([&] { static_cast<void>(start(session, operation, "{}")); });
+                                            requireThrows([&] { static_cast<void>(start(session, operation, R"({"package":"--tree"})")); });
                                         }
-                                        checkNothrow([&] {
-                                            static_cast<void>(start(session, "why", R"({"package":"scheduler"})"));
-                                        });
+                                        checkNothrow([&] { static_cast<void>(start(session, "why", R"({"package":"scheduler"})")); });
                                     });
                                     then("the page is told which environment runs them", [&] {
                                         const auto versioned = session.versionedOperations();
@@ -561,9 +533,7 @@ const Scenario stateTexts{"A value read in the application is always valid JSON 
                                   requireEqual(state::detail::text("\xC0\xAF"), std::string{"\"\xEF\xBF\xBD\xEF\xBF\xBD\""});
                                   requireEqual(state::detail::text("\xED\xA0\x80"), std::string{"\"\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\""});
                                   requireEqual(state::detail::text("q\"\n"), std::string{"\"q\\\"\\u000a\""});
-                                  checkNothrow([&] {
-                                      Object("{\"v\":" + state::detail::text(std::string("\x80\xF5\xE2\x28\xA1", 5)) + "}");
-                                  });
+                                  checkNothrow([&] { Object("{\"v\":" + state::detail::text(std::string("\x80\xF5\xE2\x28\xA1", 5)) + "}"); });
                               });
                               then("numbers keep whole values exact and never give a text JSON refuses", [&] {
                                   requireEqual(state::detail::number(0), std::string{"0"});

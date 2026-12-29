@@ -59,12 +59,8 @@ JNIEXPORT jstring JNICALL Java_org_webfront_spike_Spike_startLoopback(JNIEnv* en
     const std::string documentRoot = path;
     env->ReleaseStringUTFChars(root, path);
     loopback = std::make_unique<LoopbackApp>(webfront::WebFrontConfig{.documentRoot = documentRoot});
-    loopback->cppFunction<std::vector<std::uint8_t>, std::vector<std::uint8_t>>("echoBytes", [](const std::vector<std::uint8_t>& bytes) {
-        return bytes;
-    });
-    loopback->cppFunction<std::string, std::string>("echoString", [](const std::string& value) {
-        return value;
-    });
+    loopback->cppFunction<std::vector<std::uint8_t>, std::vector<std::uint8_t>>("echoBytes", [](const std::vector<std::uint8_t>& bytes) { return bytes; });
+    loopback->cppFunction<std::string, std::string>("echoString", [](const std::string& value) { return value; });
     loopback->start("spike.html");
     return env->NewStringUTF(std::string(loopback->port()).c_str());
 }

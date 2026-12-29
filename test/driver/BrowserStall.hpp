@@ -57,9 +57,7 @@ inline std::vector<BrowserProcess> browserProcesses() {
     CloseHandle(snapshot);
     auto browsers = engines;
     std::erase_if(browsers, [&](const BrowserProcess& candidate) {
-        return std::ranges::any_of(engines, [&](const BrowserProcess& other) {
-            return other.id == candidate.parent;
-        });
+        return std::ranges::any_of(engines, [&](const BrowserProcess& other) { return other.id == candidate.parent; });
     });
     return browsers;
 }
@@ -69,9 +67,7 @@ inline std::uint64_t processorMilliseconds(HANDLE process) {
     FILETIME created{}, exited{}, kernel{}, user{};
     if (!GetProcessTimes(process, &created, &exited, &kernel, &user))
         return 0;
-    const auto ticks = [](const FILETIME& time) {
-        return (static_cast<std::uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
-    };
+    const auto ticks = [](const FILETIME& time) { return (static_cast<std::uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime; };
     return (ticks(kernel) + ticks(user)) / 10'000;
 }
 
@@ -203,9 +199,7 @@ public:
     explicit StallWatch(std::chrono::seconds limit)
         : worker([this, limit] {
               std::unique_lock lock{mutex};
-              if (changed.wait_for(lock, limit, [this] {
-                      return finished;
-                  }))
+              if (changed.wait_for(lock, limit, [this] { return finished; }))
                   return;
               std::cerr << "Still running after " << limit.count() << " s" << std::endl;
               stallReport();

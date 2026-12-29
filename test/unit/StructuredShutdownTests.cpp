@@ -59,9 +59,7 @@ struct ShutdownContext {
         next();
         if (!foreignQueued) {
             foreignQueued = true;
-            ready.push_back([state = trace] {
-                ++state->foreignCompletions;
-            });
+            ready.push_back([state = trace] { ++state->foreignCompletions; });
         }
         return 1;
     }
@@ -156,17 +154,11 @@ const Scenario serverDrain{"Server drain joins its pending connection without dr
                                        require(trace->liveSockets == 1);
                                        when("shutdown cancellation is queued on the context", [&] {
                                            server.drain();
-                                           then("the connection is destroyed before drain returns", [&] {
-                                               check(trace->liveSockets == 0);
-                                           });
-                                           andThen("join does not require unrelated context work to finish", [&] {
-                                               check(trace->foreignCompletions == 0);
-                                           });
+                                           then("the connection is destroyed before drain returns", [&] { check(trace->liveSockets == 0); });
+                                           andThen("join does not require unrelated context work to finish", [&] { check(trace->foreignCompletions == 0); });
                                        });
                                    }
-                                   then("no connection outlives the server", [&] {
-                                       check(trace->liveSockets == 0);
-                                   });
+                                   then("no connection outlives the server", [&] { check(trace->liveSockets == 0); });
                                });
                            }};
 
@@ -183,9 +175,7 @@ const Scenario trackedTask{"Tracked task errors are logged and do not prevent jo
                                namespace log = webfront::log;
                                std::vector<std::string> lines;
                                log::setLogLevel(log::Error);
-                               auto handle = log::addSinks([&](std::string_view text) {
-                                   lines.emplace_back(text);
-                               });
+                               auto handle = log::addSinks([&](std::string_view text) { lines.emplace_back(text); });
                                given("tasks that fail with standard and nonstandard exceptions", [&] {
                                    webfront::testing::InlineTaskScope scope;
                                    when("they are spawned into a scope", [&] {
@@ -195,12 +185,9 @@ const Scenario trackedTask{"Tracked task errors are logged and do not prevent jo
                                        log::removeSinks(handle);
                                        then("both errors are logged and the scope can be drained", [&] {
                                            check(lines.size() == 2);
-                                           check(std::ranges::any_of(lines, [](const auto& line) {
-                                               return line.ends_with("Network task failed: tracked failure");
-                                           }));
-                                           check(std::ranges::any_of(lines, [](const auto& line) {
-                                               return line.ends_with("Network task failed");
-                                           }));
+                                           check(std::ranges::any_of(lines,
+                                                                     [](const auto& line) { return line.ends_with("Network task failed: tracked failure"); }));
+                                           check(std::ranges::any_of(lines, [](const auto& line) { return line.ends_with("Network task failed"); }));
                                        });
                                    });
                                });

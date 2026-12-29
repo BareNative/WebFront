@@ -101,9 +101,7 @@ const Scenario webLinkSettles{"WebLink settles correlated asynchronous results",
                                           });
                                           InjectableSocket::receive(response);
 
-                                          then("the future receives the decoded value", [&] {
-                                              require(result.get() == "done");
-                                          });
+                                          then("the future receives the decoded value", [&] { require(result.get() == "done"); });
                                       });
 
                                       when("the browser returns an exception", [&] {
@@ -114,9 +112,7 @@ const Scenario webLinkSettles{"WebLink settles correlated asynchronous results",
                                           });
                                           InjectableSocket::receive(response);
 
-                                          then("the future rethrows it with its message", [&] {
-                                              require(futureError(result) == "JavaScript failed");
-                                          });
+                                          then("the future rethrows it with its message", [&] { require(futureError(result) == "JavaScript failed"); });
                                       });
                                   });
 
@@ -127,11 +123,7 @@ const Scenario webLinkSettles{"WebLink settles correlated asynchronous results",
                                           auto response = returnMessage(callId, [](auto&, auto&) { });
                                           InjectableSocket::receive(response);
 
-                                          then("the future completes", [&] {
-                                              requireNothrow([&] {
-                                                  result.get();
-                                              });
-                                          });
+                                          then("the future completes", [&] { requireNothrow([&] { result.get(); }); });
                                       });
                                   });
                               }};
@@ -163,9 +155,8 @@ const Scenario browserRejection{"A browser rejection reaches C++ with its code",
                                             message.encodeParameter(error, frame);
                                             frame.freeze();
                                         }));
-                                        then("the future throws a BridgeError with that code and message", [&] {
-                                            require(futureFailure(result) == pair<string, string>{"denied", "the user said no"});
-                                        });
+                                        then("the future throws a BridgeError with that code and message",
+                                             [&] { require(futureFailure(result) == pair<string, string>{"denied", "the user said no"}); });
                                     });
                                     given("a pending call the browser rejects with a plain error", [&] {
                                         auto [callId, result] = link.expectResult<string>();
@@ -174,9 +165,8 @@ const Scenario browserRejection{"A browser rejection reaches C++ with its code",
                                             message.encodeParameter(error, frame);
                                             frame.freeze();
                                         }));
-                                        then("the code is the generic one", [&] {
-                                            require(futureFailure(result) == pair<string, string>{string(bridge_code::generic), "plain failure"});
-                                        });
+                                        then("the code is the generic one",
+                                             [&] { require(futureFailure(result) == pair<string, string>{string(bridge_code::generic), "plain failure"}); });
                                     });
                                     given("a pending call the browser rejects with a code of the bridge", [&] {
                                         auto [callId, result] = link.expectResult<void>();
@@ -198,17 +188,14 @@ const Scenario browserRejection{"A browser rejection reaches C++ with its code",
                                             message.encodeParameter(text, frame);
                                             frame.freeze();
                                         }));
-                                        then("the failure has the malformed code", [&] {
-                                            require(futureFailure(result).first == bridge_code::malformed);
-                                        });
+                                        then("the failure has the malformed code", [&] { require(futureFailure(result).first == bridge_code::malformed); });
                                     });
                                     given("a call pending when the connection closes", [&] {
                                         auto [callId, result] = link.expectResult<string>();
                                         static_cast<void>(callId);
                                         InjectableSocket::fail(make_error_code(errc::connection_reset));
-                                        then("the failure has the disconnected code", [&] {
-                                            require(futureFailure(result).first == bridge_code::disconnected);
-                                        });
+                                        then("the failure has the disconnected code",
+                                             [&] { require(futureFailure(result).first == bridge_code::disconnected); });
                                     });
                                 }};
 
@@ -219,14 +206,11 @@ const Scenario webLinkRejects{"WebLink rejects incomplete asynchronous results",
 
                                   given("a pending value whose return is malformed", [&] {
                                       auto [callId, result] = link.expectResult<string>();
-                                      auto response         = returnMessage(callId, [](auto& message, auto&) {
-                                          message.setParametersCount(1);
-                                      });
+                                      auto response         = returnMessage(callId, [](auto& message, auto&) { message.setParametersCount(1); });
                                       InjectableSocket::receive(response);
 
-                                      then("the future receives the decoding error", [&] {
-                                          require(futureError(result) == "Not enough data for msg::FunctionCall::decodeParameter");
-                                      });
+                                      then("the future receives the decoding error",
+                                           [&] { require(futureError(result) == "Not enough data for msg::FunctionCall::decodeParameter"); });
                                   });
 
                                   given("a pending value when the browser disconnects", [&] {
@@ -234,9 +218,8 @@ const Scenario webLinkRejects{"WebLink rejects incomplete asynchronous results",
                                       static_cast<void>(callId);
                                       InjectableSocket::fail(make_error_code(errc::connection_reset));
 
-                                      then("the future receives a connection error", [&] {
-                                          require(futureError(result).starts_with("Browser connection closed:"));
-                                      });
+                                      then("the future receives a connection error",
+                                           [&] { require(futureError(result).starts_with("Browser connection closed:")); });
                                   });
                               }};
 
@@ -299,9 +282,7 @@ const Scenario webLinkDispatches{"WebLink dispatches browser messages and alloca
                                      given("an explicit error response", [&] {
                                          link.sendError(12, "not available");
 
-                                         then("the encoded exception is written", [&] {
-                                             require(InjectableSocket::hasWrittenData());
-                                         });
+                                         then("the encoded exception is written", [&] { require(InjectableSocket::hasWrittenData()); });
                                      });
 
                                      given("an application error with a code, and one that tries to pass for the bridge's", [&] {
@@ -325,29 +306,22 @@ const Scenario webLinkDispatches{"WebLink dispatches browser messages and alloca
                                              require(callId == 0);
                                              require(futureError(result) == "Browser connection closed");
                                          });
-                                         then("the link reports the disconnection once", [&] {
-                                             require(events == vector{WebLinkEvent::Code::closed});
-                                         });
+                                         then("the link reports the disconnection once", [&] { require(events == vector{WebLinkEvent::Code::closed}); });
                                      });
                                  }};
 
-const Scenario webLinkReportsBrowser{"WebLink reports a browser's close frame as its disconnection", [] {
-                                         InjectableSocket::reset();
-                                         vector<WebLinkEvent::Code>    events;
-                                         InlineTaskScope               scope;
-                                         WebLink<InjectableNetworking> link{InjectableSocket{},
-                                                                            10,
-                                                                            [&](WebLinkEvent event) {
-                                                                                events.push_back(event.code);
-                                                                            },
-                                                                            scope};
-                                         when("the browser sends a close frame", [&] {
-                                             InjectableSocket::receive(std::array{byte{0x88}, byte{0x80}, byte{1}, byte{2}, byte{3}, byte{4}});
-                                             then("the link reports one disconnection, and none when it is destroyed", [&] {
-                                                 require(events == vector{WebLinkEvent::Code::closed});
-                                             });
-                                         });
-                                     }};
+const Scenario webLinkReportsBrowser{
+    "WebLink reports a browser's close frame as its disconnection",
+    [] {
+        InjectableSocket::reset();
+        vector<WebLinkEvent::Code>    events;
+        InlineTaskScope               scope;
+        WebLink<InjectableNetworking> link{InjectableSocket{}, 10, [&](WebLinkEvent event) { events.push_back(event.code); }, scope};
+        when("the browser sends a close frame", [&] {
+            InjectableSocket::receive(std::array{byte{0x88}, byte{0x80}, byte{1}, byte{2}, byte{3}, byte{4}});
+            then("the link reports one disconnection, and none when it is destroyed", [&] { require(events == vector{WebLinkEvent::Code::closed}); });
+        });
+    }};
 
 const Scenario webLinkDispatchesEvery{"WebLink dispatches every WebSocket frame coalesced in one read", [] {
                                           InjectableSocket::reset();
@@ -519,16 +493,12 @@ const Scenario linkWakes{"A link wakes a writer once its write queue drains", []
                              given("a link destroyed while a task waits", [&] {
                                  networking::Spawn(scope, networking::ex::inline_scheduler{}, waitWrites(Writes{link, 0}, woken));
                                  link.reset();
-                                 then("the task resumes: nothing is left to wait for", [&] {
-                                     check(woken);
-                                 });
+                                 then("the task resumes: nothing is left to wait for", [&] { check(woken); });
                              });
                              given("a link that is gone", [&] {
                                  std::weak_ptr<WebLink<InjectableNetworking>> gone;
                                  networking::Spawn(scope, networking::ex::inline_scheduler{}, waitWrites(Writes{gone, 0}, woken));
-                                 then("the task does not wait", [&] {
-                                     check(woken);
-                                 });
+                                 then("the task does not wait", [&] { check(woken); });
                              });
                              InjectableSocket::deferWrites(false);
                              while (InjectableSocket::completeDeferredWrites() > 0) { }
@@ -541,9 +511,7 @@ const Scenario writerResumes{"A writer resumes after a failed write reported the
                                  auto                       link = make_shared<WebLink<InjectableNetworking>>(
                                      InjectableSocket{},
                                      WebLinkId{13},
-                                     [&events](WebLinkEvent event) {
-                                         events.push_back(event.code);
-                                     },
+                                     [&events](WebLinkEvent event) { events.push_back(event.code); },
                                      scope);
                                  InjectableSocket::deferWrites();
                                  for (msg::CallId call = 1; call <= 3; ++call)
@@ -556,9 +524,7 @@ const Scenario writerResumes{"A writer resumes after a failed write reported the
                                      InjectableSocket::failWrites(make_error_code(errc::broken_pipe));
                                      InjectableSocket::deferWrites(false);
                                      InjectableSocket::completeDeferredWrites();
-                                     then("the writer resumes once the closure was reported", [&] {
-                                         check(seen == vector{WebLinkEvent::Code::closed});
-                                     });
+                                     then("the writer resumes once the closure was reported", [&] { check(seen == vector{WebLinkEvent::Code::closed}); });
                                  });
                                  InjectableSocket::reset();
                              }};
@@ -613,13 +579,7 @@ const Scenario securePeerCloseResumesWriters{
         InlineTaskScope scope;
         using Link = WebLink<SecureCloseTestNetwork>;
         vector<WebLinkEvent::Code> events;
-        auto                       link = make_shared<Link>(
-            InjectableSocket{},
-            WebLinkId{54},
-            [&](WebLinkEvent event) {
-                events.push_back(event.code);
-            },
-            scope);
+        auto link = make_shared<Link>(InjectableSocket{}, WebLinkId{54}, [&](WebLinkEvent event) { events.push_back(event.code); }, scope);
         InjectableSocket::deferWrites();
         link->sendError(1, "in flight");
         link->sendError(2, "queued before Close");
@@ -663,36 +623,32 @@ struct SecureDeadlineNetwork : SecureCloseTestNetwork {
 };
 }  // namespace
 
-const Scenario securePeerEofBoundsBlockedWrite{"A secure peer EOF cannot hold a blocked write for ever", [] {
-                                                   InjectableSocket::reset();
-                                                   SecureDeadlineNetwork::alerts = 0;
-                                                   SecureDeadlineNetwork::timers = 0;
-                                                   SecureDeadlineNetwork::timer  = {};
-                                                   InlineTaskScope scope;
-                                                   using Link = WebLink<SecureDeadlineNetwork>;
-                                                   vector<WebLinkEvent::Code> events;
-                                                   auto                       link = make_shared<Link>(
-                                                       InjectableSocket{},
-                                                       WebLinkId{55},
-                                                       [&](WebLinkEvent event) {
-                                                           events.push_back(event.code);
-                                                       },
-                                                       scope);
-                                                   InjectableSocket::deferWrites();
-                                                   link->sendError(1, "in flight");
-                                                   given("a write blocked by backpressure and a peer close_notify", [&] {
-                                                       require(link->pendingWrites() == 1);
-                                                       InjectableSocket::fail({});
-                                                       require(events == vector{WebLinkEvent::Code::closed});
-                                                       then("the wait for the writer is bounded by the close deadline", [&] {
-                                                           require(SecureDeadlineNetwork::timers == 1);
-                                                           require(link->pendingWrites() == 1);
-                                                           require(SecureDeadlineNetwork::alerts == 0);
-                                                           require(SecureDeadlineNetwork::timer.complete);
-                                                           SecureDeadlineNetwork::timer.complete({}, 0);
-                                                           require(link->pendingWrites() == 0);
-                                                       });
-                                                   });
-                                                   InjectableSocket::deferWrites(false);
-                                                   InjectableSocket::reset();
-                                               }};
+const Scenario securePeerEofBoundsBlockedWrite{
+    "A secure peer EOF cannot hold a blocked write for ever",
+    [] {
+        InjectableSocket::reset();
+        SecureDeadlineNetwork::alerts = 0;
+        SecureDeadlineNetwork::timers = 0;
+        SecureDeadlineNetwork::timer  = {};
+        InlineTaskScope scope;
+        using Link = WebLink<SecureDeadlineNetwork>;
+        vector<WebLinkEvent::Code> events;
+        auto link = make_shared<Link>(InjectableSocket{}, WebLinkId{55}, [&](WebLinkEvent event) { events.push_back(event.code); }, scope);
+        InjectableSocket::deferWrites();
+        link->sendError(1, "in flight");
+        given("a write blocked by backpressure and a peer close_notify", [&] {
+            require(link->pendingWrites() == 1);
+            InjectableSocket::fail({});
+            require(events == vector{WebLinkEvent::Code::closed});
+            then("the wait for the writer is bounded by the close deadline", [&] {
+                require(SecureDeadlineNetwork::timers == 1);
+                require(link->pendingWrites() == 1);
+                require(SecureDeadlineNetwork::alerts == 0);
+                require(SecureDeadlineNetwork::timer.complete);
+                SecureDeadlineNetwork::timer.complete({}, 0);
+                require(link->pendingWrites() == 0);
+            });
+        });
+        InjectableSocket::deferWrites(false);
+        InjectableSocket::reset();
+    }};

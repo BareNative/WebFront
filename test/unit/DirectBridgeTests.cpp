@@ -52,10 +52,7 @@ struct ApplicationDouble {
                                                              [opened](std::vector<std::byte> message) {
                                                                  opened->received.emplace_back(reinterpret_cast<const char*>(message.data()), message.size());
                                                              },
-                                                         .closed =
-                                                             [opened] {
-                                                                 ++opened->closed;
-                                                             }};
+                                                         .closed = [opened] { ++opened->closed; }};
                          }});
     }
 };
@@ -63,9 +60,7 @@ struct ApplicationDouble {
 struct InterfaceThread {
     std::vector<std::function<void()>> queue;
     auto                               post() {
-        return [this](std::function<void()> work) {
-            queue.push_back(std::move(work));
-        };
+        return [this](std::function<void()> work) { queue.push_back(std::move(work)); };
     }
     void run() {
         while (!queue.empty()) {
@@ -80,9 +75,7 @@ struct InterfaceThread {
 /// Posts `message` and returns its answer, or nothing while the page waits for it.
 std::optional<std::string> post(DirectBridge& bridge, std::string_view message) {
     auto answer = std::make_shared<std::optional<std::string>>();
-    bridge.posted(message, [answer](std::string text) {
-        *answer = std::move(text);
-    });
+    bridge.posted(message, [answer](std::string text) { *answer = std::move(text); });
     return *answer;
 }
 
@@ -97,9 +90,7 @@ std::string frame(char operation, std::uint32_t number, std::string_view payload
 
 std::optional<std::string> postBinary(DirectBridge& bridge, std::string_view message) {
     auto answer = std::make_shared<std::optional<std::string>>();
-    bridge.postedBinary(message, [answer](std::string bytes) {
-        *answer = std::move(bytes);
-    });
+    bridge.postedBinary(message, [answer](std::string bytes) { *answer = std::move(bytes); });
     return *answer;
 }
 
@@ -157,13 +148,9 @@ const Scenario directBridgeConnections{
             });
             when("the page waits and the application sends from its own thread", [&] {
                 auto answer = std::make_shared<std::optional<std::string>>();
-                bridge->posted("p", [answer](std::string text) {
-                    *answer = std::move(text);
-                });
+                bridge->posted("p", [answer](std::string text) { *answer = std::move(text); });
                 std::vector<std::error_code> done;
-                first.send(bytes(std::string("hi\xFF", 3)), [&](std::error_code error) {
-                    done.push_back(error);
-                });
+                first.send(bytes(std::string("hi\xFF", 3)), [&](std::error_code error) { done.push_back(error); });
                 then("nothing happens before the interface thread runs", [&] {
                     require(!answer->has_value());
                     require(done.empty());
@@ -177,16 +164,10 @@ const Scenario directBridgeConnections{
             });
             when("the application sends while the page does not wait", [&] {
                 int taken = 0;
-                first.send(bytes("one"), [&](std::error_code error) {
-                    taken += error ? 100 : 1;
-                });
-                first.send(bytes("two"), [&](std::error_code error) {
-                    taken += error ? 100 : 1;
-                });
+                first.send(bytes("one"), [&](std::error_code error) { taken += error ? 100 : 1; });
+                first.send(bytes("two"), [&](std::error_code error) { taken += error ? 100 : 1; });
                 interface.run();
-                then("the writes are not taken until the page asks: it holds the application back", [&] {
-                    requireEqual(taken, 0);
-                });
+                then("the writes are not taken until the page asks: it holds the application back", [&] { requireEqual(taken, 0); });
                 then("the next request gets every record at once, in order, and takes them", [&] {
                     requireEqual(post(*bridge, "p").value_or("?"), std::string("m1:3:onem1:3:two"));
                     requireEqual(taken, 2);
@@ -202,9 +183,7 @@ const Scenario directBridgeConnections{
                     requireEqual(first.closed, 1);
                     requireEqual(bridge->connectionCount(), std::size_t{0});
                     std::error_code outcome;
-                    first.send(bytes("late"), [&](std::error_code error) {
-                        outcome = error;
-                    });
+                    first.send(bytes("late"), [&](std::error_code error) { outcome = error; });
                     first.stopped();
                     interface.run();
                     require(outcome == std::errc::not_connected);
@@ -232,9 +211,7 @@ const Scenario directBridgeConnections{
             });
             when("another document takes the view while a request waits", [&] {
                 auto answer = std::make_shared<std::optional<std::string>>();
-                bridge->posted("p", [answer](std::string text) {
-                    *answer = std::move(text);
-                });
+                bridge->posted("p", [answer](std::string text) { *answer = std::move(text); });
                 bridge->documentGone();
                 then("the connection is closed for the application and the request released", [&] {
                     requireEqual(first.closed, 1);
@@ -244,9 +221,7 @@ const Scenario directBridgeConnections{
                 then("what the former document left on the way does not reach the connection that took its number", [&] {
                     // Sent and stopped before the replacement was known to the application: both are still queued for the interface thread.
                     std::error_code outcome;
-                    first.send(bytes("stale"), [&](std::error_code error) {
-                        outcome = error;
-                    });
+                    first.send(bytes("stale"), [&](std::error_code error) { outcome = error; });
                     first.stopped();
                     static_cast<void>(post(*bridge, "o1"));
                     interface.run();
@@ -274,9 +249,7 @@ const Scenario directBridgeConnections{
         when("the application is gone when a page opens a connection", [&] {
             application.gone = true;
             auto answer      = std::make_shared<std::optional<std::string>>();
-            bridge->posted("p", [answer](std::string text) {
-                *answer = std::move(text);
-            });
+            bridge->posted("p", [answer](std::string text) { *answer = std::move(text); });
             static_cast<void>(post(*bridge, "o7"));
             then("the page is told that the connection closed", [&] {
                 requireEqual(answer->value_or("?"), std::string("x7:"));
@@ -284,15 +257,9 @@ const Scenario directBridgeConnections{
             });
         });
         then("a bridge needs the access of the application and the interface thread", [&] {
-            requireThrows<std::invalid_argument>([&] {
-                static_cast<void>(DirectBridge::create(nullptr, interface.post()));
-            });
-            requireThrows<std::invalid_argument>([&] {
-                static_cast<void>(DirectBridge::create(application.access(), {}));
-            });
-            requireThrows<std::invalid_argument>([&] {
-                static_cast<void>(DirectBridge::create(std::make_shared<const DirectAccess>(), interface.post()));
-            });
+            requireThrows<std::invalid_argument>([&] { static_cast<void>(DirectBridge::create(nullptr, interface.post())); });
+            requireThrows<std::invalid_argument>([&] { static_cast<void>(DirectBridge::create(application.access(), {})); });
+            requireThrows<std::invalid_argument>([&] { static_cast<void>(DirectBridge::create(std::make_shared<const DirectAccess>(), interface.post())); });
         });
     }};
 
@@ -329,11 +296,7 @@ const Scenario directBridgeScenes{"Two scenes of one application are two indepen
                                               first->close();
                                               then("a late send fails without reaching the other scene", [&] {
                                                   std::error_code outcome;
-                                                  std::thread     late([&] {
-                                                      sendFirst(bytes("late"), [&](std::error_code code) {
-                                                          outcome = code;
-                                                      });
-                                                  });
+                                                  std::thread     late([&] { sendFirst(bytes("late"), [&](std::error_code code) { outcome = code; }); });
                                                   late.join();
                                                   interface.run();
                                                   check(static_cast<bool>(outcome));  // the closed scene refuses it
@@ -361,9 +324,7 @@ const Scenario directBridgeBinary{"A direct bridge also carries its messages as 
                                           });
                                           then("a record is rendered as its operation, the number, the length and the bytes", [&] {
                                               std::optional<std::string> taken;
-                                              bridge->postedBinary(frame('p', 0), [&](std::string records) {
-                                                  taken = std::move(records);
-                                              });
+                                              bridge->postedBinary(frame('p', 0), [&](std::string records) { taken = std::move(records); });
                                               first.send(bytes(std::string_view("hi", 2)), [](std::error_code) { });
                                               interface.run();
                                               require(taken.has_value());
@@ -371,9 +332,7 @@ const Scenario directBridgeBinary{"A direct bridge also carries its messages as 
                                           });
                                           then("a connection the application closes is told as x and its number", [&] {
                                               std::optional<std::string> taken;
-                                              bridge->postedBinary(frame('p', 0), [&](std::string records) {
-                                                  taken = std::move(records);
-                                              });
+                                              bridge->postedBinary(frame('p', 0), [&](std::string records) { taken = std::move(records); });
                                               first.stopped();
                                               interface.run();
                                               require(taken.has_value());
@@ -401,9 +360,8 @@ const Scenario directBridgeBinaryScript{"The binary channel script names its por
                                                 require(script.find("__webfrontChannel") != std::string::npos);
                                             });
                                             then("a value that could leave its string is refused", [] {
-                                                requireThrows<std::invalid_argument>([] {
-                                                    static_cast<void>(DirectBridge::channelScriptOverBinaryPort("a\"b", "https://example.test"));
-                                                });
+                                                requireThrows<std::invalid_argument>(
+                                                    [] { static_cast<void>(DirectBridge::channelScriptOverBinaryPort("a\"b", "https://example.test")); });
                                             });
                                         }};
 
@@ -419,11 +377,9 @@ const Scenario directBridgeScript{"The channel script names its handler and its 
                                       });
                                       then("a value that could leave its string is refused", [] {
                                           for (const auto* name : {"", "a\"b", "a\\b", "a\nb", "</script>"})
-                                              requireThrows<std::invalid_argument>([name] {
-                                                  static_cast<void>(DirectBridge::channelScript(name, "webfront://app"));
-                                              });
-                                          requireThrows<std::invalid_argument>([] {
-                                              static_cast<void>(DirectBridge::channelScript("wf", "webfront://app\";alert(1)//"));
-                                          });
+                                              requireThrows<std::invalid_argument>(
+                                                  [name] { static_cast<void>(DirectBridge::channelScript(name, "webfront://app")); });
+                                          requireThrows<std::invalid_argument>(
+                                              [] { static_cast<void>(DirectBridge::channelScript("wf", "webfront://app\";alert(1)//")); });
                                       });
                                   }};

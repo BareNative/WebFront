@@ -69,17 +69,13 @@ const Scenario developerPublication{"Developer publication preserves the install
                                                 store.write(second, "output", 0, bytes("partial"));
                                                 require(read(store, "generated/LifeUI.hpp") == "old");
                                                 store.abort(second);
-                                                then("the installed output remains intact", [&] {
-                                                    require(read(store, "generated/LifeUI.hpp") == "old");
-                                                });
+                                                then("the installed output remains intact", [&] { require(read(store, "generated/LifeUI.hpp") == "old"); });
                                             });
                                             when("a complete replacement is committed", [&] {
                                                 auto second = store.begin("generated/LifeUI.hpp", false);
                                                 store.write(second, "output", 0, bytes("new"));
                                                 store.commit(second);
-                                                then("the new output replaces it", [&] {
-                                                    require(read(store, "generated/LifeUI.hpp") == "new");
-                                                });
+                                                then("the new output replaces it", [&] { require(read(store, "generated/LifeUI.hpp") == "new"); });
                                             });
                                         });
                                     }};
@@ -101,9 +97,8 @@ const Scenario publicationWaits{"A publication waits for a file that another rea
                                             auto second = store.begin("packages/library", true);
                                             store.write(second, "index.js", 0, bytes("new"));
                                             store.commit(second);
-                                            then("the publication is completed once the file is released", [&] {
-                                                require(read(store, "packages/library/index.js") == "new");
-                                            });
+                                            then("the publication is completed once the file is released",
+                                                 [&] { require(read(store, "packages/library/index.js") == "new"); });
                                         });
                                         released.get();
                                     });
@@ -124,9 +119,7 @@ const Scenario publishedHTTP{"A published HTTP source remains readable across di
                                  require(held->knownSize() == previous.size());
                                  auto second = store.begin(".webfront/developer/preview", true);
                                  store.write(second, "app.js", 0, bytes("new-body"));
-                                 requireNothrow([&] {
-                                     store.commit(second);
-                                 });
+                                 requireNothrow([&] { store.commit(second); });
                                  std::array<char, 8> content{};
                                  require(held->read(content) == content.size());
                                  require(std::string_view(content.data(), content.size()) == "old-body");
@@ -146,9 +139,7 @@ const Scenario publishedHTTP{"A published HTTP source remains readable across di
                                  require(std::string_view(content.data(), content.size()) == "new-body");
                                  auto third = store.begin(".webfront/developer/preview", true);
                                  store.write(third, "app.js", 0, {});
-                                 requireNothrow([&] {
-                                     store.commit(third);
-                                 });
+                                 requireNothrow([&] { store.commit(third); });
                                  auto empty = filesystem.open("/webfront/developer/preview/app.js");
                                  require(empty);
                                  require(empty->knownSize() == 0);
@@ -165,33 +156,15 @@ const Scenario developerWrites{"Developer writes are bounded and paths stay insi
                                        const auto id = store.begin(".webfront/developer/preview", true);
                                        when("the browser sends invalid chunks or paths", [&] {
                                            then("none are published", [&] {
-                                               requireThrows([&] {
-                                                   store.write(id, "../escape", 0, bytes("bad"));
-                                               });
-                                               requireThrows([&] {
-                                                   store.write(id, "index.html", 1, bytes("bad"));
-                                               });
-                                               requireThrows([&] {
-                                                   store.write(id, "big", 0, std::vector<std::uint8_t>(developer::chunkSize + 1));
-                                               });
-                                               requireThrows([&] {
-                                                   store.begin("../escape", false);
-                                               });
-                                               requireThrows([&] {
-                                                   store.read("../escape", 0);
-                                               });
-                                               requireThrows([&] {
-                                                   store.begin(".webfront/developer/staging/x", true);
-                                               });
-                                               requireThrows([&] {
-                                                   store.begin(".webfront", true);
-                                               });
-                                               requireThrows([&] {
-                                                   store.begin(".webfront/developer", true);
-                                               });
-                                               requireThrows([&] {
-                                                   store.begin(".webfront/developer/preview/assets", true);
-                                               });
+                                               requireThrows([&] { store.write(id, "../escape", 0, bytes("bad")); });
+                                               requireThrows([&] { store.write(id, "index.html", 1, bytes("bad")); });
+                                               requireThrows([&] { store.write(id, "big", 0, std::vector<std::uint8_t>(developer::chunkSize + 1)); });
+                                               requireThrows([&] { store.begin("../escape", false); });
+                                               requireThrows([&] { store.read("../escape", 0); });
+                                               requireThrows([&] { store.begin(".webfront/developer/staging/x", true); });
+                                               requireThrows([&] { store.begin(".webfront", true); });
+                                               requireThrows([&] { store.begin(".webfront/developer", true); });
+                                               requireThrows([&] { store.begin(".webfront/developer/preview/assets", true); });
                                            });
                                        });
                                        when("a zero-length file and a nested file are sent", [&] {
@@ -201,9 +174,7 @@ const Scenario developerWrites{"Developer writes are bounded and paths stay insi
                                            store.commit(id);
                                            then("both are readable after commit", [&] {
                                                require(read(store, ".webfront/developer/preview/empty").empty());
-                                               requireThrows([&] {
-                                                   store.read(".webfront/developer/preview/assets", 0);
-                                               });
+                                               requireThrows([&] { store.read(".webfront/developer/preview/assets", 0); });
                                                require(read(store, ".webfront/developer/preview/assets/a.js") == "abcdef");
                                            });
                                        });
@@ -214,12 +185,8 @@ const Scenario developerWrites{"Developer writes are bounded and paths stay insi
                                        std::filesystem::create_directory_symlink(outside.path(), project.path() / "escape", error);
                                        if (!error) {
                                            then("reads and destinations are rejected", [&] {
-                                               requireThrows([&] {
-                                                   store.begin("escape/new.hpp", false);
-                                               });
-                                               requireThrows([&] {
-                                                   store.read("escape/secret", 0);
-                                               });
+                                               requireThrows([&] { store.begin("escape/new.hpp", false); });
+                                               requireThrows([&] { store.read("escape/secret", 0); });
                                            });
                                        }
                                    });
@@ -257,9 +224,7 @@ const Scenario downloadedStarter{"A downloaded starter never replaces a develope
                                      given("an existing project directory", [&] {
                                          std::filesystem::create_directories(project.path() / "ui");
                                          then("new-only publication refuses to stage over it", [&] {
-                                             requireThrows([&] {
-                                                 store.begin("ui", true, false);
-                                             });
+                                             requireThrows([&] { store.begin("ui", true, false); });
                                              require(std::filesystem::is_directory(project.path() / "ui"));
                                          });
                                      });
@@ -269,18 +234,14 @@ const Scenario downloadedStarter{"A downloaded starter never replaces a develope
                                          when("a local directory appears before commit", [&] {
                                              std::filesystem::create_directory(project.path() / "new-ui");
                                              then("commit refuses to replace that directory", [&] {
-                                                 requireThrows([&] {
-                                                     store.commit(id);
-                                                 });
+                                                 requireThrows([&] { store.commit(id); });
                                                  require(!std::filesystem::exists(project.path() / "new-ui/main.tsx"));
                                                  store.abort(id);
                                              });
                                          });
                                          when("the destination remains new", [&] {
                                              store.commit(id);
-                                             then("the starter is published", [&] {
-                                                 require(read(store, "new-ui/main.tsx") == "starter");
-                                             });
+                                             then("the starter is published", [&] { require(read(store, "new-ui/main.tsx") == "starter"); });
                                          });
                                      });
                                  }};
@@ -293,11 +254,8 @@ const Scenario transactionsAbandoned{"Transactions abandoned by a disconnected b
                                              std::vector<std::string> ids;
                                              for (std::size_t index = 0; index < developer::maxTransactions; ++index)
                                                  ids.push_back(store.begin("generated/" + std::to_string(index), true));
-                                             then("active transactions still bound the number of publications", [&] {
-                                                 requireThrows([&] {
-                                                     store.begin("generated/extra", true);
-                                                 });
-                                             });
+                                             then("active transactions still bound the number of publications",
+                                                  [&] { requireThrows([&] { store.begin("generated/extra", true); }); });
                                          });
                                          given("unfinished transactions left by a browser that reloaded", [&] {
                                              developer::Store         store{project.path(), std::chrono::milliseconds{0}};
@@ -308,9 +266,7 @@ const Scenario transactionsAbandoned{"Transactions abandoned by a disconnected b
                                                  const auto id = store.begin("generated/new", true);
                                                  then("the abandoned ones are discarded with their staging", [&] {
                                                      require(!std::filesystem::exists(stagingRoot / ids.front()));
-                                                     requireThrows([&] {
-                                                         store.write(ids.front(), "file", 0, bytes("late"));
-                                                     });
+                                                     requireThrows([&] { store.write(ids.front(), "file", 0, bytes("late")); });
                                                      store.write(id, "file", 0, bytes("fresh"));
                                                      store.commit(id);
                                                      require(read(store, "generated/new/file") == "fresh");
@@ -356,12 +312,8 @@ const Scenario linkNever{"A link never turns the staging area into a destination
                                  std::filesystem::create_directory_symlink(project.path() / ".webfront/developer/staging", project.path() / "alias", error);
                                  if (!error) {
                                      then("it cannot be used as a publication destination", [&] {
-                                         requireThrows([&] {
-                                             store.begin("alias", true);
-                                         });
-                                         requireThrows([&] {
-                                             store.begin("alias/" + victim, true);
-                                         });
+                                         requireThrows([&] { store.begin("alias", true); });
+                                         requireThrows([&] { store.begin("alias/" + victim, true); });
                                      });
                                  }
                                  store.abort(victim);
@@ -377,9 +329,7 @@ const Scenario linkNever{"A link never turns the staging area into a destination
                                  if (!error) {
                                      when("the project is opened, which cleans the stale staging", [&] {
                                          developer::Store store{project.path()};
-                                         then("the outside file is untouched", [&] {
-                                             require(std::filesystem::exists(victim));
-                                         });
+                                         then("the outside file is untouched", [&] { require(std::filesystem::exists(victim)); });
                                      });
                                  }
                              });
@@ -405,9 +355,7 @@ const Scenario developerStore{"The developer store refuses malformed requests wi
                                       const auto id = store.begin("package", true);
                                       store.write(id, "LICENSE", 0, bytes("first"));
                                       then("a second file whose name differs only by case is refused, and the first keeps its content", [&] {
-                                          requireThrows<std::invalid_argument>([&] {
-                                              store.write(id, "License", 0, bytes("second"));
-                                          });
+                                          requireThrows<std::invalid_argument>([&] { store.write(id, "License", 0, bytes("second")); });
                                           store.write(id, "LICENSE", 5, bytes("!"));
                                           store.commit(id);
                                           require(read(store, "package/LICENSE") == "first!");
@@ -417,46 +365,27 @@ const Scenario developerStore{"The developer store refuses malformed requests wi
                                       std::ofstream(project.path() / "notes.txt") << "text";
                                       const auto id = store.begin("generated/output.hpp", false);
                                       then("invalid reads and writes are rejected", [&] {
-                                          requireThrows<std::invalid_argument>([&] {
-                                              store.read("notes.txt", std::numeric_limits<std::uint64_t>::max());
-                                          });
-                                          requireThrows<std::invalid_argument>([&] {
-                                              store.write(id, "other", 0, bytes("x"));
-                                          });
-                                          requireThrows<std::runtime_error>([&] {
-                                              store.commit(id);
-                                          });
+                                          requireThrows<std::invalid_argument>([&] { store.read("notes.txt", std::numeric_limits<std::uint64_t>::max()); });
+                                          requireThrows<std::invalid_argument>([&] { store.write(id, "other", 0, bytes("x")); });
+                                          requireThrows<std::runtime_error>([&] { store.commit(id); });
                                       });
                                       then("aborting is idempotent and ends the transaction", [&] {
-                                          requireNothrow([&] {
-                                              store.abort("unknown");
-                                          });
-                                          requireNothrow([&] {
-                                              store.abort(id);
-                                          });
-                                          requireThrows<std::runtime_error>([&] {
-                                              store.commit(id);
-                                          });
+                                          requireNothrow([&] { store.abort("unknown"); });
+                                          requireNothrow([&] { store.abort(id); });
+                                          requireThrows<std::runtime_error>([&] { store.commit(id); });
                                       });
                                   });
                                   given("an existing destination", [&] {
                                       std::ofstream(project.path() / "taken.txt") << "text";
                                       then("only the replacing form may publish over it", [&] {
-                                          requireThrows<std::runtime_error>([&] {
-                                              store.beginNew("taken.txt", false);
-                                          });
-                                          requireNothrow([&] {
-                                              store.abort(store.beginReplacing("taken.txt", false));
-                                          });
+                                          requireThrows<std::runtime_error>([&] { store.beginNew("taken.txt", false); });
+                                          requireNothrow([&] { store.abort(store.beginReplacing("taken.txt", false)); });
                                       });
                                   });
                                   given("a path that is not a directory", [&] {
                                       std::ofstream(project.path() / "file") << "x";
-                                      then("it cannot be a project", [&] {
-                                          requireThrows<std::invalid_argument>([&] {
-                                              developer::Store{project.path() / "file"};
-                                          });
-                                      });
+                                      then("it cannot be a project",
+                                           [&] { requireThrows<std::invalid_argument>([&] { developer::Store{project.path() / "file"}; }); });
                                   });
                               }};
 
@@ -478,18 +407,16 @@ const Scenario developerApplication{"A developer application is not told to use 
                                             app.bootstrap("developer", {.environment = "https://example.test/env.tgz", .integrity = "sha512-abc"});
                                             when("it is shown", [&] {
                                                 app.show();
-                                                then("its document root, the project that wf builds, raises no note", [&] {
-                                                    require(captured.str().find(detail::developmentPathNote) == std::string::npos);
-                                                });
+                                                then("its document root, the project that wf builds, raises no note",
+                                                     [&] { require(captured.str().find(detail::developmentPathNote) == std::string::npos); });
                                             });
                                         });
                                         given("the same application without its developer environment", [&] {
                                             App app(project.path(), WebFrontConfig{.port = "0"});
                                             when("it is shown", [&] {
                                                 app.show();
-                                                then("it serves a plain document root and is told the development path", [&] {
-                                                    require(captured.str().find(detail::developmentPathNote) != std::string::npos);
-                                                });
+                                                then("it serves a plain document root and is told the development path",
+                                                     [&] { require(captured.str().find(detail::developmentPathNote) != std::string::npos); });
                                             });
                                         });
                                     }};
@@ -501,41 +428,26 @@ const Scenario developerApplicationNeeds{
         const DeveloperBootstrapOptions trusted{.environment = "https://example.test/env.tgz", .integrity = "sha512-abc"};
         given("no project directory", [&] {
             App app({}, WebFrontConfig{.port = "0"});
-            then("bootstrap is refused", [&] {
-                requireThrows<std::invalid_argument>([&] {
-                    app.bootstrap("developer", trusted);
-                });
-            });
+            then("bootstrap is refused", [&] { requireThrows<std::invalid_argument>([&] { app.bootstrap("developer", trusted); }); });
         });
         given("a project directory", [&] {
             TemporaryDirectory project;
             App                app(project.path(), WebFrontConfig{.port = "0"});
             then("an unknown mode or an unpinned environment is refused", [&] {
-                requireThrows<std::invalid_argument>([&] {
-                    app.bootstrap("other", trusted);
-                });
-                requireThrows<std::invalid_argument>([&] {
-                    app.bootstrap("developer", {.environment = "https://example.test/env.tgz", .integrity = "md5-abc"});
-                });
-                requireThrows<std::invalid_argument>([&] {
-                    app.bootstrap("developer", {.environment = "", .integrity = "sha512-abc"});
-                });
+                requireThrows<std::invalid_argument>([&] { app.bootstrap("other", trusted); });
+                requireThrows<std::invalid_argument>(
+                    [&] { app.bootstrap("developer", {.environment = "https://example.test/env.tgz", .integrity = "md5-abc"}); });
+                requireThrows<std::invalid_argument>([&] { app.bootstrap("developer", {.environment = "", .integrity = "sha512-abc"}); });
             });
             then("a pinned environment is accepted once", [&] {
-                requireNothrow([&] {
-                    app.bootstrap("developer", trusted);
-                });
-                requireThrows<std::logic_error>([&] {
-                    app.bootstrap("developer", trusted);
-                });
+                requireNothrow([&] { app.bootstrap("developer", trusted); });
+                requireThrows<std::logic_error>([&] { app.bootstrap("developer", trusted); });
             });
             then("a registry that is neither HTTPS nor same-origin is refused", [&] {
                 for (const auto* registry : {"http://registry.test/", "//registry.test/", "/\\registry.test/", "/mirror\\..\\x/", "registry/", ""}) {
                     auto options     = trusted;
                     options.registry = registry;
-                    requireThrows<std::invalid_argument>([&] {
-                        app.bootstrap("developer", options);
-                    });
+                    requireThrows<std::invalid_argument>([&] { app.bootstrap("developer", options); });
                 }
             });
             then("a manifest directory that is absolute, has an empty or dot component, or leaves the project is refused", [&] {
@@ -543,17 +455,13 @@ const Scenario developerApplicationNeeds{
                      {"/etc", "a//b", "a/", "../outside", "a/../b", "a\\b", "C:/wf", "./wf", ".webfront", ".webfront/developer/preview"}) {
                     auto options              = trusted;
                     options.manifestDirectory = directory;
-                    requireThrows<std::invalid_argument>([&] {
-                        app.bootstrap("developer", options);
-                    });
+                    requireThrows<std::invalid_argument>([&] { app.bootstrap("developer", options); });
                 }
             });
             then("a relative manifest directory is accepted", [&] {
                 auto options              = trusted;
                 options.manifestDirectory = "js/developer";
-                requireNothrow([&] {
-                    app.bootstrap("developer", options);
-                });
+                requireNothrow([&] { app.bootstrap("developer", options); });
             });
         });
     }};
@@ -633,9 +541,8 @@ const Scenario environmentSaysWhereItLives{
                 app.bootstrap(
                     "developer",
                     {.environment = "https://example.test/env.tgz", .integrity = "sha512-abc", .manifestDirectory = "js/developer", .locationOutput = &out});
-                then("a line names that directory too", [&] {
-                    require(out.str(), contains("WebFront developer manifest: " + (app.projectDirectory() / "js" / "developer").string() + "\n"));
-                });
+                then("a line names that directory too",
+                     [&] { require(out.str(), contains("WebFront developer manifest: " + (app.projectDirectory() / "js" / "developer").string() + "\n")); });
             });
         });
         given("the announcement turned off", [&] {
@@ -645,9 +552,7 @@ const Scenario environmentSaysWhereItLives{
             when("it bootstraps", [&] {
                 app.bootstrap("developer",
                               {.environment = "https://example.test/env.tgz", .integrity = "sha512-abc", .announceLocation = false, .locationOutput = &out});
-                then("nothing is written", [&] {
-                    require(out.str().empty());
-                });
+                then("nothing is written", [&] { require(out.str().empty()); });
             });
         });
     }};
@@ -680,9 +585,8 @@ void publishPair(developer::Store& store, std::string_view manifest, std::string
 
 // The lock file stays in the journal directory; anything else is a journal or its remains.
 [[nodiscard]] bool journalsRemain(const std::filesystem::path& directory) {
-    return std::ranges::any_of(std::filesystem::directory_iterator(directory), [](const auto& entry) {
-        return entry.path().filename() != developer::lockName;
-    });
+    return std::ranges::any_of(std::filesystem::directory_iterator(directory),
+                               [](const auto& entry) { return entry.path().filename() != developer::lockName; });
 }
 
 [[nodiscard]] std::string projectState(developer::Store& store) {
@@ -697,9 +601,7 @@ void publishPair(developer::Store& store, std::string_view manifest, std::string
                                        throw developer::InjectedFault{"crash at " + step};
                                }};
         const auto       expected = store.state(pair);
-        requireThrows<developer::InjectedFault>([&] {
-            publishPair(store, "manifest-2", "lock-2", expected);
-        });
+        requireThrows<developer::InjectedFault>([&] { publishPair(store, "manifest-2", "lock-2", expected); });
     }
     developer::Store reopened{project};
     return projectState(reopened);
@@ -726,25 +628,14 @@ const Scenario manifestLock{
             });
             when("the process stops before the journal is committed", [&] {
                 store.state(pair);
-                then("the previous state is intact after restart", [&] {
-                    require(crashAt("before-journal", project.path()) == "manifest-1|lock-1");
-                });
+                then("the previous state is intact after restart", [&] { require(crashAt("before-journal", project.path()) == "manifest-1|lock-1"); });
             });
-            when("the process stops right after the journal is committed", [&] {
-                then("restart completes the publication", [&] {
-                    require(crashAt("after-journal", project.path()) == "manifest-2|lock-2");
-                });
-            });
-            when("the process stops between the two replacements", [&] {
-                then("restart completes the publication", [&] {
-                    require(crashAt("replacement-1", project.path()) == "manifest-2|lock-2");
-                });
-            });
-            when("the process stops once the replacements are durable but the journal is still there", [&] {
-                then("restart completes the publication", [&] {
-                    require(crashAt("replacements-synced", project.path()) == "manifest-2|lock-2");
-                });
-            });
+            when("the process stops right after the journal is committed",
+                 [&] { then("restart completes the publication", [&] { require(crashAt("after-journal", project.path()) == "manifest-2|lock-2"); }); });
+            when("the process stops between the two replacements",
+                 [&] { then("restart completes the publication", [&] { require(crashAt("replacement-1", project.path()) == "manifest-2|lock-2"); }); });
+            when("the process stops once the replacements are durable but the journal is still there",
+                 [&] { then("restart completes the publication", [&] { require(crashAt("replacements-synced", project.path()) == "manifest-2|lock-2"); }); });
             when("the journal is removed", [&] {
                 std::vector<std::string> steps;
                 std::vector<bool>        journalPresent;
@@ -761,11 +652,8 @@ const Scenario manifestLock{
                     require(journalPresent == std::vector<bool>{true});
                 });
             });
-            when("the process stops after the second replacement", [&] {
-                then("restart completes the publication", [&] {
-                    require(crashAt("replacement-2", project.path()) == "manifest-2|lock-2");
-                });
-            });
+            when("the process stops after the second replacement",
+                 [&] { then("restart completes the publication", [&] { require(crashAt("replacement-2", project.path()) == "manifest-2|lock-2"); }); });
         });
         given("a publication committed but interrupted between its replacements", [&] {
             {
@@ -773,9 +661,7 @@ const Scenario manifestLock{
                                            if (name == "replacement-1")
                                                throw developer::InjectedFault{"crash"};
                                        }};
-                requireThrows<developer::InjectedFault>([&] {
-                    publishPair(store, "manifest-2", "lock-2", store.state(pair));
-                });
+                requireThrows<developer::InjectedFault>([&] { publishPair(store, "manifest-2", "lock-2", store.state(pair)); });
             }
             when("the recovery itself is interrupted, once at each of its steps", [&] {
                 for (const char* step : {"replacement-1", "replacement-2"}) {
@@ -825,9 +711,7 @@ const Scenario committedPublication{"A committed publication that cannot be comp
                                                                            if (name == "after-journal")
                                                                                throw developer::InjectedFault{"crash"};
                                                                        }};
-                                                requireThrows<developer::InjectedFault>([&] {
-                                                    publishPair(store, "manifest-3", "lock-3", store.state(pair));
-                                                });
+                                                requireThrows<developer::InjectedFault>([&] { publishPair(store, "manifest-3", "lock-3", store.state(pair)); });
                                             }
                                             std::filesystem::remove(project.path() / manifestPath);
                                             std::filesystem::create_directories(project.path() / manifestPath / "obstacle");
@@ -835,9 +719,7 @@ const Scenario committedPublication{"A committed publication that cannot be comp
                                                 developer::Store store{project.path()};
                                                 then("it opens, reports the failure, refuses to read a state and keeps the journal", [&] {
                                                     require(store.recoveryFailure().has_value());
-                                                    requireThrows<developer::IncompletePublication>([&] {
-                                                        store.state(pair);
-                                                    });
+                                                    requireThrows<developer::IncompletePublication>([&] { store.state(pair); });
                                                     require(journalsRemain(journal));
                                                     require(read(store, lockPath) == "lock-2");
                                                 });
@@ -860,9 +742,8 @@ const Scenario committedPublication{"A committed publication that cannot be comp
                                                                    }};
                                             when("the group is published", [&] {
                                                 then("the caller learns that the change is committed but not applied, and the next state applies it", [&] {
-                                                    requireThrows<developer::IncompletePublication>([&] {
-                                                        publishPair(store, "manifest-2", "lock-2", store.state(pair));
-                                                    });
+                                                    requireThrows<developer::IncompletePublication>(
+                                                        [&] { publishPair(store, "manifest-2", "lock-2", store.state(pair)); });
                                                     require(store.recoveryFailure().has_value());
                                                     store.state(pair);
                                                     require(projectState(store) == "manifest-2|lock-2");
@@ -879,11 +760,7 @@ const Scenario committedPublication{"A committed publication that cannot be comp
                                             const auto       second = store.begin(lockPath, false);
                                             store.write(first, "output", 0, bytes("manifest-2"));
                                             store.write(second, "output", 0, bytes("lock-2"));
-                                            requireThrows(
-                                                [&] {
-                                                    store.commitGroup({first, second}, pair, store.state(pair));
-                                                },
-                                                equals("disk full"));
+                                            requireThrows([&] { store.commitGroup({first, second}, pair, store.state(pair)); }, equals("disk full"));
                                             then("the staged files are returned to their transactions, which still publish", [&] {
                                                 require(projectState(store) == "manifest-1|lock-1");
                                                 require(!journalsRemain(journal));
@@ -906,11 +783,8 @@ const Scenario publicationPrepared{"A publication prepared from stale state is r
                                            when("the first publishes, then the second does with what it read", [&] {
                                                publishPair(store, "manifest-a", "lock-a", firstBrowser);
                                                then("the second is refused and nothing is lost", [&] {
-                                                   requireThrows(
-                                                       [&] {
-                                                           publishPair(store, "manifest-b", "lock-b", secondBrowser);
-                                                       },
-                                                       contains("changed since it was read"));
+                                                   requireThrows([&] { publishPair(store, "manifest-b", "lock-b", secondBrowser); },
+                                                                 contains("changed since it was read"));
                                                    require(projectState(store) == "manifest-a|lock-a");
                                                });
                                                andThen("it succeeds after reading the new state again", [&] {
@@ -922,9 +796,7 @@ const Scenario publicationPrepared{"A publication prepared from stale state is r
                                                publishFile(store, lockPath, "lock-c");
                                                then("the state differs and the group is refused", [&] {
                                                    require(store.state(pair) != firstBrowser);
-                                                   requireThrows([&] {
-                                                       publishPair(store, "manifest-b", "lock-b", firstBrowser);
-                                                   });
+                                                   requireThrows([&] { publishPair(store, "manifest-b", "lock-b", firstBrowser); });
                                                });
                                            });
                                        });
@@ -940,15 +812,9 @@ const Scenario publicationPrepared{"A publication prepared from stale state is r
                                            const auto first = store.begin(manifestPath, false);
                                            store.write(first, "output", 0, bytes("x"));
                                            then("they are refused without changing the project", [&] {
-                                               requireThrows([&] {
-                                                   store.commitGroup({}, pair, store.state(pair));
-                                               });
-                                               requireThrows([&] {
-                                                   store.commitGroup({first, first}, pair, store.state(pair));
-                                               });
-                                               requireThrows([&] {
-                                                   store.commitGroup({first}, {lockPath}, store.state({lockPath}));
-                                               });
+                                               requireThrows([&] { store.commitGroup({}, pair, store.state(pair)); });
+                                               requireThrows([&] { store.commitGroup({first, first}, pair, store.state(pair)); });
+                                               requireThrows([&] { store.commitGroup({first}, {lockPath}, store.state({lockPath})); });
                                                require(projectState(store) == "manifest-1|lock-1");
                                                store.abort(first);
                                            });
@@ -962,9 +828,7 @@ const Scenario conditionalFilePublication{"A failed single-file publication rele
                                               const auto         absent = store.state({path});
                                               store.publishFile(path, bytes("first"), absent);
                                               then("a conflicting save leaves the file intact and the next save can use the same path", [&] {
-                                                  requireThrows([&] {
-                                                      store.publishFile(path, bytes("stale"), absent);
-                                                  });
+                                                  requireThrows([&] { store.publishFile(path, bytes("stale"), absent); });
                                                   requireEqual(store.read(path, 0), bytes("first"));
                                                   store.publishFile(path, bytes("next"), store.state({path}));
                                                   requireEqual(store.read(path, 0), bytes("next"));
@@ -993,19 +857,14 @@ const Scenario readWithState{"A small file is read with the token of exactly its
                                      requireEqual(token, store.state({path}));
                                      store.publishFile(path, bytes("A"), store.state({path}));  // back to an earlier content
                                      then("a save from what was read is refused: the token is that of the bytes read, not of the earlier content", [&] {
-                                         requireThrows([&] {
-                                             store.publishFile(path, bytes("merged"), token);
-                                         });
+                                         requireThrows([&] { store.publishFile(path, bytes("merged"), token); });
                                          requireEqual(store.read(path, 0), bytes("A"));
                                      });
                                  });
                                  given("a file larger than the limit", [&] {
                                      store.publishFile(path, bytes("0123456789"), store.state({path}));
-                                     then("it is refused rather than cut", [&] {
-                                         requireThrows<std::length_error>([&] {
-                                             static_cast<void>(store.readWithState(path, 4));
-                                         });
-                                     });
+                                     then("it is refused rather than cut",
+                                          [&] { requireThrows<std::length_error>([&] { static_cast<void>(store.readWithState(path, 4)); }); });
                                  });
                              }};
 
@@ -1022,18 +881,16 @@ const Scenario newDirectories{
                     require(std::filesystem::exists(directory / (synced.empty() ? ".webfront" : synced.size() == 1 ? "developer" : "journal")));
                     synced.push_back(directory);
                 });
-                then("each created directory has its parent synchronized, outermost first", [&] {
-                    require(synced == std::vector<std::filesystem::path>{root, root / ".webfront", root / ".webfront/developer"});
-                });
+                then("each created directory has its parent synchronized, outermost first",
+                     [&] { require(synced == std::vector<std::filesystem::path>{root, root / ".webfront", root / ".webfront/developer"}); });
             });
             when("some of them already exist", [&] {
                 std::filesystem::create_directories(root / ".webfront/developer");
                 developer::createDirectoriesDurably(root, root / ".webfront/developer/journal", [&](const std::filesystem::path& directory) {
                     synced.push_back(directory);
                 });
-                then("only the missing one is created and synchronized", [&] {
-                    require(synced == std::vector<std::filesystem::path>{root / ".webfront/developer"});
-                });
+                then("only the missing one is created and synchronized",
+                     [&] { require(synced == std::vector<std::filesystem::path>{root / ".webfront/developer"}); });
             });
         });
     }};
@@ -1044,9 +901,7 @@ namespace {
 class Gate {
 public:
     void open() {
-        std::call_once(once, [this] {
-            opened.set_value();
-        });
+        std::call_once(once, [this] { opened.set_value(); });
     }
     void wait() const {
         future.wait();
@@ -1176,19 +1031,9 @@ const Scenario projectDirectoryDigested{
             require(text("ui/parts") == R"({"a.ts":"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"})");
         });
         then("a missing directory, a file or a path leaving the project is refused", [&] {
-            requireThrows(
-                [&] {
-                    store.digests("missing");
-                },
-                contains("Cannot list project directory"));
-            requireThrows(
-                [&] {
-                    store.digests("ui/main.tsx");
-                },
-                contains("Cannot list project directory"));
-            requireThrows<std::invalid_argument>([&] {
-                store.digests("../outside");
-            });
+            requireThrows([&] { store.digests("missing"); }, contains("Cannot list project directory"));
+            requireThrows([&] { store.digests("ui/main.tsx"); }, contains("Cannot list project directory"));
+            requireThrows<std::invalid_argument>([&] { store.digests("../outside"); });
         });
         given("an extra link to a file of the project, a link outside it and one back to the directory itself", [&] {
             std::ofstream(outside.path() / "secret.txt") << "secret";
@@ -1231,9 +1076,7 @@ const Scenario projectDirectoryListed{"A project directory is listed without lea
                                               if (!error) {
                                                   then("it is omitted, and listing through it is refused", [&] {
                                                       require(text("ui") == R"(["b.css","main.tsx","parts/"])");
-                                                      requireThrows<std::invalid_argument>([&] {
-                                                          store.list("ui/escape");
-                                                      });
+                                                      requireThrows<std::invalid_argument>([&] { store.list("ui/escape"); });
                                                   });
                                               }
                                           });
@@ -1241,34 +1084,21 @@ const Scenario projectDirectoryListed{"A project directory is listed without lea
                                               std::error_code error;
                                               std::filesystem::create_symlink(project.path() / "ui" / "loop", project.path() / "ui" / "loop", error);
                                               if (!error) {
-                                                  then("only that entry is omitted", [&] {
-                                                      require(text("ui") == R"(["b.css","main.tsx","parts/"])");
-                                                  });
+                                                  then("only that entry is omitted", [&] { require(text("ui") == R"(["b.css","main.tsx","parts/"])"); });
                                               }
                                           });
 #ifndef _WIN32
                                           given("a file whose name contains a line break", [&] {
                                               std::ofstream(project.path() / "ui" / "a\nb").put('x');
-                                              then("it is one escaped entry, not two", [&] {
-                                                  require(text("ui") == R"(["a\u000ab","b.css","main.tsx","parts/"])");
-                                              });
+                                              then("it is one escaped entry, not two",
+                                                   [&] { require(text("ui") == R"(["a\u000ab","b.css","main.tsx","parts/"])"); });
                                           });
 #endif
                                           given("a missing directory, a file or a path escaping the project", [&] {
                                               then("listing fails", [&] {
-                                                  requireThrows(
-                                                      [&] {
-                                                          store.list("missing");
-                                                      },
-                                                      contains("Cannot list project directory"));
-                                                  requireThrows(
-                                                      [&] {
-                                                          store.list("ui/main.tsx");
-                                                      },
-                                                      contains("Cannot list project directory"));
-                                                  requireThrows<std::invalid_argument>([&] {
-                                                      store.list("../outside");
-                                                  });
+                                                  requireThrows([&] { store.list("missing"); }, contains("Cannot list project directory"));
+                                                  requireThrows([&] { store.list("ui/main.tsx"); }, contains("Cannot list project directory"));
+                                                  requireThrows<std::invalid_argument>([&] { store.list("../outside"); });
                                               });
                                           });
                                       }};
@@ -1288,9 +1118,8 @@ const Scenario projectPaths{"Project paths beyond the 260 characters of Windows 
                                         require(read(store, destination) == "longer");
                                     });
                                     then("a path escaping the project is still refused", [&] {
-                                        requireThrows<std::invalid_argument>([&] {
-                                            store.read(directory + "/../../../../../../../../../../../../../../../../../outside", 0);
-                                        });
+                                        requireThrows<std::invalid_argument>(
+                                            [&] { store.read(directory + "/../../../../../../../../../../../../../../../../../outside", 0); });
                                     });
                                 });
                                 when("two files are published there as one group", [&] {
@@ -1319,19 +1148,12 @@ const Scenario projectWhose{"A project whose own directory exceeds the 260 chara
                                         then("everything is readable and the project stays confined", [&] {
                                             require(read(store, "file.txt") == "root");
                                             require(read(store, "sub/b.txt") == "two");
-                                            requireThrows<std::invalid_argument>([&] {
-                                                store.read("../outside", 0);
-                                            });
+                                            requireThrows<std::invalid_argument>([&] { store.read("../outside", 0); });
                                         });
                                     });
                                 });
-                                given("a developer filesystem on that directory", [&] {
-                                    then("it opens", [&] {
-                                        requireNothrow([&] {
-                                            fs::DeveloperFS{root};
-                                        });
-                                    });
-                                });
+                                given("a developer filesystem on that directory",
+                                      [&] { then("it opens", [&] { requireNothrow([&] { fs::DeveloperFS{root}; }); }); });
                             }};
 
 #ifdef _WIN32
@@ -1363,9 +1185,8 @@ const Scenario faultingMemory{"Published files are copied from memory that may f
                                           check(!fs::detail::copyReadable(out.data(), region, 2 * page));
                                           check(!fs::detail::copyReadable(out.data(), region + page, 1));
                                       });
-                                      then("a guard page does not raise a structured exception either", [&] {
-                                          check(!fs::detail::copyReadable(out.data(), region + 2 * page, 1));
-                                      });
+                                      then("a guard page does not raise a structured exception either",
+                                           [&] { check(!fs::detail::copyReadable(out.data(), region + 2 * page, 1)); });
                                   });
                                   given("a published file of 200 kB", [&] {
                                       TemporaryDirectory project;

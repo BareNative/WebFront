@@ -63,9 +63,7 @@ using IntroApp = BasicWF<IntroNet, fs::DefaultFS>;
 std::vector<testing::ManualSender::Completion> introGates;
 
 testing::ManualSender introGate() {
-    return testing::ManualSender([](testing::ManualSender::Completion completion) {
-        introGates.push_back(std::move(completion));
-    });
+    return testing::ManualSender([](testing::ManualSender::Completion completion) { introGates.push_back(std::move(completion)); });
 }
 
 /// Completes with a string that no message can carry: its encoding fails once the task has answered.
@@ -184,96 +182,78 @@ const Scenario introTypescriptTypes{
         });
     }};
 
-const Scenario introMetadata{"Each registered function keeps its name, its TypeScript signature and where it was registered (ADR-027, section 7)",
-                             {"inspector"},
-                             [] {
-                                 IntroBrowser browser;
-                                 auto&        app = browser.app;
+const Scenario introMetadata{
+    "Each registered function keeps its name, its TypeScript signature and where it was registered (ADR-027, section 7)",
+    {"inspector"},
+    [] {
+        IntroBrowser browser;
+        auto&        app = browser.app;
 
-                                 given("a lambda", [&] {
-                                     const auto line = std::source_location::current().line() + 1;
-                                     app.cppFunction("add", [](int a, double b) {
-                                         return a + b;
-                                     });
-                                     const auto info = browser.function("add");
-                                     then("its signature is deduced", [&] {
-                                         requireEqual(info.signature, std::string{"(a: number, b: number) => Promise<number>"});
-                                         require(!info.takesCaller && !info.deferred);
-                                     });
-                                     then("the file and the line of the registration are kept", [&] {
-                                         require(info.location.ends_with("IntrospectionTests.cpp:" + std::to_string(line)));
-                                     });
-                                 });
-                                 given("a function pointer", [&] {
-                                     app.cppFunction("twice", &introTwice);
-                                     requireEqual(browser.function("twice").signature, std::string{"(a: number) => Promise<number>"});
-                                 });
-                                 given("a std::function", [&] {
-                                     app.cppFunction("greet", std::function<std::string(const std::string&, bool)>{[](const std::string& name, bool) {
-                                                         return name;
-                                                     }});
-                                     requireEqual(browser.function("greet").signature, std::string{"(a: string, b: boolean) => Promise<string>"});
-                                 });
-                                 given("a function without result", [&] {
-                                     app.cppFunction("notify", [](const std::vector<std::string>&, std::tuple<int, std::string>) { });
-                                     requireEqual(browser.function("notify").signature, std::string{"(a: string[], b: [number, string]) => Promise<void>"});
-                                 });
-                                 given("a function that takes the calling UI", [&] {
-                                     app.cppFunction("whoami", [](IntroApp::UI ui, std::string) {
-                                         return static_cast<int>(ui.id());
-                                     });
-                                     const auto info = browser.function("whoami");
-                                     then("the caller is told, and is not a parameter of JavaScript", [&] {
-                                         require(info.takesCaller);
-                                         requireEqual(info.signature, std::string{"(a: string) => Promise<number>"});
-                                     });
-                                 });
-                                 given("a function that answers later", [&] {
-                                     app.cppFunction("later", &introLater);
-                                     const auto info = browser.function("later");
-                                     then("its result is that of its task", [&] {
-                                         require(info.deferred && !info.takesCaller);
-                                         requireEqual(info.signature, std::string{"(a: string) => Promise<string>"});
-                                     });
-                                 });
-                                 given("the explicit form, for a generic lambda", [&] {
-                                     const auto line = std::source_location::current().line() + 1;
-                                     app.cppFunction<std::string, std::vector<std::uint8_t>>("hex", [](const auto&) {
-                                         return std::string{};
-                                     });
-                                     const auto info = browser.function("hex");
-                                     then("the signature is the one given, and the location that of the call", [&] {
-                                         requireEqual(info.signature, std::string{"(a: Uint8Array) => Promise<string>"});
-                                         require(info.location.ends_with("IntrospectionTests.cpp:" + std::to_string(line)));
-                                     });
-                                 });
-                                 given("a name that is taken", [&] {
-                                     app.cppFunction("once", [] {
-                                         return 1;
-                                     });
-                                     require(!app.cppFunction("once", [](std::string) { }));
-                                     then("the function that stays registered is the one listed, once", [&] {
-                                         const auto functions = app.registeredFunctions();
-                                         requireEqual(std::ranges::count_if(functions,
-                                                                            [](const auto& info) {
-                                                                                return info.name == "once";
-                                                                            }),
-                                                      std::ptrdiff_t{1});
-                                         requireEqual(browser.function("once").signature, std::string{"() => Promise<number>"});
-                                     });
-                                 });
-                             }};
+        given("a lambda", [&] {
+            const auto line = std::source_location::current().line() + 1;
+            app.cppFunction("add", [](int a, double b) { return a + b; });
+            const auto info = browser.function("add");
+            then("its signature is deduced", [&] {
+                requireEqual(info.signature, std::string{"(a: number, b: number) => Promise<number>"});
+                require(!info.takesCaller && !info.deferred);
+            });
+            then("the file and the line of the registration are kept",
+                 [&] { require(info.location.ends_with("IntrospectionTests.cpp:" + std::to_string(line))); });
+        });
+        given("a function pointer", [&] {
+            app.cppFunction("twice", &introTwice);
+            requireEqual(browser.function("twice").signature, std::string{"(a: number) => Promise<number>"});
+        });
+        given("a std::function", [&] {
+            app.cppFunction("greet", std::function<std::string(const std::string&, bool)>{[](const std::string& name, bool) { return name; }});
+            requireEqual(browser.function("greet").signature, std::string{"(a: string, b: boolean) => Promise<string>"});
+        });
+        given("a function without result", [&] {
+            app.cppFunction("notify", [](const std::vector<std::string>&, std::tuple<int, std::string>) { });
+            requireEqual(browser.function("notify").signature, std::string{"(a: string[], b: [number, string]) => Promise<void>"});
+        });
+        given("a function that takes the calling UI", [&] {
+            app.cppFunction("whoami", [](IntroApp::UI ui, std::string) { return static_cast<int>(ui.id()); });
+            const auto info = browser.function("whoami");
+            then("the caller is told, and is not a parameter of JavaScript", [&] {
+                require(info.takesCaller);
+                requireEqual(info.signature, std::string{"(a: string) => Promise<number>"});
+            });
+        });
+        given("a function that answers later", [&] {
+            app.cppFunction("later", &introLater);
+            const auto info = browser.function("later");
+            then("its result is that of its task", [&] {
+                require(info.deferred && !info.takesCaller);
+                requireEqual(info.signature, std::string{"(a: string) => Promise<string>"});
+            });
+        });
+        given("the explicit form, for a generic lambda", [&] {
+            const auto line = std::source_location::current().line() + 1;
+            app.cppFunction<std::string, std::vector<std::uint8_t>>("hex", [](const auto&) { return std::string{}; });
+            const auto info = browser.function("hex");
+            then("the signature is the one given, and the location that of the call", [&] {
+                requireEqual(info.signature, std::string{"(a: Uint8Array) => Promise<string>"});
+                require(info.location.ends_with("IntrospectionTests.cpp:" + std::to_string(line)));
+            });
+        });
+        given("a name that is taken", [&] {
+            app.cppFunction("once", [] { return 1; });
+            require(!app.cppFunction("once", [](std::string) { }));
+            then("the function that stays registered is the one listed, once", [&] {
+                const auto functions = app.registeredFunctions();
+                requireEqual(std::ranges::count_if(functions, [](const auto& info) { return info.name == "once"; }), std::ptrdiff_t{1});
+                requireEqual(browser.function("once").signature, std::string{"() => Promise<number>"});
+            });
+        });
+    }};
 
 const Scenario introCounters{"The calls of a function are counted, with its failures and its last error (ADR-027, section 7)", {"inspector"}, [] {
                                  IntroBrowser browser;
                                  auto&        app = browser.app;
                                  app.cppFunction("twice", &introTwice);
-                                 app.cppFunction("fails", [](const std::string& reason) -> int {
-                                     throw std::runtime_error(reason);
-                                 });
-                                 app.cppFunction("failsAtLength", []() -> int {
-                                     throw std::runtime_error(std::string{"a\nb"} + std::string(1000, 'x'));
-                                 });
+                                 app.cppFunction("fails", [](const std::string& reason) -> int { throw std::runtime_error(reason); });
+                                 app.cppFunction("failsAtLength", []() -> int { throw std::runtime_error(std::string{"a\nb"} + std::string(1000, 'x')); });
                                  app.cppFunction("later", &introLater);
                                  app.cppFunction("tooLong", &introTooLong);
                                  browser.connect();
@@ -287,9 +267,7 @@ const Scenario introCounters{"The calls of a function are counted, with its fail
                                          requireEqual(info.failures, std::uint64_t{0});
                                          require(info.lastError.empty());
                                      });
-                                     then("no duration was measured: no inspector is reading", [&] {
-                                         requireEqual(info.timedCalls, std::uint64_t{0});
-                                     });
+                                     then("no duration was measured: no inspector is reading", [&] { requireEqual(info.timedCalls, std::uint64_t{0}); });
                                  });
                                  when("the callback throws", [&] {
                                      browser.call("fails", 5, std::string{"the disk is full"});
@@ -555,27 +533,19 @@ const Scenario introFunctionPages{
             require(sent + inspect::responseHeaderBytes <= inspect::minPageBytes);
         });
         then("a cursor or a count that is not a whole number is refused", [&] {
-            checkThrows<std::invalid_argument>([&] {
-                static_cast<void>(registry.page(-1, 200, inspect::minPageBytes));
-            });
-            checkThrows<std::invalid_argument>([&] {
-                static_cast<void>(registry.page(0, 1.5, inspect::minPageBytes));
-            });
+            checkThrows<std::invalid_argument>([&] { static_cast<void>(registry.page(-1, 200, inspect::minPageBytes)); });
+            checkThrows<std::invalid_argument>([&] { static_cast<void>(registry.page(0, 1.5, inspect::minPageBytes)); });
         });
     }};
 
 const Scenario introSpaces{"The functions of a space are listed with its path, until the space releases them (ADR-027, section 7)", {"inspector"}, [] {
                                IntroBrowser browser;
                                auto&        app = browser.app;
-                               app.spaces("/s/", [](std::string_view) -> std::optional<http::RouteReply> {
-                                   return std::nullopt;
-                               });
+                               app.spaces("/s/", [](std::string_view) -> std::optional<http::RouteReply> { return std::nullopt; });
                                app.cppFunction("shared", [] { });
                                {
                                    IntroApp::Space space{app, "/s/", "alice"};
-                                   space.cppFunction("own", [](int) {
-                                       return std::string{};
-                                   });
+                                   space.cppFunction("own", [](int) { return std::string{}; });
                                    const auto functions = app.registeredFunctions();
                                    const auto own       = std::ranges::find(functions, "own", &inspect::FunctionInfo::name);
                                    then("the space's function names its space, the application's none", [&] {
@@ -641,9 +611,8 @@ const Scenario introJsCalls{"The JavaScript functions that C++ calls are counted
                                 given("an application outside the developer environment", [&] {
                                     IntroBrowser browser;
                                     browser.connect();
-                                    then("no call to JavaScript is counted: nothing could read the count", [&] {
-                                        require(browser.app.jsCallCounter("draw") == nullptr);
-                                    });
+                                    then("no call to JavaScript is counted: nothing could read the count",
+                                         [&] { require(browser.app.jsCallCounter("draw") == nullptr); });
                                 });
                             }};
 

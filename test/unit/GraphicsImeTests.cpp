@@ -38,11 +38,8 @@ const Scenario candidates{
                 check(candidateSpot(caret, -2) == candidateSpot(caret, 1));
             });
         });
-        given("a caret left of the window", [&] {
-            then("the spot may be negative: the host clamps it to its own window", [&] {
-                check(candidateSpot({-4, 0, 1, 10}, 1).x == -4);
-            });
-        });
+        given("a caret left of the window",
+              [&] { then("the spot may be negative: the host clamps it to its own window", [&] { check(candidateSpot({-4, 0, 1, 10}, 1).x == -4); }); });
       }
 };
 

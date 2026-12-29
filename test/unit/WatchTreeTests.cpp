@@ -324,169 +324,155 @@ const Scenario watchValueKinds{"Each kind of value is rendered as a node (ADR-02
                                    });
                                }};
 
-const Scenario watchSourcesRead{"A watch reads through the source the application gives (ADR-027, section 5)", {"inspector"}, [] {
-                                    Bench            bench;
-                                    std::vector<int> values{1, 2, 3};
-                                    then("a Visit<const T> shows the same tree, read-only", [&] {
-                                        const auto id   = bench.watch("values", [&](Visit<const std::vector<int>> visit) {
-                                            visit(values);
-                                        });
-                                        const auto page = bench.open(id);
-                                        requireEqual(valuesOf(page), std::vector<std::string>{"", "1", "2", "3"});
-                                        for (const auto& node : nodesOf(page))
-                                            checkEqual(flagsOf(node), 0u);
-                                        checkEqual(std::get<4>(std::get<0>(bench.registry->page(0, 0, 10, 4096)).front()), false);
-                                    });
-                                    then("the whole operation runs inside the visit, under the application's lock", [&] {
-                                        bool       locked = false;
-                                        int        reads  = 0;
-                                        const auto id     = bench.watch("locked", [&](Visit<const std::list<Wide>> visit) {
-                                            static const std::list<Wide> wides{
-                                                Wide{.size = 1, .failing = false},
-                                                Wide{.size = 2, .failing = false}
-                                            };
-                                            locked = true;
-                                            visit(wides);
-                                            locked = false;
-                                            ++reads;
-                                        });
-                                        // The formatter of each element runs while the source holds its "lock".
-                                        const auto page = bench.open(id);
-                                        requireEqual(valuesOf(page), std::vector<std::string>{"", "w", "ww"});
-                                        requireEqual(reads, 1);
-                                        require(!locked);
-                                    });
-                                    then("an accessor that returns a reference or a copy is read where the call runs, and never written", [&] {
-                                        const auto byReference = bench.watch("reference", [&]() -> std::vector<int>& {
-                                            return values;
-                                        });
-                                        const auto byCopy      = bench.watch("copy", [&] {
-                                            return values;
-                                        });
-                                        for (const auto id : {byReference, byCopy}) {
-                                            const auto page = bench.open(id);
-                                            requireEqual(valuesOf(page), std::vector<std::string>{"", "1", "2", "3"});
-                                            checkEqual(flagsOf(nodesOf(page)[1]), 0u);
-                                            requireEqual(codeOf([&] {
-                                                             return bench.write(id, revisionOf(page), "/#0", "1", "9");
-                                                         }),
-                                                         std::string{code::readOnly});
-                                        }
-                                        requireEqual(values.front(), 1);
-                                    });
-                                    then("a source that does not give its object, or fails before giving it, rejects the call and changes nothing", [&] {
-                                        bool       give   = true;
-                                        bool       fail   = false;
-                                        const auto id     = bench.watch("shy", [&](Visit<const std::vector<int>> visit) {
-                                            if (fail)
-                                                throw std::runtime_error("locked\nout");
-                                            if (give)
-                                                visit(values);
-                                        });
-                                        const auto page   = bench.open(id);
-                                        const auto memory = bench.memory(id);
-                                        give              = false;
-                                        requireEqual(codeOf([&] {
-                                                         return bench.children(id, "", revisionOf(page));
-                                                     }),
-                                                     std::string{code::unavailable});
-                                        fail = true;
-                                        requireEqual(codeOf([&] {
-                                                         return bench.changes(id, revisionOf(page));
-                                                     }),
-                                                     std::string{"exception"});
-                                        check(messageOf([&] {
-                                                  return bench.changes(id, revisionOf(page));
-                                              }).contains("locked\xE2\x90\x8Aout"));
-                                        requireEqual(static_cast<double>(memory->revision()), revisionOf(page));
-                                        requireEqual(memory->size(), std::size_t{4});
-                                    });
-                                    then("a source that fails after its visit is reported, and the answer is served", [&] {
-                                        const auto id   = bench.watch("late", [&](Visit<const std::vector<int>> visit) {
-                                            visit(values);
-                                            throw std::runtime_error("after the visit");
-                                        });
-                                        const auto page = bench.open(id);
-                                        requireEqual(nodesOf(page).size(), std::size_t{4});
-                                        require(bench.lastDiagnostic().contains("'late'"));
-                                        require(bench.lastDiagnostic().contains("after the visit"));
-                                    });
-                                    then("a wide character is shown as its number, and has no text to be written", [&] {
-                                        std::tuple<char16_t, wchar_t, char32_t, char8_t, signed char, unsigned short>
-                                                   characters{u'a', L'b', U'c', u8'd', static_cast<signed char>('e'), static_cast<unsigned short>(102)};
-                                        const auto id   = bench.watch("characters", visiting(characters));
-                                        const auto page = bench.open(id);
-                                        requireEqual(valuesOf(page), std::vector<std::string>({"", "97", "98", "99", "100", "101", "102"}));
-                                        for (std::size_t index = 1; index <= 4; ++index) {
-                                            checkEqual(kindOf(nodesOf(page)[index]), std::string{"integer"});
-                                            checkEqual(flagsOf(nodesOf(page)[index]), 0u);
-                                        }
-                                        checkEqual(flagsOf(nodesOf(page)[5]), flag::writable);
-                                        requireEqual(std::get<1>(bench.write(id, revisionOf(page), "/#5", "102", "65535")), std::string{});
-                                        requireEqual(std::get<5>(characters), 65535);
-                                    });
-                                    then("an accessor that returns a non-constant reference without executor is read as it is, and not written", [&] {
-                                        Keyed root;
-                                        for (const auto* name : {"a", "b"})
-                                            root.items.push_back(Keyed{.name = name, .text = name, .items = {}, .keyFails = false, .visits = 0});
-                                        const auto id   = bench.watch("reference", [&]() -> Keyed& {
-                                            return root;  // a PagedSource whose visit is not constant
-                                        });
-                                        const auto page = bench.open(id);
-                                        requireEqual(pathsOf(page), std::vector<std::string>({"", "/ka", "/kb"}));
-                                        checkEqual(std::get<4>(std::get<0>(bench.registry->page(0, 0, 10, 4096)).back()), false);
-                                    });
-                                    then("a paged source that tells more elements than 2^53 is shown as such, and never converted out of range", [&] {
-                                        if constexpr (std::numeric_limits<std::size_t>::digits <= 53)
-                                            return;  // a 32-bit size_t cannot tell more than 2^53 elements
-                                        // JavaScript reads a count exactly up to 2^53 - 1 (Number.isSafeInteger): from 2^53 on, refused.
-                                        for (const std::size_t count :
-                                             {std::numeric_limits<std::size_t>::max(), static_cast<std::size_t>(std::uint64_t{1} << 53)}) {
-                                            Endless    endless{.count = count};
-                                            const auto id   = bench.watch("endless " + std::to_string(count), visiting(endless));
-                                            const auto page = bench.open(id);
-                                            requireEqual(nodesOf(page).size(), std::size_t{1});
-                                            requireEqual(kindOf(nodesOf(page).front()), std::string{"opaque"});
-                                            require(valueOf(nodesOf(page).front()).contains("2^53 - 1"));
-                                            requireEqual(countOf(nodesOf(page).front()), std::size_t{0});
-                                        }
-                                        Endless    largest{.count = static_cast<std::size_t>((std::uint64_t{1} << 53) - 1)};
-                                        const auto id   = bench.watch("largest", visiting(largest));
-                                        const auto page = bench.open(id, 3);
-                                        requireEqual(kindOf(nodesOf(page).front()), std::string{"sequence"});
-                                        requireEqual(std::get<4>(nodesOf(page).front()), 9007199254740991.0);
-                                        requireEqual(nodesOf(page).size(), std::size_t{4});
-                                    });
-                                    then("under a constant branch nothing is writable, even what a tuple of references gives", [&] {
-                                        int                                                  target = 1;
-                                        std::tuple<const std::tuple<int&>, std::tuple<int&>> outer{std::tuple<int&>{target}, std::tuple<int&>{target}};
-                                        const auto                                           id   = bench.watch("outer", visiting(outer));
-                                        auto                                                 page = bench.open(id);
-                                        page                                                      = bench.children(id, "/#0", revisionOf(page));
-                                        requireEqual(pathsOf(page), std::vector<std::string>({"/#0", "/#0/#0"}));
-                                        checkEqual(flagsOf(nodesOf(page)[1]), 0u);
-                                        requireEqual(codeOf([&] {
-                                                         return bench.write(id, revisionOf(page), "/#0/#0", "1", "5");
-                                                     }),
-                                                     std::string{code::readOnly});
-                                        requireEqual(target, 1);
-                                        // The same reference under a branch that is not constant stays writable.
-                                        page = bench.children(id, "/#1", revisionOf(page));
-                                        checkEqual(flagsOf(nodesOf(page)[1]), flag::writable);
-                                    });
-                                    then("a paged source that gives its elements by value is read through copies", [&] {
-                                        Squares    squares{.count = 1000};
-                                        const auto id   = bench.watch("squares", visiting(squares));
-                                        const auto page = bench.children(id, "", bench.reset(id), 0, 3);
-                                        requireEqual(valuesOf(page), std::vector<std::string>{"", "0", "1", "4"});
-                                        checkEqual(kindOf(nodesOf(page).front()), std::string{"sequence"});
-                                        checkEqual(flagsOf(nodesOf(page)[1]), 0u);  // a copy is not the object
-                                        requireEqual(nextOf(page), 3.0);
-                                        const auto last = bench.children(id, "", revisionOf(page), 999, 10);
-                                        requireEqual(valuesOf(last), std::vector<std::string>{"", "998001"});
-                                        requireEqual(nextOf(last), 0.0);
-                                    });
-                                }};
+const Scenario watchSourcesRead{
+    "A watch reads through the source the application gives (ADR-027, section 5)",
+    {"inspector"},
+    [] {
+        Bench            bench;
+        std::vector<int> values{1, 2, 3};
+        then("a Visit<const T> shows the same tree, read-only", [&] {
+            const auto id   = bench.watch("values", [&](Visit<const std::vector<int>> visit) { visit(values); });
+            const auto page = bench.open(id);
+            requireEqual(valuesOf(page), std::vector<std::string>{"", "1", "2", "3"});
+            for (const auto& node : nodesOf(page))
+                checkEqual(flagsOf(node), 0u);
+            checkEqual(std::get<4>(std::get<0>(bench.registry->page(0, 0, 10, 4096)).front()), false);
+        });
+        then("the whole operation runs inside the visit, under the application's lock", [&] {
+            bool       locked = false;
+            int        reads  = 0;
+            const auto id     = bench.watch("locked", [&](Visit<const std::list<Wide>> visit) {
+                static const std::list<Wide> wides{
+                    Wide{.size = 1, .failing = false},
+                    Wide{.size = 2, .failing = false}
+                };
+                locked = true;
+                visit(wides);
+                locked = false;
+                ++reads;
+            });
+            // The formatter of each element runs while the source holds its "lock".
+            const auto page = bench.open(id);
+            requireEqual(valuesOf(page), std::vector<std::string>{"", "w", "ww"});
+            requireEqual(reads, 1);
+            require(!locked);
+        });
+        then("an accessor that returns a reference or a copy is read where the call runs, and never written", [&] {
+            const auto byReference = bench.watch("reference", [&]() -> std::vector<int>& { return values; });
+            const auto byCopy      = bench.watch("copy", [&] { return values; });
+            for (const auto id : {byReference, byCopy}) {
+                const auto page = bench.open(id);
+                requireEqual(valuesOf(page), std::vector<std::string>{"", "1", "2", "3"});
+                checkEqual(flagsOf(nodesOf(page)[1]), 0u);
+                requireEqual(codeOf([&] { return bench.write(id, revisionOf(page), "/#0", "1", "9"); }), std::string{code::readOnly});
+            }
+            requireEqual(values.front(), 1);
+        });
+        then("a source that does not give its object, or fails before giving it, rejects the call and changes nothing", [&] {
+            bool       give   = true;
+            bool       fail   = false;
+            const auto id     = bench.watch("shy", [&](Visit<const std::vector<int>> visit) {
+                if (fail)
+                    throw std::runtime_error("locked\nout");
+                if (give)
+                    visit(values);
+            });
+            const auto page   = bench.open(id);
+            const auto memory = bench.memory(id);
+            give              = false;
+            requireEqual(codeOf([&] { return bench.children(id, "", revisionOf(page)); }), std::string{code::unavailable});
+            fail = true;
+            requireEqual(codeOf([&] { return bench.changes(id, revisionOf(page)); }), std::string{"exception"});
+            check(messageOf([&] { return bench.changes(id, revisionOf(page)); }).contains("locked\xE2\x90\x8Aout"));
+            requireEqual(static_cast<double>(memory->revision()), revisionOf(page));
+            requireEqual(memory->size(), std::size_t{4});
+        });
+        then("a source that fails after its visit is reported, and the answer is served", [&] {
+            const auto id   = bench.watch("late", [&](Visit<const std::vector<int>> visit) {
+                visit(values);
+                throw std::runtime_error("after the visit");
+            });
+            const auto page = bench.open(id);
+            requireEqual(nodesOf(page).size(), std::size_t{4});
+            require(bench.lastDiagnostic().contains("'late'"));
+            require(bench.lastDiagnostic().contains("after the visit"));
+        });
+        then("a wide character is shown as its number, and has no text to be written", [&] {
+            std::tuple<char16_t, wchar_t, char32_t, char8_t, signed char, unsigned short> characters{u'a',
+                                                                                                     L'b',
+                                                                                                     U'c',
+                                                                                                     u8'd',
+                                                                                                     static_cast<signed char>('e'),
+                                                                                                     static_cast<unsigned short>(102)};
+            const auto                                                                    id   = bench.watch("characters", visiting(characters));
+            const auto                                                                    page = bench.open(id);
+            requireEqual(valuesOf(page), std::vector<std::string>({"", "97", "98", "99", "100", "101", "102"}));
+            for (std::size_t index = 1; index <= 4; ++index) {
+                checkEqual(kindOf(nodesOf(page)[index]), std::string{"integer"});
+                checkEqual(flagsOf(nodesOf(page)[index]), 0u);
+            }
+            checkEqual(flagsOf(nodesOf(page)[5]), flag::writable);
+            requireEqual(std::get<1>(bench.write(id, revisionOf(page), "/#5", "102", "65535")), std::string{});
+            requireEqual(std::get<5>(characters), 65535);
+        });
+        then("an accessor that returns a non-constant reference without executor is read as it is, and not written", [&] {
+            Keyed root;
+            for (const auto* name : {"a", "b"})
+                root.items.push_back(Keyed{.name = name, .text = name, .items = {}, .keyFails = false, .visits = 0});
+            const auto id   = bench.watch("reference", [&]() -> Keyed& {
+                return root;  // a PagedSource whose visit is not constant
+            });
+            const auto page = bench.open(id);
+            requireEqual(pathsOf(page), std::vector<std::string>({"", "/ka", "/kb"}));
+            checkEqual(std::get<4>(std::get<0>(bench.registry->page(0, 0, 10, 4096)).back()), false);
+        });
+        then("a paged source that tells more elements than 2^53 is shown as such, and never converted out of range", [&] {
+            if constexpr (std::numeric_limits<std::size_t>::digits <= 53)
+                return;  // a 32-bit size_t cannot tell more than 2^53 elements
+            // JavaScript reads a count exactly up to 2^53 - 1 (Number.isSafeInteger): from 2^53 on, refused.
+            for (const std::size_t count : {std::numeric_limits<std::size_t>::max(), static_cast<std::size_t>(std::uint64_t{1} << 53)}) {
+                Endless    endless{.count = count};
+                const auto id   = bench.watch("endless " + std::to_string(count), visiting(endless));
+                const auto page = bench.open(id);
+                requireEqual(nodesOf(page).size(), std::size_t{1});
+                requireEqual(kindOf(nodesOf(page).front()), std::string{"opaque"});
+                require(valueOf(nodesOf(page).front()).contains("2^53 - 1"));
+                requireEqual(countOf(nodesOf(page).front()), std::size_t{0});
+            }
+            Endless    largest{.count = static_cast<std::size_t>((std::uint64_t{1} << 53) - 1)};
+            const auto id   = bench.watch("largest", visiting(largest));
+            const auto page = bench.open(id, 3);
+            requireEqual(kindOf(nodesOf(page).front()), std::string{"sequence"});
+            requireEqual(std::get<4>(nodesOf(page).front()), 9007199254740991.0);
+            requireEqual(nodesOf(page).size(), std::size_t{4});
+        });
+        then("under a constant branch nothing is writable, even what a tuple of references gives", [&] {
+            int                                                  target = 1;
+            std::tuple<const std::tuple<int&>, std::tuple<int&>> outer{std::tuple<int&>{target}, std::tuple<int&>{target}};
+            const auto                                           id   = bench.watch("outer", visiting(outer));
+            auto                                                 page = bench.open(id);
+            page                                                      = bench.children(id, "/#0", revisionOf(page));
+            requireEqual(pathsOf(page), std::vector<std::string>({"/#0", "/#0/#0"}));
+            checkEqual(flagsOf(nodesOf(page)[1]), 0u);
+            requireEqual(codeOf([&] { return bench.write(id, revisionOf(page), "/#0/#0", "1", "5"); }), std::string{code::readOnly});
+            requireEqual(target, 1);
+            // The same reference under a branch that is not constant stays writable.
+            page = bench.children(id, "/#1", revisionOf(page));
+            checkEqual(flagsOf(nodesOf(page)[1]), flag::writable);
+        });
+        then("a paged source that gives its elements by value is read through copies", [&] {
+            Squares    squares{.count = 1000};
+            const auto id   = bench.watch("squares", visiting(squares));
+            const auto page = bench.children(id, "", bench.reset(id), 0, 3);
+            requireEqual(valuesOf(page), std::vector<std::string>{"", "0", "1", "4"});
+            checkEqual(kindOf(nodesOf(page).front()), std::string{"sequence"});
+            checkEqual(flagsOf(nodesOf(page)[1]), 0u);  // a copy is not the object
+            requireEqual(nextOf(page), 3.0);
+            const auto last = bench.children(id, "", revisionOf(page), 999, 10);
+            requireEqual(valuesOf(last), std::vector<std::string>{"", "998001"});
+            requireEqual(nextOf(last), 0.0);
+        });
+    }};
 
 const Scenario watchPaths{"Paths are ASCII, reversible and bounded (ADR-027, section 3)", {"inspector"}, [] {
                               then("a key is percent-encoded, and decoded back", [&] {
@@ -530,10 +516,7 @@ const Scenario watchPaths{"Paths are ASCII, reversible and bounded (ADR-027, sec
                                   const auto       id   = bench.watch("values", visiting(values));
                                   const auto       page = bench.open(id);
                                   for (const std::string_view bad : {"#0", "/#0/", "/k%41"})
-                                      checkEqual(codeOf([&] {
-                                                     return bench.children(id, bad, revisionOf(page));
-                                                 }),
-                                                 std::string{code::unknown});
+                                      checkEqual(codeOf([&] { return bench.children(id, bad, revisionOf(page)); }), std::string{code::unknown});
                                   requireEqual(bench.memory(id)->size(), std::size_t{2});
                               });
                               then("the 64th level is not unfolded", [&] {
@@ -554,10 +537,7 @@ const Scenario watchPaths{"Paths are ASCII, reversible and bounded (ADR-027, sec
                                   }
                                   requireEqual(pathOf(nodesOf(page).back()), path);
                                   requireEqual(countOf(nodesOf(page).back()), std::size_t{1});
-                                  requireEqual(codeOf([&] {
-                                                   return bench.children(id, path, revisionOf(page));
-                                               }),
-                                               std::string{code::limit});
+                                  requireEqual(codeOf([&] { return bench.children(id, path, revisionOf(page)); }), std::string{code::limit});
                               });
                               then("a parent whose children's paths could pass 1 024 bytes is not unfolded", [&] {
                                   Keyed  root;
@@ -583,10 +563,7 @@ const Scenario watchPaths{"Paths are ASCII, reversible and bounded (ADR-027, sec
                                   require(pathOf(last).size() <= inspect::maxPathBytes);
                                   require(pathOf(last).size() + 1 + inspect::maxKeySegment > inspect::maxPathBytes);
                                   require(inspect::detail::nodeBytes(last) <= inspect::maxNodeBytes);
-                                  requireEqual(codeOf([&] {
-                                                   return bench.children(id, pathOf(last), revisionOf(page));
-                                               }),
-                                               std::string{code::limit});
+                                  requireEqual(codeOf([&] { return bench.children(id, pathOf(last), revisionOf(page)); }), std::string{code::limit});
                               });
                               then("a field whose label is very long is told by its rank, its label cut, and is not writable", [&] {
                                   Labelled    labelled;
@@ -720,22 +697,10 @@ const Scenario watchFirstOpening{
             require(std::get<4>(std::get<0>(listed).front()));
             const auto revision = bench.reset(id);
             // Nothing is in the memory yet: the root itself is refused to value, fold and write.
-            checkEqual(codeOf([&] {
-                           return bench.value(id, "");
-                       }),
-                       std::string{code::unknown});
-            checkEqual(codeOf([&] {
-                           return bench.fold(id, "", revision);
-                       }),
-                       std::string{code::unknown});
-            checkEqual(codeOf([&] {
-                           return bench.write(id, revision, "", "", "x");
-                       }),
-                       std::string{code::unknown});
-            checkEqual(codeOf([&] {
-                           return bench.children(id, "/#0", revision);
-                       }),
-                       std::string{code::unknown});
+            checkEqual(codeOf([&] { return bench.value(id, ""); }), std::string{code::unknown});
+            checkEqual(codeOf([&] { return bench.fold(id, "", revision); }), std::string{code::unknown});
+            checkEqual(codeOf([&] { return bench.write(id, revision, "", "", "x"); }), std::string{code::unknown});
+            checkEqual(codeOf([&] { return bench.children(id, "/#0", revision); }), std::string{code::unknown});
             const auto page = bench.children(id, "", revision);
             requireEqual(pathsOf(page), std::vector<std::string>{"", "/#0", "/#1"});
             require(revisionOf(page) != revision);
@@ -755,10 +720,7 @@ const Scenario watchFirstOpening{
             requireEqual(bench.memory(id)->size(), std::size_t{5});
             const auto revision = bench.reset(id);
             requireEqual(bench.memory(id)->size(), std::size_t{0});
-            checkEqual(codeOf([&] {
-                           return bench.children(id, "/#0", revision);
-                       }),
-                       std::string{code::unknown});
+            checkEqual(codeOf([&] { return bench.children(id, "/#0", revision); }), std::string{code::unknown});
             page = bench.children(id, "", revision);
             require(hasNode(page, "/#0"));
             page = bench.children(id, "/#0", revisionOf(page));
@@ -951,10 +913,7 @@ const Scenario watchKeys{
             requireEqual(pathsOf(page), std::vector<std::string>({"/#0", "/#0/#0", "/#0/#1"}));
             checkEqual(flagsOf(nodesOf(page)[1]), 0u);
             checkEqual(flagsOf(nodesOf(page)[2]), 0u);
-            requireEqual(codeOf([&] {
-                             return bench.write(id, revisionOf(page), "/#0/#1", "2", "9");
-                         }),
-                         std::string{code::readOnly});
+            requireEqual(codeOf([&] { return bench.write(id, revisionOf(page), "/#0/#1", "2", "9"); }), std::string{code::readOnly});
             // A branch whose whole path is keyed stays writable.
             page = bench.children(id, "/kshort", revisionOf(page));
             checkEqual(flagsOf(nodesOf(page)[1]), flag::writable);
@@ -1032,35 +991,20 @@ const Scenario watchFullValues{"A full value is read by fragments of an identifi
                                        const auto first  = bench.value(id, "/#0");
                                        const auto second = bench.value(id, "/#0");
                                        require(std::get<4>(first) != std::get<4>(second));
-                                       requireEqual(codeOf([&] {
-                                                        return bench.value(id, "/#0", std::get<4>(first), std::get<2>(first));
-                                                    }),
+                                       requireEqual(codeOf([&] { return bench.value(id, "/#0", std::get<4>(first), std::get<2>(first)); }),
                                                     std::string{code::stale});
                                        // The second reading goes on; an offset it was not given, another path or a snapshot of 0 with an offset do not.
-                                       checkEqual(codeOf([&] {
-                                                      return bench.value(id, "/#0", std::get<4>(second), std::get<2>(second) - 1);
-                                                  }),
+                                       checkEqual(codeOf([&] { return bench.value(id, "/#0", std::get<4>(second), std::get<2>(second) - 1); }),
                                                   std::string{code::stale});
-                                       checkEqual(codeOf([&] {
-                                                      return bench.value(id, "/#1", std::get<4>(second), std::get<2>(second));
-                                                  }),
+                                       checkEqual(codeOf([&] { return bench.value(id, "/#1", std::get<4>(second), std::get<2>(second)); }),
                                                   std::string{code::stale});
-                                       checkEqual(codeOf([&] {
-                                                      return bench.value(id, "/#0", 0, 12);
-                                                  }),
-                                                  std::string{code::stale});
+                                       checkEqual(codeOf([&] { return bench.value(id, "/#0", 0, 12); }), std::string{code::stale});
                                        require(!std::get<0>(bench.value(id, "/#0", std::get<4>(second), std::get<2>(second))).empty());
                                    });
                                    then("a node that left the object, or a path the memory does not hold, has no value", [&] {
-                                       checkEqual(codeOf([&] {
-                                                      return bench.value(id, "/#5");
-                                                  }),
-                                                  std::string{code::unknown});
+                                       checkEqual(codeOf([&] { return bench.value(id, "/#5"); }), std::string{code::unknown});
                                        texts.pop_back();
-                                       checkEqual(codeOf([&] {
-                                                      return bench.value(id, "/#1");
-                                                  }),
-                                                  std::string{code::stale});
+                                       checkEqual(codeOf([&] { return bench.value(id, "/#1"); }), std::string{code::stale});
                                    });
                                }};
 

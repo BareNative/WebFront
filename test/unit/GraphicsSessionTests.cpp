@@ -41,9 +41,7 @@ bool nothingHeld(const TestContainer& container) {
 template <typename Function>
 auto elsewhere(Function work) {
     decltype(work()) result{};
-    std::thread      thread([&] {
-        result = work();
-    });
+    std::thread      thread([&] { result = work(); });
     thread.join();
     return result;
 }
@@ -82,17 +80,13 @@ const Scenario sessionAttaches{"A graphics session mounts a view in the containe
                                                require(nothingHeld(*container));
                                            });
                                            then("a handle dropped on another thread releases on the interface thread", [&] {
-                                               std::thread([handle = std::move(*session)]() mutable {
-                                                   const Session last = std::move(handle);
-                                               }).join();
+                                               std::thread([handle = std::move(*session)]() mutable { const Session last = std::move(handle); }).join();
                                                require(container->resources().views == 1);
                                                require(loop.runUntilIdle() > 0);
                                                require(nothingHeld(*container));
                                            });
                                            then("detach() and remount() are refused off the interface thread", [&] {
-                                               const auto refused = elsewhere([&] {
-                                                   return session->detach();
-                                               });
+                                               const auto refused = elsewhere([&] { return session->detach(); });
                                                require(!refused.has_value());
                                                require(refused.error() == SessionError::wrongThread);
                                                require(container->resources().views == 1);
@@ -148,9 +142,7 @@ const Scenario sessionFailures{"A failed attachment leaves nothing behind", {"gr
                                    TestLoop   loop;
                                    const auto container = TestContainer::make();
 
-                                   const auto attach = [&] {
-                                       return Session::attach(loop.executor(), container, viewportOptions());
-                                   };
+                                   const auto attach = [&] { return Session::attach(loop.executor(), container, viewportOptions()); };
                                    given("a view that cannot be mounted", [&] {
                                        container->failMount = true;
                                        const auto result    = attach();
@@ -177,10 +169,8 @@ const Scenario sessionFailures{"A failed attachment leaves nothing behind", {"gr
                                        });
                                    });
                                    given("a container that closes while it is being watched", [&] {
-                                       container->duringWatch = [&] {
-                                           container->close();
-                                       };
-                                       const auto result = attach();
+                                       container->duringWatch = [&] { container->close(); };
+                                       const auto result      = attach();
                                        then("the attachment fails and releases what it acquired", [&] {
                                            require(!result.has_value());
                                            require(nothingHeld(*container));
@@ -365,10 +355,8 @@ const Scenario destroyedFromCallback{"A host callback may destroy the session in
                                          auto       attached = Session::attach(loop.executor(), before, viewportOptions());
                                          require(attached.has_value());
                                          std::optional<Session> session{std::move(*attached)};
-                                         after->duringMount = [&session] {
-                                             session.reset();
-                                         };
-                                         const auto result = session->remount(after);
+                                         after->duringMount = [&session] { session.reset(); };
+                                         const auto result  = session->remount(after);
                                          then("the remount fails and nothing is held", [&] {
                                              require(!result.has_value());
                                              require(nothingHeld(*before));
@@ -399,10 +387,8 @@ const Scenario destroyedWhileDetaching{"A host resource may destroy the session 
                                            TestLoop               loop;
                                            const auto             container = TestContainer::make();
                                            std::optional<Session> session;
-                                           container->duringViewDestruction = [&session] {
-                                               session.reset();
-                                           };
-                                           auto attached = Session::attach(loop.executor(), container, viewportOptions());
+                                           container->duringViewDestruction = [&session] { session.reset(); };
+                                           auto attached                    = Session::attach(loop.executor(), container, viewportOptions());
                                            require(attached.has_value());
                                            session.emplace(std::move(*attached));
                                            session->requestDetach();
@@ -440,9 +426,7 @@ const Scenario detachedByOffer{"Nothing is mounted when asking the offer detache
                                    const auto after   = TestContainer::make();
                                    auto       session = Session::attach(loop.executor(), before, viewportOptions());
                                    require(session.has_value());
-                                   after->duringOffer = [&] {
-                                       require(session->detach().has_value());
-                                   };
+                                   after->duringOffer = [&] { require(session->detach().has_value()); };
                                    then("the remount fails without mounting", [&] {
                                        require(!session->remount(after).has_value());
                                        require(after->resources().mounted == 0);
@@ -454,10 +438,8 @@ const Scenario destroyedByMoveAssignment{"A host resource may destroy the handle
                                              TestLoop               loop;
                                              const auto             container = TestContainer::make();
                                              std::optional<Session> session;
-                                             container->duringViewDestruction = [&session] {
-                                                 session.reset();
-                                             };
-                                             auto attached = Session::attach(loop.executor(), container, viewportOptions());
+                                             container->duringViewDestruction = [&session] { session.reset(); };
+                                             auto attached                    = Session::attach(loop.executor(), container, viewportOptions());
                                              require(attached.has_value());
                                              session.emplace(std::move(*attached));
                                              *session = Session{};
@@ -524,9 +506,7 @@ const Scenario retriedPosting{"A posting that fails once is tried again", {"grap
                                       return true;
                                   });
                                   loop.runUntilIdle();
-                                  then("the loop releases everything without any notification of the container", [&] {
-                                      require(nothingHeld(*container));
-                                  });
+                                  then("the loop releases everything without any notification of the container", [&] { require(nothingHeld(*container)); });
                               }};
 
 const Scenario failedWithAnothersWake{"A posting queued behind a wake that fails later is tried again", {"graphics"}, [] {
@@ -592,9 +572,7 @@ const Scenario webFrontLoop{"A session attaches inside the loop that WebFront ru
                                     Browser::loop("127.0.0.1", "9002", "index.html", noLaunch);
                                     // No assertion off the main thread: the client records its result and always asks the loop to stop.
                                     std::jthread client([&] {
-                                        if (waitUntil([&] {
-                                                return Browser::uiExecutor().available();
-                                            }))
+                                        if (waitUntil([&] { return Browser::uiExecutor().available(); }))
                                             webfront::frontend::invokeOnUIThread(Browser::uiExecutor(), [&] {
                                                 auto result = Session::attach(Browser::uiExecutor(), view, viewportOptions());
                                                 attached    = result.has_value();

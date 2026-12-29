@@ -102,9 +102,7 @@ void freshNetwork() {
 template <typename Application>
 typename Application::UI connect(Application& app, const std::string& proof) {
     std::optional<typename Application::UI> browser;
-    app.onUIStarted([&](typename Application::UI ui) {
-        browser = ui;
-    });
+    app.onUIStarted([&](typename Application::UI ui) { browser = ui; });
     BrowserSocket::receive(std::as_bytes(std::span(upgradeRequest)));
     msg::Handshake         handshake;
     std::vector<std::byte> payload(handshake.header().begin(), handshake.header().end());
@@ -118,20 +116,14 @@ typename Application::UI connect(Application& app, const std::string& proof) {
 
 const Scenario nativeWindowGiven{"The native window is given on the interface thread while it is published", {"native-window"}, [] {
                                      given("a handle that belongs to no frontend", [&] {
-                                         then("it answers unsupported", [&] {
-                                             require(errorOf(NativeWindow{}.get()) == NativeWindowError::unsupported);
-                                         });
+                                         then("it answers unsupported", [&] { require(errorOf(NativeWindow{}.get()) == NativeWindowError::unsupported); });
                                      });
                                      given("a frontend whose window is not created yet", [&] {
                                          const auto handle = nativeWindowHostOf<LifecycleTag>().window();
-                                         then("it answers notOpen", [&] {
-                                             require(errorOf(handle.get()) == NativeWindowError::notOpen);
-                                         });
+                                         then("it answers notOpen", [&] { require(errorOf(handle.get()) == NativeWindowError::notOpen); });
                                          andWhen("the loop is attached but nothing is published", [&] {
                                              Session<LifecycleTag> session;
-                                             then("it still answers notOpen", [&] {
-                                                 require(errorOf(handle.get()) == NativeWindowError::notOpen);
-                                             });
+                                             then("it still answers notOpen", [&] { require(errorOf(handle.get()) == NativeWindowError::notOpen); });
                                          });
                                      });
                                      given("a published window", [&] {
@@ -148,18 +140,13 @@ const Scenario nativeWindowGiven{"The native window is given on the interface th
                                              });
                                          });
                                          when("it is read from another thread", [&] {
-                                             const auto answer = std::async(std::launch::async, [&] {
-                                                                     return handle.get();
-                                                                 }).get();
-                                             then("it is refused: a toolkit object belongs to the interface thread", [&] {
-                                                 require(errorOf(answer) == NativeWindowError::wrongThread);
-                                             });
+                                             const auto answer = std::async(std::launch::async, [&] { return handle.get(); }).get();
+                                             then("it is refused: a toolkit object belongs to the interface thread",
+                                                  [&] { require(errorOf(answer) == NativeWindowError::wrongThread); });
                                          });
                                          when("the portal identifier becomes known later", [&] {
                                              session.window.setPortalParent("wayland:handle", generation);
-                                             then("the window carries it", [&] {
-                                                 require(handle.get()->portalParent == "wayland:handle");
-                                             });
+                                             then("the window carries it", [&] { require(handle.get()->portalParent == "wayland:handle"); });
                                          });
                                          when("the window is withdrawn", [&] {
                                              session.window.retract();
@@ -171,9 +158,8 @@ const Scenario nativeWindowGiven{"The native window is given on the interface th
                                          });
                                          when("the loop closes without the window being withdrawn", [&] {
                                              session.executor.close();
-                                             then("it is not given to a thread that is no longer the interface thread", [&] {
-                                                 require(errorOf(handle.get()) == NativeWindowError::wrongThread);
-                                             });
+                                             then("it is not given to a thread that is no longer the interface thread",
+                                                  [&] { require(errorOf(handle.get()) == NativeWindowError::wrongThread); });
                                          });
                                      });
                                      given("an asynchronous portal export that answers after its window was replaced", [&] {
@@ -188,15 +174,11 @@ const Scenario nativeWindowGiven{"The native window is given on the interface th
                                          require(second != first);
                                          when("the answer about window A arrives", [&] {
                                              b.window.setPortalParent("wayland:stale-a", first);
-                                             then("window B keeps its own identifier", [&] {
-                                                 require(handle.get()->portalParent == "x11:b");
-                                             });
+                                             then("window B keeps its own identifier", [&] { require(handle.get()->portalParent == "x11:b"); });
                                          });
                                          when("the answer about window B arrives", [&] {
                                              b.window.setPortalParent("wayland:b", second);
-                                             then("window B takes it", [&] {
-                                                 require(handle.get()->portalParent == "wayland:b");
-                                             });
+                                             then("window B takes it", [&] { require(handle.get()->portalParent == "wayland:b"); });
                                          });
                                          when("window B is withdrawn and the answer about window A arrives", [&] {
                                              then("it is dropped as well", [&] {
@@ -216,9 +198,7 @@ const Scenario nativeWindowGiven{"The native window is given on the interface th
                                          when("a new session publishes a window", [&] {
                                              Session<PlainTag> second;
                                              second.publish();
-                                             then("the same handle gives it", [&] {
-                                                 require(handle.get().has_value());
-                                             });
+                                             then("the same handle gives it", [&] { require(handle.get().has_value()); });
                                          });
                                      });
                                  }};
@@ -242,24 +222,16 @@ const Scenario connectionGiven{
             });
             andWhen("the window is withdrawn", [&] {
                 session.window.retract();
-                then("the connection no longer has one", [&] {
-                    require(errorOf(ui.nativeWindow()) == NativeWindowError::closed);
-                });
+                then("the connection no longer has one", [&] { require(errorOf(ui.nativeWindow()) == NativeWindowError::closed); });
             });
             andWhen("the UI is used from another thread", [&] {
-                const auto answer = std::async(std::launch::async, [&] {
-                                        return ui.nativeWindow();
-                                    }).get();
-                then("it is refused", [&] {
-                    require(errorOf(answer) == NativeWindowError::wrongThread);
-                });
+                const auto answer = std::async(std::launch::async, [&] { return ui.nativeWindow(); }).get();
+                then("it is refused", [&] { require(errorOf(answer) == NativeWindowError::wrongThread); });
             });
         });
         when("the connection is a browser without the secret, whatever its address", [&] {
             const auto ui = connect(app, {});
-            then("it has no window to parent a dialog to", [&] {
-                require(errorOf(ui.nativeWindow()) == NativeWindowError::notEmbedded);
-            });
+            then("it has no window to parent a dialog to", [&] { require(errorOf(ui.nativeWindow()) == NativeWindowError::notEmbedded); });
         });
       }
 };
@@ -270,9 +242,7 @@ const Scenario frontendWithout{"A frontend without a native window gives none, e
                                    check(errorOf(app.nativeWindow().get()) == NativeWindowError::unsupported);
                                    const auto ui = connect(app, testing::LaunchSecret<App<NoWindowFrontend>>::of(app));
                                    require(ui.isEmbeddedView());
-                                   then("the answer is unsupported", [&] {
-                                       require(errorOf(ui.nativeWindow()) == NativeWindowError::unsupported);
-                                   });
+                                   then("the answer is unsupported", [&] { require(errorOf(ui.nativeWindow()) == NativeWindowError::unsupported); });
                                }};
 
 const Scenario browserFallback{"The browser fallback has no native window", {"native-window"}, [] {

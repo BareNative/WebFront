@@ -126,18 +126,8 @@ struct Running {
     std::unique_ptr<mcp::Service> service;
 
     explicit Running(std::function<bool(std::string_view, std::string_view)> offer = {}) {
-        app.mcpTool(
-            "measure",
-            [](const Probe& probe) {
-                return probe.pin * 2;
-            },
-            mcp::expose{.model = true, .readOnly = true, .description = "Measure a pin"});
-        app.mcpTool(
-            "set_stage",
-            [](const Probe& probe) {
-                return probe.pin;
-            },
-            mcp::expose{.model = true, .description = "Apply a stage"});
+        app.mcpTool("measure", [](const Probe& probe) { return probe.pin * 2; }, mcp::expose{.model = true, .readOnly = true, .description = "Measure a pin"});
+        app.mcpTool("set_stage", [](const Probe& probe) { return probe.pin; }, mcp::expose{.model = true, .description = "Apply a stage"});
         app.mcpTool(
             "maybe_write",
             [this](const mcp::Call& call) {
@@ -147,9 +137,7 @@ struct Running {
             mcp::expose{.model = true, .description = "Reads, and writes when allowed", .writesConditionally = true});
         app.mcpTool(
             "explode",
-            []() -> int {
-                throw webfront::BridgeError("bench:overheated", "The probe overheated");
-            },
+            []() -> int { throw webfront::BridgeError("bench:overheated", "The probe overheated"); },
             mcp::expose{.model = true, .readOnly = true, .description = "Fails with a code of its own"});
         app.mcpTool("nothing", [] { }, mcp::expose{.model = true, .readOnly = true, .description = "Returns nothing"});
         app.mcpTool("panel", [](const Probe&) { }, mcp::expose{.app = true, .description = "Only a view calls it"});
@@ -171,9 +159,7 @@ struct Running {
                                       seen.push_back(report);
                                   },
                               .offerTool = std::move(offer)});
-        server  = std::thread([this] {
-            app.run();
-        });
+        server  = std::thread([this] { app.run(); });
     }
     ~Running() {
         watch.release = true;
@@ -201,9 +187,7 @@ struct Running {
 
 /// Calls a tool of the script and keeps what comes back.
 void call(const std::shared_ptr<code::Channel>& channel, Received& received, std::string tool, std::string arguments = "{}") {
-    channel->call(std::move(tool), std::move(arguments), [&received](code::ToolResult result) {
-        received.add(std::move(result));
-    });
+    channel->call(std::move(tool), std::move(arguments), [&received](code::ToolResult result) { received.add(std::move(result)); });
 }
 
 }  // namespace mcpcodetests
@@ -228,18 +212,14 @@ const Scenario mcpCodeCalls{"The calls of a script follow the path of a direct c
                                         call(channel, received, "maybe_write");
                                     };
                                     const auto execution = code::Execution::start(running.host(), engine, running.request(), std::ref(told));
-                                    require(eventually([&] {
-                                        return received.count() == 3;
-                                    }));
+                                    require(eventually([&] { return received.count() == 3; }));
                                     const auto results = std::vector{received.at(0), received.at(1), received.at(2)};
                                     for (const auto& result : results)
                                         require(result.succeeded);
                                     check(results[0].value.find("8") != std::string::npos || results[1].value.find("8") != std::string::npos);
                                     check(results[0].value.find("10") != std::string::npos || results[1].value.find("10") != std::string::npos);
                                     engine->reach()->succeed(R"({"sum":18})");
-                                    require(eventually([&] {
-                                        return told.count() == 1;
-                                    }));
+                                    require(eventually([&] { return told.count() == 1; }));
                                     const auto outcome = told.first();
                                     check(outcome.succeeded);
                                     requireEqual(outcome.value, std::string(R"({"sum":18})"));
@@ -263,9 +243,7 @@ const Scenario mcpCodeCalls{"The calls of a script follow the path of a direct c
                                         call(channel, received, "measure", R"({"pin":1})");
                                     };
                                     const auto execution = code::Execution::start(running.host(), engine, running.request(), std::ref(told));
-                                    require(eventually([&] {
-                                        return received.count() == 2;
-                                    }));
+                                    require(eventually([&] { return received.count() == 2; }));
                                     std::string seen;
                                     for (std::size_t i = 0; i < 2; ++i)
                                         seen += received.at(i).value + ";";
@@ -274,22 +252,16 @@ const Scenario mcpCodeCalls{"The calls of a script follow the path of a direct c
                                     execution->cancel(webfront::bridge_code::cancelled, "done with it");
                                 });
                                 then("an error of a tool is given to the script with its code, and the script goes on", [&] {
-                                    engine->program = [&](const std::shared_ptr<code::Channel>& channel) {
-                                        call(channel, received, "explode");
-                                    };
+                                    engine->program      = [&](const std::shared_ptr<code::Channel>& channel) { call(channel, received, "explode"); };
                                     const auto execution = code::Execution::start(running.host(), engine, running.request(), std::ref(told));
-                                    require(eventually([&] {
-                                        return received.count() == 1;
-                                    }));
+                                    require(eventually([&] { return received.count() == 1; }));
                                     const auto result = received.at(0);
                                     check(!result.succeeded);
                                     requireEqual(result.code, std::string("bench:overheated"));
                                     requireEqual(result.message, std::string("The probe overheated"));
                                     check(!execution->ended());
                                     engine->reach()->succeed("true");
-                                    require(eventually([&] {
-                                        return told.count() == 1;
-                                    }));
+                                    require(eventually([&] { return told.count() == 1; }));
                                     check(told.first().succeeded);
                                 });
                             }};
@@ -309,9 +281,7 @@ const Scenario mcpCodeAdmission{
                 call(channel, received, "absent");
             };
             const auto execution = code::Execution::start(running.host(), engine, running.request(), std::ref(told));
-            require(eventually([&] {
-                return received.count() == 2;
-            }));
+            require(eventually([&] { return received.count() == 2; }));
             for (std::size_t i = 0; i < 2; ++i) {
                 check(!received.at(i).succeeded);
                 requireEqual(received.at(i).code, std::string(webfront::bridge_code::notFound));
@@ -319,20 +289,14 @@ const Scenario mcpCodeAdmission{
             execution->cancel(webfront::bridge_code::cancelled, "done");
         });
         then("a write cut in the middle of a script refuses the next write and lets the reads go on", [&] {
-            engine->program = [&](const std::shared_ptr<code::Channel>& channel) {
-                call(channel, received, "set_stage", R"({"pin":1})");
-            };
+            engine->program      = [&](const std::shared_ptr<code::Channel>& channel) { call(channel, received, "set_stage", R"({"pin":1})"); };
             const auto execution = code::Execution::start(running.host(), engine, running.request(), std::ref(told));
-            require(eventually([&] {
-                return received.count() == 1;
-            }));
+            require(eventually([&] { return received.count() == 1; }));
             check(received.at(0).succeeded);
             running.service->setWritesAllowed(false);
             call(engine->reach(), received, "set_stage", R"({"pin":2})");
             call(engine->reach(), received, "measure", R"({"pin":3})");
-            require(eventually([&] {
-                return received.count() == 3;
-            }));
+            require(eventually([&] { return received.count() == 3; }));
             check(!received.at(1).succeeded);
             requireEqual(received.at(1).code, std::string(webfront::bridge_code::denied));
             check(received.at(2).succeeded);
@@ -346,9 +310,7 @@ const Scenario mcpCodeAdmission{
                 call(channel, received, "maybe_write");
             };
             const auto execution = code::Execution::start(running.host(), engine, running.request("return 1", code::Reach::read), std::ref(told));
-            require(eventually([&] {
-                return received.count() == 3;
-            }));
+            require(eventually([&] { return received.count() == 3; }));
             std::size_t succeeded = 0;
             for (std::size_t i = 0; i < 3; ++i)
                 succeeded += received.at(i).succeeded ? 1U : 0U;
@@ -364,11 +326,7 @@ const Scenario mcpCodeLimits{
         Told       told;
         Running    running;
         auto       engine = std::make_shared<Scripted>();
-        const auto ended  = [&](std::size_t count) {
-            return eventually([&] {
-                return told.count() == count;
-            });
-        };
+        const auto ended  = [&](std::size_t count) { return eventually([&] { return told.count() == count; }); };
 
         then("a script that is empty, too large or not UTF-8 never starts", [&] {
             code::Limits tiny;
@@ -409,9 +367,7 @@ const Scenario mcpCodeLimits{
             static_cast<void>(code::Execution::start(running.host(), engine, running.request("return 1", code::Reach::run, narrow), std::ref(told)));
             require(ended(before + 1));
             requireEqual(told.outcomes[before].code, std::string(code::codes::limit));
-            check(eventually([&] {
-                return running.watch.finished.load() == 0;
-            }));
+            check(eventually([&] { return running.watch.finished.load() == 0; }));
             running.watch.release = true;
             std::this_thread::sleep_for(50ms);
             check(received.count() == 0);  // the calls abandoned with the execution are not answered to the script
@@ -436,9 +392,7 @@ const Scenario mcpCodeLimits{
         });
         then("a result that is not JSON is refused", [&] {
             const auto before = told.count();
-            engine->program   = [&](const std::shared_ptr<code::Channel>& channel) {
-                channel->succeed("{not json");
-            };
+            engine->program   = [&](const std::shared_ptr<code::Channel>& channel) { channel->succeed("{not json"); };
             static_cast<void>(code::Execution::start(running.host(), engine, running.request(), std::ref(told)));
             require(ended(before + 1));
             requireEqual(told.outcomes[before].code, std::string(webfront::bridge_code::malformed));
@@ -446,9 +400,7 @@ const Scenario mcpCodeLimits{
         // The reader of JSON recurses once a level: a script that posts its own `done` chooses the text it reads.
         then("a result nested deeper than a message may be is refused before it is parsed", [&] {
             const auto before = told.count();
-            engine->program   = [&](const std::shared_ptr<code::Channel>& channel) {
-                channel->succeed(std::string(200'000, '['));
-            };
+            engine->program   = [&](const std::shared_ptr<code::Channel>& channel) { channel->succeed(std::string(200'000, '[')); };
             static_cast<void>(code::Execution::start(running.host(), engine, running.request(), std::ref(told)));
             require(ended(before + 1));
             requireEqual(told.outcomes[before].code, std::string(webfront::bridge_code::malformed));
@@ -458,9 +410,7 @@ const Scenario mcpCodeLimits{
             for (const std::size_t depth : {std::size_t{31}, std::size_t{32}}) {
                 const auto value  = std::string(depth, '[') + std::string(depth, ']');
                 const auto before = told.count();
-                engine->program   = [&](const std::shared_ptr<code::Channel>& channel) {
-                    channel->succeed(value);
-                };
+                engine->program   = [&](const std::shared_ptr<code::Channel>& channel) { channel->succeed(value); };
                 static_cast<void>(code::Execution::start(running.host(), engine, running.request(), std::ref(told)));
                 require(ended(before + 1));
                 checkEqual(told.outcomes[before].succeeded, depth == 31);
@@ -478,17 +428,11 @@ const Scenario mcpCodeEnd{"Whatever ends an execution stops its engine and its c
                               auto     engine = std::make_shared<Scripted>();
 
                               then("a cancellation ends a script waiting for a tool, and the late result is dropped", [&] {
-                                  engine->program = [&](const std::shared_ptr<code::Channel>& channel) {
-                                      call(channel, received, "wait");
-                                  };
+                                  engine->program      = [&](const std::shared_ptr<code::Channel>& channel) { call(channel, received, "wait"); };
                                   const auto execution = code::Execution::start(running.host(), engine, running.request(), std::ref(told));
-                                  require(eventually([&] {
-                                      return running.watch.started.load() == 1;
-                                  }));
+                                  require(eventually([&] { return running.watch.started.load() == 1; }));
                                   execution->cancel(webfront::bridge_code::cancelled, "The client cancelled");
-                                  require(eventually([&] {
-                                      return told.count() == 1;
-                                  }));
+                                  require(eventually([&] { return told.count() == 1; }));
                                   requireEqual(told.first().code, std::string(webfront::bridge_code::cancelled));
                                   requireEqual(engine->stops.load(), 1);
                                   running.watch.release = true;
@@ -504,9 +448,7 @@ const Scenario mcpCodeEnd{"Whatever ends an execution stops its engine and its c
                                   const auto before     = told.count();
                                   const auto execution  = code::Execution::start(running.host(), engine, running.request(), std::ref(told));
                                   execution->expire();
-                                  require(eventually([&] {
-                                      return told.count() == before + 1;
-                                  }));
+                                  require(eventually([&] { return told.count() == before + 1; }));
                                   requireEqual(told.outcomes[before].code, std::string(webfront::bridge_code::timeout));
                               });
                               then("a script that throws, a view that is lost and an engine that cannot start end it with their code", [&] {
@@ -523,23 +465,17 @@ const Scenario mcpCodeEnd{"Whatever ends an execution stops its engine and its c
                                   engine->throwOnStart = true;
                                   static_cast<void>(code::Execution::start(running.host(), engine, running.request(), std::ref(told)));
                                   engine->throwOnStart = false;
-                                  require(eventually([&] {
-                                      return told.count() == before + 3;
-                                  }));
+                                  require(eventually([&] { return told.count() == before + 3; }));
                                   requireEqual(told.outcomes[before].code, std::string(code::codes::script));
                                   requireEqual(told.outcomes[before + 1].code, std::string(code::codes::viewLost));
                                   requireEqual(told.outcomes[before + 2].code, std::string(code::codes::script));
                               });
                               then("closing the service ends the scripts and joins them before it returns", [&] {
                                   running.watch.release = false;
-                                  engine->program       = [&](const std::shared_ptr<code::Channel>& channel) {
-                                      call(channel, received, "wait");
-                                  };
-                                  const auto before    = told.count();
-                                  const auto execution = code::Execution::start(running.host(), engine, running.request(), std::ref(told));
-                                  require(eventually([&] {
-                                      return running.watch.started.load() >= 1;
-                                  }));
+                                  engine->program       = [&](const std::shared_ptr<code::Channel>& channel) { call(channel, received, "wait"); };
+                                  const auto before     = told.count();
+                                  const auto execution  = code::Execution::start(running.host(), engine, running.request(), std::ref(told));
+                                  require(eventually([&] { return running.watch.started.load() >= 1; }));
                                   running.service->close();
                                   requireEqual(told.count(), before + 1);  // reported before close() returned
                                   requireEqual(told.outcomes[before].code, std::string(webfront::bridge_code::cancelled));
@@ -562,9 +498,7 @@ const Scenario mcpCodeOtherSessions{
                 call(channel, received, "wait");
         };
         const auto execution = code::Execution::start(running.host(), engine, running.request(), std::ref(told));
-        require(eventually([&] {
-            return running.watch.started.load() == 4;
-        }));
+        require(eventually([&] { return running.watch.started.load() == 4; }));
         const auto url     = running.service->url();
         const auto port    = static_cast<unsigned short>(std::stoi(url.substr(url.rfind(':') + 1)));
         const auto token   = running.service->clientEnvironment().at("WEBFRONT_MCP_TOKEN");
@@ -574,13 +508,9 @@ const Scenario mcpCodeOtherSessions{
                 .body;
         check(answer.find("42") != std::string::npos);
         running.watch.release = true;
-        require(eventually([&] {
-            return received.count() == 4;
-        }));
+        require(eventually([&] { return received.count() == 4; }));
         engine->reach()->succeed("null");
-        require(eventually([&] {
-            return told.count() == 1;
-        }));
+        require(eventually([&] { return told.count() == 1; }));
         check(told.first().succeeded);
     }};
 
@@ -599,9 +529,7 @@ const Scenario mcpCodeRaces{"An execution that is ended while it starts or repor
                                     };
                                     static_cast<void>(
                                         code::Execution::start(running.host(), engine, running.request("return 1", code::Reach::run, few), std::ref(told)));
-                                    require(eventually([&] {
-                                        return told.count() == 1;
-                                    }));
+                                    require(eventually([&] { return told.count() == 1; }));
                                     requireEqual(told.first().code, std::string(code::codes::limit));
                                     requireEqual(told.first().calls, std::size_t{3});
                                 });
@@ -624,18 +552,12 @@ const Scenario mcpCodeRaces{"An execution that is ended while it starts or repor
                                     };
                                     auto                             engine = std::make_shared<Slow>();
                                     std::shared_ptr<code::Execution> execution;
-                                    std::thread                      starter([&] {
-                                        execution = code::Execution::start(running.host(), engine, running.request(), std::ref(told));
-                                    });
-                                    require(eventually([&] {
-                                        return engine->inStart.load();
-                                    }));
+                                    std::thread starter([&] { execution = code::Execution::start(running.host(), engine, running.request(), std::ref(told)); });
+                                    require(eventually([&] { return engine->inStart.load(); }));
                                     running.host()->close();  // stops the executions: it waits for them, so it runs beside the slow start
                                     engine->release = true;
                                     starter.join();
-                                    require(eventually([&] {
-                                        return told.count() == 1;
-                                    }));
+                                    require(eventually([&] { return told.count() == 1; }));
                                     requireEqual(told.first().code, std::string(webfront::bridge_code::cancelled));
                                     check(engine->stoppedAfterStart.load());
                                 });
@@ -654,9 +576,7 @@ const Scenario mcpCodeRaces{"An execution that is ended while it starts or repor
                                         running.host()->close();
                                         closedAfterCallback = callbackFinished.load();
                                     });
-                                    require(eventually([&] {
-                                        return inCallback.load();
-                                    }));
+                                    require(eventually([&] { return inCallback.load(); }));
                                     std::this_thread::sleep_for(80ms);  // close() is waiting for the callback, not past it
                                     check(!callbackFinished.load());
                                     release = true;
@@ -681,12 +601,9 @@ const Scenario mcpCodeJoin{"Closing the service joins an engine that is still st
                                        void stop() noexcept override { }
                                    };
                                    auto        engine = std::make_shared<Slow>();
-                                   std::thread starter([&] {
-                                       static_cast<void>(code::Execution::start(running.host(), engine, running.request(), std::ref(told)));
-                                   });
-                                   require(eventually([&] {
-                                       return engine->inStart.load();
-                                   }));
+                                   std::thread starter(
+                                       [&] { static_cast<void>(code::Execution::start(running.host(), engine, running.request(), std::ref(told))); });
+                                   require(eventually([&] { return engine->inStart.load(); }));
                                    std::atomic<bool> closedBefore{false};
                                    std::thread       closer([&] {
                                        running.host()->close();
@@ -714,12 +631,8 @@ const Scenario mcpCodeCloseAll{"Closing the service stops every script, even whe
                                                std::this_thread::sleep_for(1ms);
                                        });
                                        const auto        b      = code::Execution::start(running.host(), second, running.request(), std::ref(told));
-                                       std::thread       closer([&] {
-                                           running.host()->close();
-                                       });
-                                       require(eventually([&] {
-                                           return told.count() == 1;
-                                       }));  // the second ended while the first owner blocks
+                                       std::thread       closer([&] { running.host()->close(); });
+                                       require(eventually([&] { return told.count() == 1; }));  // the second ended while the first owner blocks
                                        release = true;
                                        closer.join();
                                        check(second->stops.load() >= 1);
@@ -731,9 +644,7 @@ const Scenario mcpCodeOffer{"A script sees the catalogue its client was offered,
                                 using namespace mcpcodetests;
                                 Told     told;
                                 Received received;
-                                Running  running{[](std::string_view tool, std::string_view client) {
-                                    return !(tool == "measure" && client == "agent");
-                                }};
+                                Running  running{[](std::string_view tool, std::string_view client) { return !(tool == "measure" && client == "agent"); }};
                                 auto     engine = std::make_shared<Scripted>();
                                 then("a tool withheld from the client is unknown to its script", [&] {
                                     engine->program = [&](const std::shared_ptr<code::Channel>& channel) {
@@ -741,9 +652,7 @@ const Scenario mcpCodeOffer{"A script sees the catalogue its client was offered,
                                         call(channel, received, "explode");
                                     };
                                     static_cast<void>(code::Execution::start(running.host(), engine, running.request(), std::ref(told)));
-                                    require(eventually([&] {
-                                        return received.count() == 2;
-                                    }));
+                                    require(eventually([&] { return received.count() == 2; }));
                                     // the order of the answers is not fixed: one is the missing tool, the other the tool that fails by itself
                                     int missing = 0;
                                     for (std::size_t i = 0; i < 2; ++i)

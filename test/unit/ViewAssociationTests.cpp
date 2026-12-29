@@ -97,91 +97,80 @@ void freshNetwork() {
 }
 }  // namespace
 
-const Scenario connectionAssociated{"A connection is associated with the view of an embedded frontend only by the secret of the launch",
-                                    {"view-association"},
-                                    [] {
-                                        freshNetwork();
-                                        ViewApp           app{WebFrontConfig{.port = "0"}};
-                                        const std::string secret = testing::LaunchSecret<ViewApp>::of(app);
+const Scenario connectionAssociated{
+    "A connection is associated with the view of an embedded frontend only by the secret of the launch",
+    {"view-association"},
+    [] {
+        freshNetwork();
+        ViewApp           app{WebFrontConfig{.port = "0"}};
+        const std::string secret = testing::LaunchSecret<ViewApp>::of(app);
 
-                                        given("the secret of the launch", [&] {
-                                            then("it is 256 random bits in lowercase hexadecimal", [&] {
-                                                require(secret.size() == 64);
-                                                require(std::ranges::all_of(secret, [](char c) {
-                                                    return std::isxdigit(static_cast<unsigned char>(c)) && !std::isupper(static_cast<unsigned char>(c));
-                                                }));
-                                            });
-                                            then("another application has another one", [&] {
-                                                ViewApp other{WebFrontConfig{.port = "0"}};
-                                                require(testing::LaunchSecret<ViewApp>::of(other) != secret);
-                                            });
-                                        });
-                                        when("the handshake presents the secret", [&] {
-                                            const auto verdict = connect(app, secret);
-                                            then("the connection is the embedded view and a local client", [&] {
-                                                require(verdict.embedded);
-                                                require(verdict.local);
-                                            });
-                                        });
-                                        when("the handshake presents a wrong secret of the right length", [&] {
-                                            auto wrong         = secret;
-                                            wrong.back()       = wrong.back() == '0' ? '1' : '0';
-                                            const auto verdict = connect(app, wrong);
-                                            then("the connection is neither", [&] {
-                                                require(!verdict.embedded);
-                                                require(!verdict.local);
-                                            });
-                                        });
-                                        when("the handshake presents a prefix of the secret", [&] {
-                                            then("it is not accepted", [&] {
-                                                require(!connect(app, secret.substr(0, 63)).embedded);
-                                            });
-                                        });
-                                        when("the handshake presents no secret", [&] {
-                                            const auto verdict = connect(app, {});
-                                            then("the connection is neither, whatever its address", [&] {
-                                                require(!verdict.embedded);
-                                                require(!verdict.local);
-                                            });
-                                        });
-                                        when("the handshake carries the secret of an earlier launch", [&] {
-                                            std::string earlier;
-                                            {
-                                                ViewApp previous{WebFrontConfig{.port = "0"}};
-                                                earlier = testing::LaunchSecret<ViewApp>::of(previous);
-                                            }
-                                            const auto verdict = connect(app, earlier);
-                                            then("it is rejected: the secret does not survive a restart", [&] {
-                                                require(!verdict.embedded);
-                                            });
-                                        });
-                                        when("the handshake carries the secret padded with extra bytes", [&] {
-                                            require(!connect(app, secret + "00").embedded);
-                                        });
-                                        when("the handshake carries a proof longer than a secret", [&] {
-                                            require(!connect(app, std::string(100, 'a')).embedded);
-                                        });
-                                        when("a second handshake without the secret follows the one that presented it", [&] {
-                                            std::optional<ViewApp::UI> browser;
-                                            app.onUIStarted([&](ViewApp::UI ui) {
-                                                browser = ui;
-                                            });
-                                            ViewSocket::receive(std::as_bytes(std::span(viewUpgradeRequest)));
-                                            msg::Handshake         handshake;
-                                            std::vector<std::byte> payload(handshake.header().begin(), handshake.header().end());
-                                            for (const char c : secret)
-                                                payload.push_back(static_cast<std::byte>(c));
-                                            ViewSocket::receive(testing::clientFrame(payload));
-                                            require(browser);
-                                            require(browser->isEmbeddedView());
-                                            ViewSocket::receive(
-                                                testing::clientFrame(std::vector<std::byte>(handshake.header().begin(), handshake.header().end())));
-                                            then("the connection stays the embedded view", [&] {
-                                                require(browser->isEmbeddedView());
-                                                require(browser->isLocalClient());
-                                            });
-                                        });
-                                    }};
+        given("the secret of the launch", [&] {
+            then("it is 256 random bits in lowercase hexadecimal", [&] {
+                require(secret.size() == 64);
+                require(std::ranges::all_of(secret, [](char c) {
+                    return std::isxdigit(static_cast<unsigned char>(c)) && !std::isupper(static_cast<unsigned char>(c));
+                }));
+            });
+            then("another application has another one", [&] {
+                ViewApp other{WebFrontConfig{.port = "0"}};
+                require(testing::LaunchSecret<ViewApp>::of(other) != secret);
+            });
+        });
+        when("the handshake presents the secret", [&] {
+            const auto verdict = connect(app, secret);
+            then("the connection is the embedded view and a local client", [&] {
+                require(verdict.embedded);
+                require(verdict.local);
+            });
+        });
+        when("the handshake presents a wrong secret of the right length", [&] {
+            auto wrong         = secret;
+            wrong.back()       = wrong.back() == '0' ? '1' : '0';
+            const auto verdict = connect(app, wrong);
+            then("the connection is neither", [&] {
+                require(!verdict.embedded);
+                require(!verdict.local);
+            });
+        });
+        when("the handshake presents a prefix of the secret",
+             [&] { then("it is not accepted", [&] { require(!connect(app, secret.substr(0, 63)).embedded); }); });
+        when("the handshake presents no secret", [&] {
+            const auto verdict = connect(app, {});
+            then("the connection is neither, whatever its address", [&] {
+                require(!verdict.embedded);
+                require(!verdict.local);
+            });
+        });
+        when("the handshake carries the secret of an earlier launch", [&] {
+            std::string earlier;
+            {
+                ViewApp previous{WebFrontConfig{.port = "0"}};
+                earlier = testing::LaunchSecret<ViewApp>::of(previous);
+            }
+            const auto verdict = connect(app, earlier);
+            then("it is rejected: the secret does not survive a restart", [&] { require(!verdict.embedded); });
+        });
+        when("the handshake carries the secret padded with extra bytes", [&] { require(!connect(app, secret + "00").embedded); });
+        when("the handshake carries a proof longer than a secret", [&] { require(!connect(app, std::string(100, 'a')).embedded); });
+        when("a second handshake without the secret follows the one that presented it", [&] {
+            std::optional<ViewApp::UI> browser;
+            app.onUIStarted([&](ViewApp::UI ui) { browser = ui; });
+            ViewSocket::receive(std::as_bytes(std::span(viewUpgradeRequest)));
+            msg::Handshake         handshake;
+            std::vector<std::byte> payload(handshake.header().begin(), handshake.header().end());
+            for (const char c : secret)
+                payload.push_back(static_cast<std::byte>(c));
+            ViewSocket::receive(testing::clientFrame(payload));
+            require(browser);
+            require(browser->isEmbeddedView());
+            ViewSocket::receive(testing::clientFrame(std::vector<std::byte>(handshake.header().begin(), handshake.header().end())));
+            then("the connection stays the embedded view", [&] {
+                require(browser->isEmbeddedView());
+                require(browser->isLocalClient());
+            });
+        });
+    }};
 
 const Scenario windowNamed{"A connection is told from which secondary window it comes by the secret of that window", {"view-association"}, [] {
                                freshNetwork();
@@ -306,9 +295,7 @@ const Scenario loopbackPeerScenario{"A loopback peer is a local client only when
                                                 WebFrontConfig{.port = "0", .trustLoopbackClients = true}
                                             };
                                             const auto verdict = connect(app, {});
-                                            then("the connection is not local", [&] {
-                                                require(!verdict.local);
-                                            });
+                                            then("the connection is not local", [&] { require(!verdict.local); });
                                         });
                                     }};
 
@@ -317,17 +304,14 @@ const Scenario handshakeSecret{"The handshake's secret never reaches the diagnos
                                    ViewApp                  app{WebFrontConfig{.port = "0"}};
                                    std::vector<std::string> records;
                                    log::setLogLevel(log::Debug);
-                                   const auto sink = log::addSinks([&records](std::string_view text) {
-                                       records.emplace_back(text);
-                                   });
+                                   const auto sink = log::addSinks([&records](std::string_view text) { records.emplace_back(text); });
 
                                    when("a handshake carrying a recognizable proof is received", [&] {
                                        connect(app, std::string(64, 'Q'));
                                        log::removeSinks(sink);
                                        then("the message is logged, but no record contains the proof in text or as a hexadecimal dump", [&] {
-                                           require(std::ranges::any_of(records, [](const std::string& record) {
-                                               return record.contains("onMessage(binary)");
-                                           }));
+                                           require(
+                                               std::ranges::any_of(records, [](const std::string& record) { return record.contains("onMessage(binary)"); }));
                                            for (const auto& record : records) {
                                                require(!record.contains("QQQQ"));
                                                require(!record.contains("51 51 51"));
@@ -359,9 +343,7 @@ void callWithoutArgument(const std::string& name, msg::CallId callId) {
 
 /// The encoded answer of webfront.inspector.containers(): a tuple of three booleans.
 std::string containersAnswer(bool secondaryWindow, bool host, bool newConnections) {
-    const auto boolean = [](bool value) {
-        return static_cast<char>(value ? msg::CodedType::booleanTrue : msg::CodedType::booleanFalse);
-    };
+    const auto boolean = [](bool value) { return static_cast<char>(value ? msg::CodedType::booleanTrue : msg::CodedType::booleanFalse); };
     return {static_cast<char>(msg::CodedType::tuple), char{3}, boolean(secondaryWindow), boolean(host), boolean(newConnections)};
 }
 
@@ -388,68 +370,60 @@ struct InspectorBrowser {
 };
 }  // namespace
 
-const Scenario inspectorContainersScenario{"The inspectors' containers follow the effective access of the calling page (ADR-027, section 8)",
-                                           {"view-association"},
-                                           [] {
-                                               given("the three answers computed from the frontend, the page and the trust", [&] {
-                                                   then("a frontend that opens windows offers one only to an admitted page", [&] {
-                                                       require(developer::inspectorContainers(true, true, false) == std::tuple{true, true, false});
-                                                       require(developer::inspectorContainers(true, false, false) == std::tuple{false, false, false});
-                                                       require(developer::inspectorContainers(true, false, true) == std::tuple{false, false, true});
-                                                   });
-                                                   then("a frontend that opens none offers no window, even to an admitted page", [&] {
-                                                       require(developer::inspectorContainers(false, true, true) == std::tuple{false, true, true});
-                                                       require(developer::inspectorContainers(false, false, false) == std::tuple{false, false, false});
-                                                   });
-                                               });
-                                               given("a developer application whose frontend opens no secondary window", [&] {
-                                                   freshNetwork();
-                                                   InspectorBrowser browser{false};
-                                                   then("the function is registered once the environment is bootstrapped", [&] {
-                                                       require(browser.app.hasCppFunction("webfront.inspector.containers"));
-                                                   });
-                                                   when("the view presents the secret of the launch", [&] {
-                                                       browser.connectAndAsk(testing::LaunchSecret<InspectorApp>::of(browser.app));
-                                                       then("the page is admitted, without a secondary window or new connections", [&] {
-                                                           require(ViewSocket::wrote(containersAnswer(false, true, false)));
-                                                       });
-                                                   });
-                                               });
-                                               given("a page that is not proven, such as the system browser's or a frame's", [&] {
-                                                   freshNetwork();
-                                                   ViewSocket::peerIsLoopback = true;
-                                                   InspectorBrowser browser{false};
-                                                   browser.connectAndAsk({});
-                                                   then("the call is answered, and no container is admitted", [&] {
-                                                       require(ViewSocket::wrote(containersAnswer(false, false, false)));
-                                                   });
-                                               });
-                                               given("trustLoopbackClients and a page that is not proven on the loopback", [&] {
-                                                   freshNetwork();
-                                                   ViewSocket::peerIsLoopback = true;
-                                                   InspectorBrowser browser{true};
-                                                   browser.connectAndAsk({});
-                                                   then("the page and the new connections are admitted", [&] {
-                                                       require(ViewSocket::wrote(containersAnswer(false, true, true)));
-                                                   });
-                                               });
-                                               given("trustLoopbackClients and a page that is not on the loopback", [&] {
-                                                   freshNetwork();
-                                                   InspectorBrowser browser{true};
-                                                   browser.connectAndAsk({});
-                                                   then("the page is not admitted, though new loopback connections would be", [&] {
-                                                       require(ViewSocket::wrote(containersAnswer(false, false, true)));
-                                                   });
-                                               });
-                                               given("a developer application that is not bootstrapped", [&] {
-                                                   freshNetwork();
-                                                   webfront::test::TemporaryDirectory project;
-                                                   InspectorApp                       app(project.path(), WebFrontConfig{.port = "0"});
-                                                   then("it has no inspector function", [&] {
-                                                       require(!app.hasCppFunction("webfront.inspector.containers"));
-                                                   });
-                                               });
-                                           }};
+const Scenario inspectorContainersScenario{
+    "The inspectors' containers follow the effective access of the calling page (ADR-027, section 8)",
+    {"view-association"},
+    [] {
+        given("the three answers computed from the frontend, the page and the trust", [&] {
+            then("a frontend that opens windows offers one only to an admitted page", [&] {
+                require(developer::inspectorContainers(true, true, false) == std::tuple{true, true, false});
+                require(developer::inspectorContainers(true, false, false) == std::tuple{false, false, false});
+                require(developer::inspectorContainers(true, false, true) == std::tuple{false, false, true});
+            });
+            then("a frontend that opens none offers no window, even to an admitted page", [&] {
+                require(developer::inspectorContainers(false, true, true) == std::tuple{false, true, true});
+                require(developer::inspectorContainers(false, false, false) == std::tuple{false, false, false});
+            });
+        });
+        given("a developer application whose frontend opens no secondary window", [&] {
+            freshNetwork();
+            InspectorBrowser browser{false};
+            then("the function is registered once the environment is bootstrapped",
+                 [&] { require(browser.app.hasCppFunction("webfront.inspector.containers")); });
+            when("the view presents the secret of the launch", [&] {
+                browser.connectAndAsk(testing::LaunchSecret<InspectorApp>::of(browser.app));
+                then("the page is admitted, without a secondary window or new connections",
+                     [&] { require(ViewSocket::wrote(containersAnswer(false, true, false))); });
+            });
+        });
+        given("a page that is not proven, such as the system browser's or a frame's", [&] {
+            freshNetwork();
+            ViewSocket::peerIsLoopback = true;
+            InspectorBrowser browser{false};
+            browser.connectAndAsk({});
+            then("the call is answered, and no container is admitted", [&] { require(ViewSocket::wrote(containersAnswer(false, false, false))); });
+        });
+        given("trustLoopbackClients and a page that is not proven on the loopback", [&] {
+            freshNetwork();
+            ViewSocket::peerIsLoopback = true;
+            InspectorBrowser browser{true};
+            browser.connectAndAsk({});
+            then("the page and the new connections are admitted", [&] { require(ViewSocket::wrote(containersAnswer(false, true, true))); });
+        });
+        given("trustLoopbackClients and a page that is not on the loopback", [&] {
+            freshNetwork();
+            InspectorBrowser browser{true};
+            browser.connectAndAsk({});
+            then("the page is not admitted, though new loopback connections would be",
+                 [&] { require(ViewSocket::wrote(containersAnswer(false, false, true))); });
+        });
+        given("a developer application that is not bootstrapped", [&] {
+            freshNetwork();
+            webfront::test::TemporaryDirectory project;
+            InspectorApp                       app(project.path(), WebFrontConfig{.port = "0"});
+            then("it has no inspector function", [&] { require(!app.hasCppFunction("webfront.inspector.containers")); });
+        });
+    }};
 
 namespace {
 /// A frontend that opens secondary windows (WebKitGTK, WKWebView, WebView2 in this respect), counting the windows it opens.
@@ -510,27 +484,23 @@ const Scenario inspectorContainersWithWindows{
             freshNetwork();
             AdmittedBrowser<InspectorWindowApp> browser{false, true};
             callWithoutArgument("webfront.inspector.containers", 7);
-            then("a secondary window and the page are admitted, no new connection", [&] {
-                require(ViewSocket::wrote(containersAnswer(true, true, false)));
-            });
+            then("a secondary window and the page are admitted, no new connection", [&] { require(ViewSocket::wrote(containersAnswer(true, true, false))); });
         });
         given("a page that is not proven, on the loopback, without trustLoopbackClients", [&] {
             freshNetwork();
             ViewSocket::peerIsLoopback = true;
             AdmittedBrowser<InspectorWindowApp> browser{false, false};
             callWithoutArgument("webfront.inspector.containers", 7);
-            then("no container: the window would be opened by a page that is refused", [&] {
-                require(ViewSocket::wrote(containersAnswer(false, false, false)));
-            });
+            then("no container: the window would be opened by a page that is refused",
+                 [&] { require(ViewSocket::wrote(containersAnswer(false, false, false))); });
         });
         given("a page that is not proven, on the loopback, with trustLoopbackClients", [&] {
             freshNetwork();
             ViewSocket::peerIsLoopback = true;
             AdmittedBrowser<InspectorWindowApp> browser{true, false};
             callWithoutArgument("webfront.inspector.containers", 7);
-            then("the trusted page may open a window, and new connections are admitted", [&] {
-                require(ViewSocket::wrote(containersAnswer(true, true, true)));
-            });
+            then("the trusted page may open a window, and new connections are admitted",
+                 [&] { require(ViewSocket::wrote(containersAnswer(true, true, true))); });
         });
       }
 };
@@ -633,22 +603,16 @@ const Scenario inspectorWindowAccess{
             freshNetwork();
             AdmittedBrowser<InspectorApp> browser{false, true};
             callWith("webfront.inspector.openWindow", 9, std::string{"cpp.watches"}, std::string{"host-1"}, 720.0, 560.0);
-            then("the call is refused as unavailable", [&] {
-                require(ViewSocket::wrote(inspect::code::unavailable));
-            });
+            then("the call is refused as unavailable", [&] { require(ViewSocket::wrote(inspect::code::unavailable)); });
         });
         given("the pages of a panel", [&] {
             then("each panel of each host page has its own window, and only the panels of the menu have one", [&] {
                 requireEqual(developer::inspectorPage("cpp.watches", "a1_b-2"),
                              std::string{"webfront/developer/environment/inspector.html?panel=cpp.watches&host=a1_b-2"});
-                checkThrows<std::invalid_argument>([] {
-                    static_cast<void>(developer::inspectorPage("cpp", "host"));
-                });
+                checkThrows<std::invalid_argument>([] { static_cast<void>(developer::inspectorPage("cpp", "host")); });
                 // The host page names itself in the window's address: no other text reaches the page string.
                 for (const auto* host : {"", "a/b", "a&panel=x", "é", "x x"})
-                    checkThrows<std::invalid_argument>([host] {
-                        static_cast<void>(developer::inspectorPage("cpp.watches", host));
-                    });
+                    checkThrows<std::invalid_argument>([host] { static_cast<void>(developer::inspectorPage("cpp.watches", host)); });
                 require(developer::inspectorHostIdentifier(std::string(64, 'a')) && !developer::inspectorHostIdentifier(std::string(65, 'a')));
                 requireEqual(developer::inspectorWindowExtent(10.0, 720), 720);
                 requireEqual(developer::inspectorWindowExtent(800.5, 720), 800);
@@ -662,9 +626,7 @@ const Scenario inspectorTreeAccess{
     {"view-association", "inspector"},
     [] {
         std::vector<int> grid{1, 2, 3};
-        const auto       visitor = [&grid](inspect::Visit<std::vector<int>> visit) {
-            visit(grid);
-        };
+        const auto       visitor = [&grid](inspect::Visit<std::vector<int>> visit) { visit(grid); };
         given("the proven view and a writable watch", [&] {
             freshNetwork();
             AdmittedBrowser<InspectorApp> browser{false, true};
@@ -726,27 +688,13 @@ const Scenario inspectorTreeAccess{
                     check(answer.contains(inspect::code::denied));
                     check(!answer.contains("sequence"));
                 };
-                refused([] {
-                    callWithoutArgument("webfront.inspector.limits", 10);
-                });
-                refused([&] {
-                    callWith("webfront.inspector.reset", 11, id);
-                });
-                refused([&] {
-                    callWith("webfront.inspector.children", 12, id, std::string{}, 2.0, 0.0, 200.0);
-                });
-                refused([&] {
-                    callWith("webfront.inspector.changes", 13, id, 2.0, 0.0, 200.0);
-                });
-                refused([&] {
-                    callWith("webfront.inspector.value", 14, id, std::string{}, 0.0, 0.0);
-                });
-                refused([&] {
-                    callWith("webfront.inspector.fold", 15, id, std::string{}, 2.0);
-                });
-                refused([&] {
-                    callWith("webfront.inspector.write", 16, id, 2.0, std::string{"/#1"}, std::string{"2"}, std::string{"20"});
-                });
+                refused([] { callWithoutArgument("webfront.inspector.limits", 10); });
+                refused([&] { callWith("webfront.inspector.reset", 11, id); });
+                refused([&] { callWith("webfront.inspector.children", 12, id, std::string{}, 2.0, 0.0, 200.0); });
+                refused([&] { callWith("webfront.inspector.changes", 13, id, 2.0, 0.0, 200.0); });
+                refused([&] { callWith("webfront.inspector.value", 14, id, std::string{}, 0.0, 0.0); });
+                refused([&] { callWith("webfront.inspector.fold", 15, id, std::string{}, 2.0); });
+                refused([&] { callWith("webfront.inspector.write", 16, id, 2.0, std::string{"/#1"}, std::string{"2"}, std::string{"20"}); });
                 requireEqual(grid, std::vector<int>({1, 2, 3}));
             });
         });
@@ -761,9 +709,7 @@ const Scenario inspectorWatchesAccess{
         given("the proven view and a watch declared after bootstrap", [&] {
             freshNetwork();
             AdmittedBrowser<InspectorApp> browser{false, true};
-            auto                          watch = browser.app.watch("grid", [&grid]() -> const std::vector<int>& {
-                return grid;
-            });
+            auto                          watch = browser.app.watch("grid", [&grid]() -> const std::vector<int>& { return grid; });
             require(static_cast<bool>(watch));
             callWith("webfront.inspector.watches", 11, 0.0, 0.0, 200.0);
             then("the page names the watch, its kind and where it was declared", [&] {
@@ -776,19 +722,14 @@ const Scenario inspectorWatchesAccess{
                 require(ViewSocket::wrote(booleanAnswer(12, true)));
             });
             then("a second watch of the same name is refused while the first lives", [&] {
-                checkThrows<std::invalid_argument>([&] {
-                    static_cast<void>(browser.app.watch("grid", [&grid]() -> const std::vector<int>& {
-                        return grid;
-                    }));
-                });
+                checkThrows<std::invalid_argument>(
+                    [&] { static_cast<void>(browser.app.watch("grid", [&grid]() -> const std::vector<int>& { return grid; })); });
             });
         });
         given("a page that is not admitted", [&] {
             freshNetwork();
             AdmittedBrowser<InspectorApp> browser{false, false};
-            auto                          watch = browser.app.watch("secret", [&grid]() -> const std::vector<int>& {
-                return grid;
-            });
+            auto                          watch = browser.app.watch("secret", [&grid]() -> const std::vector<int>& { return grid; });
             callWith("webfront.inspector.watches", 11, 0.0, 0.0, 200.0);
             then("the call is refused as denied, before any read of the table", [&] {
                 require(ViewSocket::wrote(inspect::code::denied));
@@ -809,30 +750,24 @@ const Scenario inspectorWatchesAccess{
             ViewSocket::peerIsLoopback = true;
             AdmittedBrowser<InspectorApp> browser{true, false};
             callWithoutArgument("webfront.inspector.embedded", 12);
-            then("under a frontend without the proof, it is told that it is not one: a tab of the system browser may be offered", [&] {
-                require(ViewSocket::wrote(booleanAnswer(12, false)));
-            });
+            then("under a frontend without the proof, it is told that it is not one: a tab of the system browser may be offered",
+                 [&] { require(ViewSocket::wrote(booleanAnswer(12, false))); });
         });
         given("a trusted loopback page that is not proven, under a frontend that gives its views the proof", [&] {
             freshNetwork();
             ViewSocket::peerIsLoopback = true;
             AdmittedBrowser<InspectorWindowApp> browser{true, false};
             callWithoutArgument("webfront.inspector.embedded", 12);
-            then("it is told that it may be one (a frame of an embedded view), which never offers it a tab", [&] {
-                require(ViewSocket::wrote(booleanAnswer(12, true)));
-            });
+            then("it is told that it may be one (a frame of an embedded view), which never offers it a tab",
+                 [&] { require(ViewSocket::wrote(booleanAnswer(12, true))); });
         });
         given("a trusted loopback page", [&] {
             freshNetwork();
             ViewSocket::peerIsLoopback = true;
             AdmittedBrowser<InspectorApp> browser{true, false};
-            auto                          watch = browser.app.watch("trusted", [&grid]() -> const std::vector<int>& {
-                return grid;
-            });
+            auto                          watch = browser.app.watch("trusted", [&grid]() -> const std::vector<int>& { return grid; });
             callWith("webfront.inspector.watches", 11, 0.0, 0.0, 200.0);
-            then("it is admitted by trustLoopbackClients", [&] {
-                require(ViewSocket::wrote("trusted"));
-            });
+            then("it is admitted by trustLoopbackClients", [&] { require(ViewSocket::wrote("trusted")); });
         });
       }
 };
@@ -890,57 +825,35 @@ const Scenario inspectorBridgeRelay{
        require(!ViewSocket::writtenText().contains("wfInspect.publish"));
        });
        andWhen("an inspector reads that state", [&] {
-       const auto empty = answerOf([] {
-       callWith("webfront.inspector.bridge", 22, std::string{"h1"}, 0.0, 200.0);
-       });
+       const auto empty = answerOf([] { callWith("webfront.inspector.bridge", 22, std::string{"h1"}, 0.0, 200.0); });
        then("the page is asked to publish, by a call to its JavaScript function", [&] {
        require(empty.contains("wfInspect.publish"));
        require(!empty.contains(inspect::code::denied));
        });
        andWhen("the page publishes its rows", [&] {
        callWith("webfront.inspector.publishBridge", 23, std::string{"h1"}, rows);
-       then("it is told to go on publishing", [&] {
-       require(ViewSocket::wrote(booleanAnswer(23, true)));
-       });
-       const auto answer = answerOf([] {
-       callWith("webfront.inspector.bridge", 24, std::string{"h1"}, 0.0, 200.0);
-       });
-       then("the inspector reads the same rows back, encoded as a list of tuples", [&] {
-       require(answer.contains(encodedValue(rows)));
-       });
+       then("it is told to go on publishing", [&] { require(ViewSocket::wrote(booleanAnswer(23, true))); });
+       const auto answer = answerOf([] { callWith("webfront.inspector.bridge", 24, std::string{"h1"}, 0.0, 200.0); });
+       then("the inspector reads the same rows back, encoded as a list of tuples", [&] { require(answer.contains(encodedValue(rows))); });
        });
        });
        });
        when("it publishes without having announced itself", [&] {
-       const auto answer = answerOf([&] {
-       callWith("webfront.inspector.publishBridge", 25, std::string{"h2"}, rows);
-       });
-       then("the publication is refused as unknown", [&] {
-       require(answer.contains(inspect::code::unknown));
-       });
+       const auto answer = answerOf([&] { callWith("webfront.inspector.publishBridge", 25, std::string{"h2"}, rows); });
+       then("the publication is refused as unknown", [&] { require(answer.contains(inspect::code::unknown)); });
        });
        when("it names a host with an identifier that is not one", [&] {
-       const auto answer = answerOf([] {
-       callWith("webfront.inspector.bridge", 26, std::string{"../host"}, 0.0, 200.0);
-       });
-       then("the call is refused", [&] {
-       require(answer.contains("Invalid inspector host identifier"));
-       });
+       const auto answer = answerOf([] { callWith("webfront.inspector.bridge", 26, std::string{"../host"}, 0.0, 200.0); });
+       then("the call is refused", [&] { require(answer.contains("Invalid inspector host identifier")); });
        });
        });
        given("a page that is not admitted, such as the frame of the interface or an external browser", [&] {
        freshNetwork();
        AdmittedBrowser<InspectorApp> browser{false, false};
        then("it can neither announce, nor publish, nor read a state", [&] {
-       require(answerOf([] {
-       callWith("webfront.inspector.bridgeSource", 21, std::string{"h1"});
-       }).contains(inspect::code::denied));
-       require(answerOf([&] {
-       callWith("webfront.inspector.publishBridge", 22, std::string{"h1"}, rows);
-       }).contains(inspect::code::denied));
-       require(answerOf([] {
-       callWith("webfront.inspector.bridge", 23, std::string{"h1"}, 0.0, 200.0);
-       }).contains(inspect::code::denied));
+       require(answerOf([] { callWith("webfront.inspector.bridgeSource", 21, std::string{"h1"}); }).contains(inspect::code::denied));
+       require(answerOf([&] { callWith("webfront.inspector.publishBridge", 22, std::string{"h1"}, rows); }).contains(inspect::code::denied));
+       require(answerOf([] { callWith("webfront.inspector.bridge", 23, std::string{"h1"}, 0.0, 200.0); }).contains(inspect::code::denied));
        });
        });                                             }
 };
@@ -952,17 +865,13 @@ const Scenario inspectorRegistryAccess{
         given("the proven view of an application that registered a function", [&] {
             freshNetwork();
             AdmittedBrowser<InspectorApp> browser{false, true};
-            browser.app.cppFunction("ping", [](int) {
-                return std::string{"pong"};
-            });
+            browser.app.cppFunction("ping", [](int) { return std::string{"pong"}; });
             then("the three functions exist once the environment is bootstrapped", [&] {
                 for (const auto* name : {"webfront.inspector.functions", "webfront.inspector.jsFunctions", "webfront.inspector.browsers"})
                     require(browser.app.hasCppFunction(name));
             });
             when("it asks for the functions", [&] {
-                const auto answer = answerOf([] {
-                    callWith("webfront.inspector.functions", 11, 0.0, 200.0);
-                });
+                const auto answer = answerOf([] { callWith("webfront.inspector.functions", 11, 0.0, 200.0); });
                 then("the page names the function, its signature and where it was registered", [&] {
                     require(answer.contains("ping"));
                     require(answer.contains("(a: number) => Promise<string>"));
@@ -998,18 +907,14 @@ const Scenario inspectorRegistryAccess{
                     ui.jsFunction("draw")(2);
                     static_cast<void>(ui.template jsFunction<int>("measure")());
                 });
-                const auto answer = answerOf([] {
-                    callWith("webfront.inspector.jsFunctions", 12, 0.0, 200.0);
-                });
+                const auto answer = answerOf([] { callWith("webfront.inspector.jsFunctions", 12, 0.0, 200.0); });
                 then("each is listed with the number of its calls", [&] {
                     require(answer.contains(encodedValue(std::tuple{std::string{"draw"}, 2.0, 0.0}).substr(2)));
                     require(answer.contains(encodedValue(std::tuple{std::string{"measure"}, 1.0, 0.0}).substr(2)));
                 });
             });
             when("it asks for the browsers", [&] {
-                const auto answer = answerOf([] {
-                    callWith("webfront.inspector.browsers", 13, 0.0, 200.0);
-                });
+                const auto answer = answerOf([] { callWith("webfront.inspector.browsers", 13, 0.0, 200.0); });
                 then("it finds itself: an embedded view, local, started, at the root", [&] {
                     using namespace inspect::browser_flag;
                     const auto row = encodedValue(std::tuple{0.0, double{embeddedView | localClient | started | caller}, std::string{"/"}});
@@ -1022,14 +927,10 @@ const Scenario inspectorRegistryAccess{
             freshNetwork();
             AdmittedBrowser<InspectorApp> browser{false, true};
             std::future<int>              result;
-            browser.app.forEachUI([&](InspectorApp::UI ui) {
-                result = ui.template jsFunction<int>("measure")();
-            });
+            browser.app.forEachUI([&](InspectorApp::UI ui) { result = ui.template jsFunction<int>("measure")(); });
             ViewSocket::fail(std::make_error_code(std::errc::connection_reset));
             then("its future fails, and the failure is counted for that function", [&] {
-                checkThrows<std::exception>([&] {
-                    static_cast<void>(result.get());
-                });
+                checkThrows<std::exception>([&] { static_cast<void>(result.get()); });
                 const auto counter = browser.app.jsCallCounter("measure");
                 require(counter != nullptr);
                 requireEqual(counter->calls.load(), std::uint64_t{1});
@@ -1042,9 +943,7 @@ const Scenario inspectorRegistryAccess{
             InspectorApp                       app(project.path(), inspectorConfig(false));
             connect(app, testing::LaunchSecret<InspectorApp>::of(app), inspectorUpgradeRequest);
             std::optional<decltype(std::declval<InspectorApp::UI>().jsFunctionSender<int>(""))> early;
-            app.forEachUI([&](InspectorApp::UI ui) {
-                early.emplace(ui.template jsFunctionSender<int>("measureLater"));
-            });
+            app.forEachUI([&](InspectorApp::UI ui) { early.emplace(ui.template jsFunctionSender<int>("measureLater")); });
             require(early.has_value());
             require(app.jsCallCounter("measureLater") == nullptr);
             app.bootstrap("developer", {.environment = "https://example.test/env.tgz", .integrity = "sha512-abc"});
@@ -1058,21 +957,15 @@ const Scenario inspectorRegistryAccess{
             });
             andWhen("the browser disconnects before it answers", [&] {
                 ViewSocket::fail(std::make_error_code(std::errc::connection_reset));
-                then("the failure of the call is counted too", [&] {
-                    requireEqual(app.jsCallCounter("measureLater")->failures.load(), std::uint64_t{1});
-                });
+                then("the failure of the call is counted too", [&] { requireEqual(app.jsCallCounter("measureLater")->failures.load(), std::uint64_t{1}); });
             });
         });
         given("a page that is not admitted, such as an external browser's", [&] {
             freshNetwork();
             AdmittedBrowser<InspectorApp> browser{false, false};
-            browser.app.cppFunction("ping", [](int) {
-                return std::string{"pong"};
-            });
+            browser.app.cppFunction("ping", [](int) { return std::string{"pong"}; });
             for (const auto* name : {"webfront.inspector.functions", "webfront.inspector.jsFunctions", "webfront.inspector.browsers"}) {
-                const auto answer = answerOf([name] {
-                    callWith(name, 11, 0.0, 200.0);
-                });
+                const auto answer = answerOf([name] { callWith(name, 11, 0.0, 200.0); });
                 then(std::string(name) + " is refused as denied, before any read", [&] {
                     require(answer.contains(inspect::code::denied));
                     require(!answer.contains("ping"));
@@ -1088,17 +981,11 @@ const Scenario inspectorRegistryAccess{
             freshNetwork();
             ViewSocket::peerIsLoopback = true;
             AdmittedBrowser<InspectorApp> browser{true, false};
-            browser.app.cppFunction("ping", [](int) {
-                return std::string{"pong"};
-            });
-            const auto answer = answerOf([] {
-                callWith("webfront.inspector.functions", 11, 0.0, 200.0);
-            });
+            browser.app.cppFunction("ping", [](int) { return std::string{"pong"}; });
+            const auto answer = answerOf([] { callWith("webfront.inspector.functions", 11, 0.0, 200.0); });
             then("it is admitted, and is told that it is a local client that is not an embedded view", [&] {
                 require(answer.contains("ping"));
-                const auto browsers = answerOf([] {
-                    callWith("webfront.inspector.browsers", 13, 0.0, 200.0);
-                });
+                const auto browsers = answerOf([] { callWith("webfront.inspector.browsers", 13, 0.0, 200.0); });
                 using namespace inspect::browser_flag;
                 require(browsers.contains(encodedValue(std::tuple{0.0, double{localClient | started | caller}, std::string{"/"}}).substr(2)));
             });
@@ -1125,55 +1012,39 @@ const Scenario inspectorRegistryAccess{
       }
 };
 
-const Scenario callbackRequirements{"A function that requires the embedded view is refused to another browser without running", {"view-association"}, [] {
-                                        for (const bool proven : {false, true}) {
-                                            freshNetwork();
-                                            ViewSocket::peerIsLoopback = true;
-                                            ViewApp app{
-                                                WebFrontConfig{.port = "0", .trustLoopbackClients = true}
-                                            };
-                                            int runs = 0, trusted = 0, refusedByRule = 0;
-                                            app.cppFunction(
-                                                "view",
-                                                [&] {
-                                                    ++runs;
-                                                },
-                                                callers::localView);
-                                            app.cppFunction(
-                                                "local",
-                                                [&] {
-                                                    ++trusted;
-                                                },
-                                                callers::localClient);
-                                            app.cppFunction(
-                                                "never",
-                                                [&] {
-                                                    ++refusedByRule;
-                                                },
-                                                callers::localClient && callers::when("never", [](const callers::Caller&) -> bool {
-                                                    throw 42;  // not even a std::exception
-                                                }));
-                                            connect(app, proven ? testing::LaunchSecret<ViewApp>::of(app) : std::string{});
-                                            callWithoutArgument("view", 1);
-                                            callWithoutArgument("local", 2);
-                                            callWithoutArgument("never", 3);
-                                            requireEqual(runs, proven ? 1 : 0);
-                                            requireEqual(trusted, 1);
-                                            requireEqual(refusedByRule, 0);
-                                            require(ViewSocket::wrote("webfront.denied"));
-                                            require(ViewSocket::wrote(proven ? "C++ function 'never' requires localClient && never"
-                                                                             : "C++ function 'view' requires localView"));
-                                            const auto functions = app.registeredFunctions();
-                                            require(std::ranges::any_of(functions, [](const auto& function) {
-                                                return function.name == "view" && function.access == "localView";
-                                            }));
-                                        }
-                                        requireThrows<std::invalid_argument>([] {
-                                            (void)callers::when("*/ injected", [](const callers::Caller&) {
-                                                return true;
-                                            });
-                                        });
-                                    }};
+const Scenario callbackRequirements{
+    "A function that requires the embedded view is refused to another browser without running",
+    {"view-association"},
+    [] {
+        for (const bool proven : {false, true}) {
+            freshNetwork();
+            ViewSocket::peerIsLoopback = true;
+            ViewApp app{
+                WebFrontConfig{.port = "0", .trustLoopbackClients = true}
+            };
+            int runs = 0, trusted = 0, refusedByRule = 0;
+            app.cppFunction("view", [&] { ++runs; }, callers::localView);
+            app.cppFunction("local", [&] { ++trusted; }, callers::localClient);
+            app.cppFunction(
+                "never",
+                [&] { ++refusedByRule; },
+                callers::localClient && callers::when("never", [](const callers::Caller&) -> bool {
+                    throw 42;  // not even a std::exception
+                }));
+            connect(app, proven ? testing::LaunchSecret<ViewApp>::of(app) : std::string{});
+            callWithoutArgument("view", 1);
+            callWithoutArgument("local", 2);
+            callWithoutArgument("never", 3);
+            requireEqual(runs, proven ? 1 : 0);
+            requireEqual(trusted, 1);
+            requireEqual(refusedByRule, 0);
+            require(ViewSocket::wrote("webfront.denied"));
+            require(ViewSocket::wrote(proven ? "C++ function 'never' requires localClient && never" : "C++ function 'view' requires localView"));
+            const auto functions = app.registeredFunctions();
+            require(std::ranges::any_of(functions, [](const auto& function) { return function.name == "view" && function.access == "localView"; }));
+        }
+        requireThrows<std::invalid_argument>([] { (void)callers::when("*/ injected", [](const callers::Caller&) { return true; }); });
+    }};
 
 const Scenario pageIdentity{"A connection keeps the identity its page announced after the proof, if it is one", {"view-association"}, [] {
                                 const std::string id    = "0123456789abcdef0123456789abcdef";
@@ -1197,21 +1068,13 @@ const Scenario pageIdentity{"A connection keeps the identity its page announced 
                                     return std::pair{announced, embedded};
                                 };
                                 then("it is read with or without the secret of an embedded view", [&] {
-                                    const auto alone = heard([&](ViewApp&) {
-                                        return id;
-                                    });
+                                    const auto alone = heard([&](ViewApp&) { return id; });
                                     require(alone.first == id && !alone.second);
-                                    const auto after = heard([&](ViewApp& app) {
-                                        return testing::LaunchSecret<ViewApp>::of(app) + id;
-                                    });
+                                    const auto after = heard([&](ViewApp& app) { return testing::LaunchSecret<ViewApp>::of(app) + id; });
                                     require(after.first == id && after.second);
                                 });
                                 then("anything that is not 32 hexadecimal characters is ignored", [&] {
-                                    require(heard([](ViewApp&) {
-                                                return std::string(32, 'z');
-                                            }).first.empty());
-                                    require(heard([](ViewApp&) {
-                                                return std::string{"0123"};
-                                            }).first.empty());
+                                    require(heard([](ViewApp&) { return std::string(32, 'z'); }).first.empty());
+                                    require(heard([](ViewApp&) { return std::string{"0123"}; }).first.empty());
                                 });
                             }};

@@ -56,9 +56,7 @@ struct WarningCapture {
     using Sink = decltype(log::addSinks(std::function<void(std::string_view)>{}));
     std::vector<std::string> messages;
     bool                     wasEnabled = log::is(log::Warn);
-    Sink                     sink       = log::addSinks([this](std::string_view text) {
-        messages.emplace_back(text);
-    });
+    Sink                     sink       = log::addSinks([this](std::string_view text) { messages.emplace_back(text); });
     WarningCapture() {
         log::set(log::Warn, true);
     }
@@ -119,12 +117,9 @@ const Scenario contentPolicyCompares{
             require(!configured.allowsBridge("https://docs.example"));
             require(configured.allowsNavigation("https://docs.example/help"));
             require(!configured.allowsNavigation("https://ui.example/"));
-            requireThrows<std::invalid_argument>([&] {
-                (detail::BoundContentPolicy{"http://127.0.0.1:9002", {.bridgeAllowedOrigins = {"*"}}});
-            });
-            requireThrows<std::invalid_argument>([&] {
-                (detail::BoundContentPolicy{"http://127.0.0.1:9002", {.navigationAllowedOrigins = {"https://example.com/path"}}});
-            });
+            requireThrows<std::invalid_argument>([&] { (detail::BoundContentPolicy{"http://127.0.0.1:9002", {.bridgeAllowedOrigins = {"*"}}}); });
+            requireThrows<std::invalid_argument>(
+                [&] { (detail::BoundContentPolicy{"http://127.0.0.1:9002", {.navigationAllowedOrigins = {"https://example.com/path"}}}); });
         });
         given("the explicit permissive HTTP(S) development options", [&] {
             const detail::BoundContentPolicy configured{
@@ -205,9 +200,7 @@ const Scenario contentPolicyIPv6{"Content policy writes an IPv6 address as the b
 
 const Scenario contentPolicyControls{"Content policy controls popup delegation", [] {
                                          std::vector<std::string> opened;
-                                         auto                     launch = [&](const std::string& url) {
-                                             opened.push_back(url);
-                                         };
+                                         auto                     launch = [&](const std::string& url) { opened.push_back(url); };
                                          given("the default policy", [&] {
                                              detail::BoundContentPolicy{}.handlePopup("https://example.com/help", true, launch);
                                              require(opened.empty());
@@ -222,9 +215,7 @@ const Scenario contentPolicyControls{"Content policy controls popup delegation",
                                                  opened.clear();
                                                  for (int count = 0; count < 100; ++count)
                                                      policy.handlePopup("https://example.com/help", false, launch);
-                                                 then("no URL reaches the external launcher", [&] {
-                                                     require(opened.empty());
-                                                 });
+                                                 then("no URL reaches the external launcher", [&] { require(opened.empty()); });
                                              });
                                          });
                                      }};
@@ -234,16 +225,11 @@ const Scenario contentPolicyDeployment{
     [] {
         const auto headersOf = [](const ContentPolicy& options) {
             std::vector<std::pair<std::string, std::string>> headers;
-            detail::BoundContentPolicy{"http://127.0.0.1:9002", options}.forEachResponseHeader([&](std::string_view name, std::string_view value) {
-                headers.emplace_back(name, value);
-            });
+            detail::BoundContentPolicy{"http://127.0.0.1:9002", options}.forEachResponseHeader(
+                [&](std::string_view name, std::string_view value) { headers.emplace_back(name, value); });
             return headers;
         };
-        given("the default policy", [&] {
-            then("no header is added", [&] {
-                require(headersOf({}).empty());
-            });
-        });
+        given("the default policy", [&] { then("no header is added", [&] { require(headersOf({}).empty()); }); });
         given("a Referrer-Policy and nosniff", [&] {
             then("both headers are added", [&] {
                 require(headersOf({
@@ -262,17 +248,14 @@ const Scenario contentPolicyDeployment{
         given("values that are not Referrer-Policy tokens", [&] {
             for (const auto* value : {"none", "No-Referrer", "no-referrer,", "no-referrer\r\nX-Evil: 1", "no-referrer;"}) {
                 then("'", value, "' is refused", [&] {
-                    requireThrows<std::invalid_argument>([&] {
-                        (void)detail::BoundContentPolicy{"http://127.0.0.1:9002", {.referrerPolicy = value}};
-                    });
+                    requireThrows<std::invalid_argument>([&] { (void)detail::BoundContentPolicy{"http://127.0.0.1:9002", {.referrerPolicy = value}}; });
                 });
             }
         });
         given("a Cache-Control that would split a response", [&] {
             then("it is refused", [&] {
-                requireThrows<std::invalid_argument>([&] {
-                    (void)detail::BoundContentPolicy{"http://127.0.0.1:9002", {.htmlCacheControl = "no-cache\r\nX-Evil: 1"}};
-                });
+                requireThrows<std::invalid_argument>(
+                    [&] { (void)detail::BoundContentPolicy{"http://127.0.0.1:9002", {.htmlCacheControl = "no-cache\r\nX-Evil: 1"}}; });
             });
         });
     }};
@@ -369,9 +352,8 @@ const Scenario framedBridges{"A framed page gets no bridge unless the policy lis
                                  };
                                  require(mounted({.framedBridgePaths = {"/s/"}}) == Response::switchingProtocols);
                                  require(mounted({.framedBridgePaths = {"/widgets/"}}) == Response::forbidden);
-                                 requireThrows<std::invalid_argument>([] {
-                                     (void)detail::BoundContentPolicy{"http://127.0.0.1:9002/", {.framedBridgePaths = {"widgets"}}};
-                                 });
+                                 requireThrows<std::invalid_argument>(
+                                     [] { (void)detail::BoundContentPolicy{"http://127.0.0.1:9002/", {.framedBridgePaths = {"widgets"}}}; });
                              }};
 
 const Scenario embeddedSecurityPolicy{"Embedded HTML carries a Content-Security-Policy, which the application can replace or remove", [] {
@@ -388,9 +370,7 @@ const Scenario embeddedSecurityPolicy{"Embedded HTML carries a Content-Security-
                                           require(bound.contentSecurityPolicy("").contains("connect-src 'self';"));
                                           requireEqual(policy({.contentSecurityPolicy = "default-src *"}), std::string{"default-src *"});
                                           require(policy({.contentSecurityPolicy = ""}).empty());
-                                          requireThrows<std::invalid_argument>([&] {
-                                              (void)policy({.contentSecurityPolicy = "x\r\nY: 1"});
-                                          });
+                                          requireThrows<std::invalid_argument>([&] { (void)policy({.contentSecurityPolicy = "x\r\nY: 1"}); });
                                           then("only the HTML of embedded assets receives it", [&] {
                                               using namespace webfront::http;
                                               using Net = networking::NetworkingMock;

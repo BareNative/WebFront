@@ -100,9 +100,7 @@ const Scenario registryBindings{
         then("a structure that takes the name of a generated type is refused", [&] {
             const auto taken = add(first, "app.taken", "(a: WebFrontCall) => Promise<void>");
             taken->structures.push_back({"WebFrontCall", std::type_index(typeid(int)), "type WebFrontCall = [];\n"});
-            requireThrows<logic_error>([&] {
-                static_cast<void>(first.bindings());
-            });
+            requireThrows<logic_error>([&] { static_cast<void>(first.bindings()); });
         });
         then("the functions that answer with a stream are the names cppStream takes", [&] {
             const auto signature = inspect::typescriptWholeSignature({"number"}, "number", true);
@@ -126,9 +124,7 @@ const Scenario registryBindings{
             require(text.find("interface WebFrontBitset extends Uint8Array {") != string::npos);
             require(text.find("? typeof webFrontBitset extends keyof T ? Uint8Array : T | WebFrontList<number>") != string::npos);
         });
-        then("the order of registration does not change them", [&] {
-            requireEqual(second.bindings(), first.bindings());
-        });
+        then("the order of registration does not change them", [&] { requireEqual(second.bindings(), first.bindings()); });
         then("the functions of spaces have their own table, one entry per name", [&] {
             const auto one  = add(first, "say \"hi\"", "() => Promise<void>", "/room/a/");
             const auto two  = add(first, "say \"hi\"", "(a: number) => Promise<void>", "/room/b/");
@@ -170,25 +166,16 @@ const Scenario expectedJsFunctions{"The JavaScript functions expected of the pag
                                                                  "}\n"));
                                            require(text.contains("type WebFrontResult<T> = WebFrontInput<T> | Promise<WebFrontInput<T>>;"));
                                        });
-                                       then("the order of declaration does not change them", [&] {
-                                           requireEqual(second.bindings(), first.bindings());
-                                       });
-                                       then("without an expectation there is no table", [&] {
-                                           require(!inspect::FunctionRegistry{}.bindings().contains("JsFunctions"));
-                                       });
+                                       then("the order of declaration does not change them", [&] { requireEqual(second.bindings(), first.bindings()); });
+                                       then("without an expectation there is no table",
+                                            [&] { require(!inspect::FunctionRegistry{}.bindings().contains("JsFunctions")); });
                                        then("declaring again is accepted, another signature is not", [&] {
-                                           requireNothrow([&] {
-                                               first.expect("ask", expected({}, "string"));
-                                           });
-                                           requireThrows<std::invalid_argument>([&] {
-                                               first.expect("ask", expected({}, "number"));
-                                           });
+                                           requireNothrow([&] { first.expect("ask", expected({}, "string")); });
+                                           requireThrows<std::invalid_argument>([&] { first.expect("ask", expected({}, "number")); });
                                        });
                                        then("a name the page cannot resolve is refused", [&] {
                                            for (const auto* name : {"", ".a", "a.", "a..b", "webfront.x", "wfBind.exchange"})
-                                               requireThrows<std::invalid_argument>([&] {
-                                                   first.expect(name, expected({}, "void"));
-                                               });
+                                               requireThrows<std::invalid_argument>([&] { first.expect(name, expected({}, "void")); });
                                        });
                                    }};
 

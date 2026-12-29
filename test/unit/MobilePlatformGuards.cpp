@@ -66,21 +66,11 @@ void expectRefusal(std::string_view what, Call&& call) {
 
 int main() {
     using namespace webfront;
-    expectRefusal("NativeWebViewFrontend::initialize", [] {
-        frontend::NativeWebViewFrontend::initialize();
-    });
-    expectRefusal("NativeWebViewFrontend::open", [] {
-        frontend::NativeWebViewFrontend::open("9002", "index.html");
-    });
+    expectRefusal("NativeWebViewFrontend::initialize", [] { frontend::NativeWebViewFrontend::initialize(); });
+    expectRefusal("NativeWebViewFrontend::open", [] { frontend::NativeWebViewFrontend::open("9002", "index.html"); });
     // The system browser is not started by a command: nothing is spawned, the refusal is immediate.
-    expectRefusal("DefaultBrowserFrontend::launch", [] {
-        frontend::DefaultBrowserFrontend::launch("127.0.0.1", "9002", "index.html");
-    });
-    expectRefusal("DefaultBrowserFrontend::open", [] {
-        frontend::DefaultBrowserFrontend::open("9002", "index.html");
-    });
-    expectRefusal("browser::commandForUrl", [] {
-        static_cast<void>(browser::commandForUrl("http://127.0.0.1:9002/"));
-    });
+    expectRefusal("DefaultBrowserFrontend::launch", [] { frontend::DefaultBrowserFrontend::launch("127.0.0.1", "9002", "index.html"); });
+    expectRefusal("DefaultBrowserFrontend::open", [] { frontend::DefaultBrowserFrontend::open("9002", "index.html"); });
+    expectRefusal("browser::commandForUrl", [] { static_cast<void>(browser::commandForUrl("http://127.0.0.1:9002/")); });
     return failures == 0 ? 0 : 1;
 }

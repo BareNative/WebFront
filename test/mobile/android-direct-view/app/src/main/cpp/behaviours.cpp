@@ -49,9 +49,7 @@ void note(const std::string& name, const std::string& value) {
 void start(JNIEnv* env, jobject view, const std::string& root) {
     application = std::make_unique<App>(webfront::WebFrontConfig{.port = "0", .documentRoot = root, .directView = true, .listen = false});
     window      = std::make_unique<webfront::services::Window<App>>(*application);  // the service the page asks for and the view does not have
-    application->cppFunction("report", [](std::string name, std::string value) {
-        note(name, value);
-    });
+    application->cppFunction("report", [](std::string name, std::string value) { note(name, value); });
     webfront::frontend::AndroidWebViewFrontend::attachTo(env, view);
     application->show("behaviours.html");
 }

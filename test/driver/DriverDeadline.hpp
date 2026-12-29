@@ -47,9 +47,7 @@ public:
         while (!stop.stop_requested() && !finished) {
             const auto previous = revision;
             const auto limit    = current;
-            if (!changed.wait_until(lock, stop, limit, [&] {
-                    return previous != revision;
-                }))
+            if (!changed.wait_until(lock, stop, limit, [&] { return previous != revision; }))
                 return !stop.stop_requested();
         }
         return false;

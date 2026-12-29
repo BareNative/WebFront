@@ -59,11 +59,7 @@ const Scenario webView2Waits{"WebView2 waits for view association registration b
                                      require(!session->loadStarted());
                                  });
                                  when("registration never completes", [&] {
-                                     requireThrows(
-                                         [&] {
-                                             session->run();
-                                         },
-                                         contains("25 milliseconds"));
+                                     requireThrows([&] { session->run(); }, contains("25 milliseconds"));
                                      require(browser.navigations == 0);
                                  });
                                  when("the window closes before registration completes", [&] {
@@ -181,23 +177,13 @@ const Scenario webView2EngineSlowToStart{"WebView2 shows its window after the de
 const Scenario webView2Runtime{"WebView2 runtime startup has a configurable deadline", [] {
                                    using namespace webfront::frontend::detail::webview2;
                                    using namespace std::chrono_literals;
-                                   requireNothrow([&] {
-                                       Session{3min};
-                                   });
-                                   requireThrows<std::invalid_argument>([&] {
-                                       Session{0ms};
-                                   });
-                                   requireThrows<std::invalid_argument>([&] {
-                                       Session{-1ms};
-                                   });
+                                   requireNothrow([&] { Session{3min}; });
+                                   requireThrows<std::invalid_argument>([&] { Session{0ms}; });
+                                   requireThrows<std::invalid_argument>([&] { Session{-1ms}; });
                                    Apartment apartment;
                                    auto      session = std::make_shared<Session>(25ms);
                                    session->createWindow();
-                                   requireThrows(
-                                       [&] {
-                                           session->run();
-                                       },
-                                       contains("25 milliseconds"));
+                                   requireThrows([&] { session->run(); }, contains("25 milliseconds"));
                                }};
 
 const Scenario webView2Controller{"WebView2 controller closure is idempotent and preserves errors", [] {
@@ -205,53 +191,36 @@ const Scenario webView2Controller{"WebView2 controller closure is idempotent and
                                       auto session            = std::make_shared<Session>();
                                       auto controller         = Microsoft::WRL::Make<webfront::test::WebView2ControllerMock>();
                                       session->controller     = controller;
-                                      controller->duringClose = [&] {
-                                          session->close();
-                                      };
+                                      controller->duringClose = [&] { session->close(); };
                                       controller->closeResult = E_FAIL;
                                       session->close();
                                       session->close();
                                       require(controller->closeCalls == 1);
                                       require(!session->controller);
                                       require(session->failure);
-                                      requireThrows(
-                                          [&] {
-                                              std::rethrow_exception(session->failure);
-                                          },
-                                          contains("closing controller"));
+                                      requireThrows([&] { std::rethrow_exception(session->failure); }, contains("closing controller"));
                                   }};
 
-const Scenario webView2Tolerates{"WebView2 tolerates a temporarily unresponsive renderer", [] {
-                                     using webfront::frontend::detail::webview2::Session;
-                                     then("unresponsive and recoverable auxiliary processes are not fatal", [&] {
-                                         requireNothrow([&] {
-                                             Session::checkProcessFailure(COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE);
-                                         });
-                                         requireNothrow([&] {
-                                             Session::checkProcessFailure(COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED);
-                                         });
-                                     });
-                                     then("browser and main renderer exits remain fatal", [&] {
-                                         requireThrows<std::runtime_error>([&] {
-                                             Session::checkProcessFailure(COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED);
-                                         });
-                                         requireThrows<std::runtime_error>([&] {
-                                             Session::checkProcessFailure(COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED);
-                                         });
-                                     });
-                                 }};
+const Scenario webView2Tolerates{
+    "WebView2 tolerates a temporarily unresponsive renderer",
+    [] {
+        using webfront::frontend::detail::webview2::Session;
+        then("unresponsive and recoverable auxiliary processes are not fatal", [&] {
+            requireNothrow([&] { Session::checkProcessFailure(COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE); });
+            requireNothrow([&] { Session::checkProcessFailure(COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED); });
+        });
+        then("browser and main renderer exits remain fatal", [&] {
+            requireThrows<std::runtime_error>([&] { Session::checkProcessFailure(COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED); });
+            requireThrows<std::runtime_error>([&] { Session::checkProcessFailure(COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED); });
+        });
+    }};
 
 const Scenario webView2Errors{"WebView2 errors display the Windows HRESULT in hexadecimal", [] {
                                   using webfront::frontend::detail::webview2::check;
                                   then("the original HRESULT can be compared directly with Windows diagnostics", [&] {
-                                      requireThrows(
-                                          [&] {
-                                              check(HRESULT_FROM_WIN32(ERROR_BAD_COMPRESSION_BUFFER), "creating environment");
-                                          },
-                                          contains("HRESULT 0x8007025D"));
-                                      requireNothrow([&] {
-                                          check(S_OK, "creating environment");
-                                      });
+                                      requireThrows([&] { check(HRESULT_FROM_WIN32(ERROR_BAD_COMPRESSION_BUFFER), "creating environment"); },
+                                                    contains("HRESULT 0x8007025D"));
+                                      requireNothrow([&] { check(S_OK, "creating environment"); });
                                   });
                               }};
 
@@ -271,9 +240,7 @@ const Scenario webView2Forwards{"WebView2 forwards native focus and movement mes
                                     });
                                     when("the parent window moves", [&] {
                                         SendMessageW(session->window, WM_MOVE, 0, 0);
-                                        then("the WebView is notified independently of resizing", [&] {
-                                            require(controller->positionCalls == 1);
-                                        });
+                                        then("the WebView is notified independently of resizing", [&] { require(controller->positionCalls == 1); });
                                     });
                                     when("Windows suggests new bounds after a DPI change", [&] {
                                         RECT suggested{100, 100, 1000, 800};
@@ -300,9 +267,8 @@ const Scenario webView2Forwards{"WebView2 forwards native focus and movement mes
                                             require(!session->failure);
                                         });
                                     });
-                                    then("the window has a background while the runtime starts", [&] {
-                                        require(GetClassLongPtrW(session->window, GCLP_HBRBACKGROUND) != 0);
-                                    });
+                                    then("the window has a background while the runtime starts",
+                                         [&] { require(GetClassLongPtrW(session->window, GCLP_HBRBACKGROUND) != 0); });
                                 }};
 
 const Scenario webView2Only{"WebView2 only forwards user-initiated popups", [] {
@@ -316,9 +282,7 @@ const Scenario webView2Only{"WebView2 only forwards user-initiated popups", [] {
                                         static bool launched = false;
                                         launched             = false;
                                         args->userInitiated  = initiated;
-                                        session->newWindowRequested(args.Get(), [](const std::string&) {
-                                            launched = true;
-                                        });
+                                        session->newWindowRequested(args.Get(), [](const std::string&) { launched = true; });
                                         then("only the user-initiated popup reaches the external launcher", [&] {
                                             require(launched == (initiated != FALSE));
                                             require(args->handled);
@@ -335,17 +299,13 @@ const Scenario webView2Popup{"WebView2 popup launcher failures leave the applica
                                                                                                {.popups = webfront::PopupPolicy::systemBrowser}};
                                  auto args              = Microsoft::WRL::Make<webfront::test::WebView2PopupMock>();
                                  when("the external launcher throws a standard exception", [&] {
-                                     session->newWindowRequested(args.Get(), [](const std::string&) {
-                                         throw std::runtime_error("No URL association");
-                                     });
+                                     session->newWindowRequested(args.Get(), [](const std::string&) { throw std::runtime_error("No URL association"); });
                                      require(args->handled);
                                      require(!session->failure);
                                      require(!session->closed);
                                  });
                                  when("the external launcher throws a non-standard exception", [&] {
-                                     session->newWindowRequested(args.Get(), [](const std::string&) {
-                                         throw 42;
-                                     });
+                                     session->newWindowRequested(args.Get(), [](const std::string&) { throw 42; });
                                      require(args->handled);
                                      require(!session->failure);
                                      require(!session->closed);
@@ -380,9 +340,7 @@ const Scenario webView2Content{"WebView2 content controls map to engine settings
                                    require(settings->devTools);
                                    require(!settings->contextMenus);
                                    settings->settingsResult = E_FAIL;
-                                   requireThrows<std::runtime_error>([&] {
-                                       configureContentSettings(settings.Get(), {});
-                                   });
+                                   requireThrows<std::runtime_error>([&] { configureContentSettings(settings.Get(), {}); });
                                }};
 
 const Scenario apartmentWebView2{"The apartment of a WebView2 window leaves the thread as it found it", [] {

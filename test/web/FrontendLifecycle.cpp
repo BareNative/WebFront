@@ -134,9 +134,7 @@ public:
     explicit LifecycleWatchdog(std::chrono::seconds timeout, bool report = true)
         : worker([this, timeout, report] {
               std::unique_lock lock{mutex};
-              if (!changed.wait_for(lock, timeout, [this] {
-                      return finished;
-                  })) {
+              if (!changed.wait_for(lock, timeout, [this] { return finished; })) {
                   std::cerr << "Lifecycle timeout at stage: " << stageName(lifecycleStage.load()) << std::endl;
                   if (report)
                       webfront::testdriver::stallReport();
@@ -164,9 +162,7 @@ void registerLifecycleStage(Application& app) {
 int show(std::string_view page) {
     App               app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
     std::atomic<bool> connected = false;
-    app.onUIStarted([&](App::UI) {
-        connected = true;
-    });
+    app.onUIStarted([&](App::UI) { connected = true; });
     app.show(page);
     if (connected)
         throw std::runtime_error("Unexpected bridge connection");
@@ -197,9 +193,7 @@ int checkViewAssociation() {
     app.cppFunction("associationScript", [](std::string address) {
         return webfront::detail::viewSecretScript(std::string(64, 'a'), webfront::detail::browserOrigin(address, "4321"));
     });
-    app.cppFunction("originsChecked", [&] {
-        originsChecked = true;
-    });
+    app.cppFunction("originsChecked", [&] { originsChecked = true; });
     app.show("view-association.html");
     lifecycleStage = LifecycleStage::windowClosed;
     if (!originsChecked)
@@ -224,9 +218,7 @@ int checkHostedViewAssociation() {
     std::vector<std::uint64_t> connected;
     std::string                failure;
     bool                       done = false;
-    app.cppFunction("hosted.script", [&] {
-        return webfront::viewLaunchScript(proofs->issue(hostedView));
-    });
+    app.cppFunction("hosted.script", [&] { return webfront::viewLaunchScript(proofs->issue(hostedView)); });
     app.cppFunction("hosted.connected", [&](App::UI ui) {
         const std::scoped_lock lock{mutex};
         connected.push_back(ui.isEmbeddedView() ? ui.viewId() : 0);
@@ -295,9 +287,7 @@ int checkStageReport() {
     App app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
     registerLifecycleStage(app);
     std::atomic<bool> observed = false;
-    app.cppFunction("stageProbeFinished", [&] {
-        observed = lifecycleStage == LifecycleStage::associationOrigins;
-    });
+    app.cppFunction("stageProbeFinished", [&] { observed = lifecycleStage == LifecycleStage::associationOrigins; });
     app.show("lifecycle-stage-probe.html");
     if (!observed)
         throw std::runtime_error("The page stage report did not reach the lifecycle runner");
@@ -625,11 +615,7 @@ struct PolicyLifecycleFrontend {
 #if defined(WEBFRONT_EMBED_WEBKITGTK) && defined(__linux__)
         if constexpr (std::same_as<Frontend, webfront::frontend::WebKitGTKFrontend>) {
             webfront::frontend::detail::webkitgtk::OpenOptions options{.contentPolicy = policy};
-            options.configure = [](auto& session) {
-                session.navigationCancelled = [&session] {
-                    session.evaluate(cancellationScript);
-                };
-            };
+            options.configure = [](auto& session) { session.navigationCancelled = [&session] { session.evaluate(cancellationScript); }; };
             webfront::frontend::detail::webkitgtk::open(address, port, page, options);
             return;
         }
@@ -767,9 +753,7 @@ public:
     /// On the host's thread: waits for the page, then exchanges with it. The watchdog bounds the wait.
     std::string exchange() {
         std::unique_lock lock{mutex};
-        changed.wait(lock, [this] {
-            return page.has_value() || abandoned;
-        });
+        changed.wait(lock, [this] { return page.has_value() || abandoned; });
         if (!page)
             return {};
         auto ui = *page;
@@ -838,12 +822,7 @@ class SecondWindows {
     template <typename Predicate>
     bool waitFor(Predicate predicate) {
         std::unique_lock lock{mutex};
-        return changed.wait_for(lock,
-                                std::chrono::seconds(20),
-                                [&] {
-                                    return predicate() || abandoned;
-                                })
-               && !abandoned && predicate();
+        return changed.wait_for(lock, std::chrono::seconds(20), [&] { return predicate() || abandoned; }) && !abandoned && predicate();
     }
 
 public:
@@ -893,9 +872,7 @@ public:
         });
     }
     bool ready(const std::string& name) {
-        return waitFor([&] {
-            return windows.contains(name);
-        });
+        return waitFor([&] { return windows.contains(name); });
     }
     bool isEmbedded(const std::string& name) {
         std::lock_guard lock{mutex};
@@ -922,9 +899,7 @@ public:
         windows.erase(name);
     }
     bool saw(const std::string& name, std::int64_t value) {
-        return waitFor([&] {
-            return seen.contains(name) && seen[name] == value;
-        });
+        return waitFor([&] { return seen.contains(name) && seen[name] == value; });
     }
 };
 
@@ -1226,9 +1201,8 @@ public:
     void release([[maybe_unused]] App& app) {
 #if defined(WEBFRONT_EMBED_WKWEBVIEW) && defined(__APPLE__)
         if (view)
-            webfront::frontend::invokeOnUIThread(app.uiExecutor(), [&] {
-                webfront::frontend::detail::wkwebview::send<void>(std::exchange(view, nullptr), "release");
-            });
+            webfront::frontend::invokeOnUIThread(app.uiExecutor(),
+                                                 [&] { webfront::frontend::detail::wkwebview::send<void>(std::exchange(view, nullptr), "release"); });
 #endif
     }
 };
@@ -1332,13 +1306,8 @@ int checkHostThread() {
         return 0;
     } else {
         HostSession<Application>        session;
-        webfront::UIThread<Application> ui(
-            config,
-            [&](Application& app) {
-                session.setup(app);
-            },
-            "host-close.html");
-        const auto answer = session.exchange();  // this thread stays the host's
+        webfront::UIThread<Application> ui(config, [&](Application& app) { session.setup(app); }, "host-close.html");
+        const auto                      answer = session.exchange();  // this thread stays the host's
         if (!ui.running())
             throw std::runtime_error("The session ended before the host stopped it");
         ui.stop();
@@ -1453,9 +1422,7 @@ bool pressGlobalShortcut() {
     auto* display      = fake && openDisplay && closeDisplay && sync && toKeysym && toKeycode ? openDisplay(nullptr) : nullptr;
     if (!display)
         return false;
-    const auto code = [&](const char* name) {
-        return static_cast<unsigned>(toKeycode(display, toKeysym(name)));
-    };
+    const auto code = [&](const char* name) { return static_cast<unsigned>(toKeycode(display, toKeysym(name))); };
     for (const auto* name : {"Control_L", "Alt_L", "Shift_L", "F9"})
         fake(display, code(name), 1, 0);
     for (const auto* name : {"F9", "Shift_L", "Alt_L", "Control_L"})
@@ -1490,12 +1457,8 @@ std::string windowReport(webfront::WebFrontConfig config, std::string_view page,
         }
         reported = true;
     });
-    app.cppFunction("contextAnswered", [] {
-        return contextMenuAnswered.load();
-    });
-    app.cppFunction("pressGlobalShortcut", [] {
-        return pressGlobalShortcut();
-    });
+    app.cppFunction("contextAnswered", [] { return contextMenuAnswered.load(); });
+    app.cppFunction("pressGlobalShortcut", [] { return pressGlobalShortcut(); });
     lifecycleStage         = LifecycleStage::startingInstrumented;
     std::atomic<bool> done = false;
     std::thread       closer([&] {
@@ -1604,9 +1567,7 @@ int checkWindowCaller() {
                     }
                 });
             });
-            app.cppFunction("whoAmI", [](WindowApp::UI caller) {
-                return caller.windowPage().value_or("(first)");
-            });
+            app.cppFunction("whoAmI", [](WindowApp::UI caller) { return caller.windowPage().value_or("(first)"); });
             app.cppFunction("secondDone", [&](std::string text) {
                 std::scoped_lock lock{mutex};
                 answer = std::move(text);
@@ -1779,9 +1740,7 @@ int checkAccessibilityTree() {
         App                      app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
         std::atomic<bool>        ready = false, done = false;
         std::vector<std::string> tree, missing;
-        app.cppFunction("windowReport", [&](std::string) {
-            ready = true;
-        });
+        app.cppFunction("windowReport", [&](std::string) { ready = true; });
         lifecycleStage = LifecycleStage::startingInstrumented;
         // Each line read must be in the tree: the engine builds it on the first request of a client, so it is read again
         // until it is complete or ten seconds have passed.
@@ -1827,9 +1786,7 @@ int checkAccessibilityTree() {
         }
         for (const auto& line : tree)
             std::cout << "accessibility-tree: " << line << '\n';
-        const bool live = std::ranges::any_of(tree, [](const std::string& line) {
-            return line.ends_with(" [polite]");
-        });
+        const bool live = std::ranges::any_of(tree, [](const std::string& line) { return line.ends_with(" [polite]"); });
         if (!ready)
             throw std::runtime_error("The probe page did not report");
         if (!missing.empty() || !live) {
@@ -1846,36 +1803,12 @@ int checkAccessibilityTree() {
 
 int run(std::string_view mode) {
     std::map<std::string_view, int (*)()> cases;
-    cases.emplace(
-        "content-policy",
-        +[] {
-            return checkContentPolicy(false);
-        });
-    cases.emplace(
-        "navigation-allow-list",
-        +[] {
-            return checkContentPolicy(true);
-        });
-    cases.emplace(
-        "no-bridge",
-        +[] {
-            return show("no-bridge.html");
-        });
-    cases.emplace(
-        "early-close",
-        +[] {
-            return show("no-bridge.html?early-close");
-        });
-    cases.emplace(
-        "rejected-ready",
-        +[] {
-            return show("rejected-ready.html");
-        });
-    cases.emplace(
-        "path-encoding",
-        +[] {
-            return show("encoded path %23.html?x=1#example");
-        });
+    cases.emplace("content-policy", +[] { return checkContentPolicy(false); });
+    cases.emplace("navigation-allow-list", +[] { return checkContentPolicy(true); });
+    cases.emplace("no-bridge", +[] { return show("no-bridge.html"); });
+    cases.emplace("early-close", +[] { return show("no-bridge.html?early-close"); });
+    cases.emplace("rejected-ready", +[] { return show("rejected-ready.html"); });
+    cases.emplace("path-encoding", +[] { return show("encoded path %23.html?x=1#example"); });
     cases.emplace("navigation-failure", expectNavigationFailure);
     cases.emplace("ui-executor", checkUIExecutor);
     cases.emplace("native-window", checkNativeWindow);
@@ -1893,11 +1826,7 @@ int run(std::string_view mode) {
     cases.emplace("second-window", checkSecondWindow);
     cases.emplace("secondary-close", checkSecondaryClose);
     cases.emplace("startup-time", checkStartupTime);
-    cases.emplace(
-        "host-thread",
-        +[] {
-            return checkHostThread<App>();
-        });
+    cases.emplace("host-thread", +[] { return checkHostThread<App>(); });
     cases.emplace("view-association", checkViewAssociation);
     cases.emplace("hosted-view", checkHostedViewAssociation);
     cases.emplace("ipv6-bind", checkExpandedIPv6Bind);

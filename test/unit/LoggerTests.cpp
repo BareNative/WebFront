@@ -27,9 +27,7 @@ using namespace std;
 
 const Scenario loggerScenario{"Logger", [] {
                                   std::list<std::string> logs;
-                                  auto                   testSink = [&logs](std::string_view text) {
-                                      logs.emplace_back(text);
-                                  };
+                                  auto                   testSink = [&logs](std::string_view text) { logs.emplace_back(text); };
 
                                   given("A Logger with a debug level config", [&] {
                                       log::setLogLevel(log::Debug);
@@ -103,9 +101,7 @@ const Scenario fallbackLogger{"Fallback logger removal waits for active delivery
                                       entered.set_value();
                                       gate.wait();
                                   });
-                                  std::thread        producer([] {
-                                      log::info("blocked delivery");
-                                  });
+                                  std::thread        producer([] { log::info("blocked delivery"); });
                                   const bool         running = waitReady(ready);
                                   check(running);
                                   std::promise<void> removed;
@@ -134,9 +130,7 @@ const Scenario secondRemoval{"A second removal of the same fallback sink also wa
                                      entered.set_value();
                                      gate.wait();
                                  });
-                                 std::thread        producer([] {
-                                     log::info("blocked delivery");
-                                 });
+                                 std::thread        producer([] { log::info("blocked delivery"); });
                                  const bool         running = checkReady(ready);
                                  check(running);
                                  std::promise<void> firstRemoved, secondRemoved;
@@ -224,13 +218,9 @@ const Scenario sinkSlots{"Fallback sinks reuse their slots and a stale id cannot
                              log::setLogLevel(log::Info);
                              given("a sink that was removed and a new one that took its slot", [&] {
                                  std::atomic<unsigned> first{0}, second{0};
-                                 const auto            stale = log::addSinks([&](std::string_view) {
-                                     ++first;
-                                 });
+                                 const auto            stale = log::addSinks([&](std::string_view) { ++first; });
                                  log::removeSinks(stale);
-                                 const auto live = log::addSinks([&](std::string_view) {
-                                     ++second;
-                                 });
+                                 const auto live = log::addSinks([&](std::string_view) { ++second; });
                                  then("the slot is reused with another generation", [&] {
                                      check(live.index == stale.index);
                                      check(live.generation != stale.generation);
@@ -261,13 +251,7 @@ const Scenario sinkSlots{"Fallback sinks reuse their slots and a stale id cannot
                              });
                              given("two callbacks registered at once", [&] {
                                  std::atomic<unsigned> a{0}, b{0};
-                                 const auto            ids = log::addSinks(
-                                     [&](std::string_view) {
-                                         ++a;
-                                     },
-                                     [&](std::string_view) {
-                                         ++b;
-                                     });
+                                 const auto            ids = log::addSinks([&](std::string_view) { ++a; }, [&](std::string_view) { ++b; });
                                  then("both can be removed one by one", [&] {
                                      log::removeSinks(ids[0]);
                                      log::info("one left");
@@ -304,16 +288,12 @@ const Scenario removalFromCallback{"A sink removed from another sink's callback 
                                            removed.set_value();
                                        });
                                        auto               removedDone = removed.get_future();
-                                       std::jthread       slow([] {
-                                           log::info("victim");
-                                       });
+                                       std::jthread       slow([] { log::info("victim"); });
                                        std::jthread       removing;
                                        const bool         running = waitReady(ready);
                                        check(running);
                                        if (running) {
-                                           removing = std::jthread([] {
-                                               log::info("remove");
-                                           });
+                                           removing = std::jthread([] { log::info("remove"); });
                                            // A negative observation of a deliberately blocked call, not a readiness deadline.
                                            check(removedDone.wait_for(50ms) == std::future_status::timeout);
                                        }
@@ -351,12 +331,8 @@ const Scenario mutualRemoval{"Two sinks that remove each other from their callba
                                      log::removeSinks(a);
                                      ++returned;
                                  });
-                                 std::jthread one([] {
-                                     log::info("both");
-                                 });
-                                 std::jthread two([] {
-                                     log::info("both");
-                                 });
+                                 std::jthread one([] { log::info("both"); });
+                                 std::jthread two([] { log::info("both"); });
                                  const bool   running = waitReady(aReady) && waitReady(bReady);
                                  check(running);
                                  start.open();
@@ -386,9 +362,8 @@ const Scenario requestLog{"The request log keeps what the HTTP layer says about 
                                   });
                               });
                               given("a warning whose message spans several lines", [&] {
-                                  then("it is kept whole, as the sink receives it in one call", [&] {
-                                      check(isRequestLine("[W] 12:00:00 | Route /api failed: first line\nsecond line\nthird line"));
-                                  });
+                                  then("it is kept whole, as the sink receives it in one call",
+                                       [&] { check(isRequestLine("[W] 12:00:00 | Route /api failed: first line\nsecond line\nthird line")); });
                               });
                               given("the rows of a hex dump, which carry no level tag", [&] {
                                   then("they are left out", [&] {

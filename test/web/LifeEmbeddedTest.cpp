@@ -78,9 +78,7 @@ int main() {
             std::cout << message << std::endl;
             passed.store(success);
         });
-        auto subscription = app.subscribeUIStarted([](App::UI ui) {
-            ui.addScript(uiScript);
-        });
+        auto subscription = app.subscribeUIStarted([](App::UI ui) { ui.addScript(uiScript); });
         app.show();
         std::cerr << "Embedded Life frontend returned; beginning shutdown\n";
         // Drain while the callbacks' captured state and the empty working directory are still alive.

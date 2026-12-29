@@ -77,9 +77,7 @@ const Scenario broadcastKeeps{"A broadcast keeps only the latest call for a brow
 
                                   given("a browser whose handshake has not completed", [&] {
                                       latest(std::string{"before-handshake"});
-                                      then("it is not started yet and receives nothing", [&] {
-                                          require(!Socket::wrote("before-handshake"));
-                                      });
+                                      then("it is not started yet and receives nothing", [&] { require(!Socket::wrote("before-handshake")); });
                                   });
                                   given("a started browser whose network completes writes only when the test says so", [&] {
                                       msg::Handshake handshake;
@@ -154,9 +152,7 @@ const Scenario broadcastLimit{"A broadcast limit must allow at least one pending
                                   testing::InjectableSocket::reset();
                                   OneBrowserNet::accepted = false;
                                   BasicWF<OneBrowserNet, fs::DefaultFS> app{WebFrontConfig{.port = "0"}};
-                                  requireThrows<std::invalid_argument>([&] {
-                                      (void)app.broadcast("onState", {.maxPendingWrites = 0});
-                                  });
+                                  requireThrows<std::invalid_argument>([&] { (void)app.broadcast("onState", {.maxPendingWrites = 0}); });
                                   app.shutdown();
                                   testing::InjectableSocket::reset();
                               }};
@@ -171,9 +167,7 @@ const Scenario browserReceives{"A browser receives a broadcast made while its on
                                    std::size_t visitedWhileStarting{};
                                    app.onUIStarted([&](App::UI ui) {
                                        onState(std::string{"broadcast-while-starting"});
-                                       app.forEachUI([&](App::UI) {
-                                           ++visitedWhileStarting;
-                                       });
+                                       app.forEachUI([&](App::UI) { ++visitedWhileStarting; });
                                        ui.jsFunction("initial")(std::string{"initial-state"});
                                    });
                                    Socket::receive(std::as_bytes(std::span(broadcastUpgradeRequest)));
@@ -190,9 +184,7 @@ const Scenario browserReceives{"A browser receives a broadcast made while its on
                                        then("forEachUI skipped the browser while its handlers ran, and visits it afterwards", [&] {
                                            require(visitedWhileStarting == 0);
                                            std::size_t visited{};
-                                           app.forEachUI([&](App::UI) {
-                                               ++visited;
-                                           });
+                                           app.forEachUI([&](App::UI) { ++visited; });
                                            require(visited == 1);
                                        });
                                    });
@@ -279,9 +271,8 @@ const Scenario heldBroadcast{"A held broadcast reaches the browser after a later
                                      latest(std::string{"state-2"});
                                      every(std::string{"reset-after-state-2"});
                                      while (Socket::completeDeferredWrites() != 0) { }
-                                     then("the other function's call is written before the held state, as documented", [&] {
-                                         require(Socket::writtenAt("reset-after-state-2") < Socket::writtenAt("state-2"));
-                                     });
+                                     then("the other function's call is written before the held state, as documented",
+                                          [&] { require(Socket::writtenAt("reset-after-state-2") < Socket::writtenAt("state-2")); });
                                  });
                                  Socket::deferWrites(false);
                                  while (Socket::completeDeferredWrites() != 0) { }
@@ -395,16 +386,12 @@ const Scenario callbacksRun{"Callbacks run one at a time on the server thread, a
                                     blocking = true;
                                     unblocked.wait();
                                 });
-                                std::thread server([&] {
-                                    app.run();
-                                });
+                                std::thread server([&] { app.run(); });
                                 const auto  serverThread = server.get_id();
 
                                 auto first  = std::make_unique<Browser>(app.port());
                                 auto second = std::make_unique<Browser>(app.port());
-                                broadcastWaitUntil([&] {
-                                    return observed.started == 2;
-                                });
+                                broadcastWaitUntil([&] { return observed.started == 2; });
                                 require(observed.started == 2);
 
                                 when("another thread broadcasts a state", [&] {
@@ -440,13 +427,9 @@ const Scenario callbacksRun{"Callbacks run one at a time on the server thread, a
                                         second->call("report");
                                         std::scoped_lock lock{applicationLock};
                                         onState(std::string{"locked-state"});
-                                        app.forEachUI([](App::UI ui) {
-                                            ui.jsFunction("locked")(std::string{"locked-call"});
-                                        });
+                                        app.forEachUI([](App::UI ui) { ui.jsFunction("locked")(std::string{"locked-call"}); });
                                     }
-                                    broadcastWaitUntil([&] {
-                                        return observed.calls == 40;
-                                    });
+                                    broadcastWaitUntil([&] { return observed.calls == 40; });
                                     then("no call deadlocks and the callbacks never overlap", [&] {
                                         require(observed.calls == 40);
                                         require(observed.maxRunning == 1);
@@ -456,9 +439,7 @@ const Scenario callbacksRun{"Callbacks run one at a time on the server thread, a
                                 });
                                 when("a callback blocks the server thread", [&] {
                                     first->call("block");
-                                    broadcastWaitUntil([&] {
-                                        return blocking.load();
-                                    });
+                                    broadcastWaitUntil([&] { return blocking.load(); });
                                     require(blocking);
                                     auto       calls  = std::async(std::launch::async, [&] {
                                         auto onState = app.broadcast("siliconForge.onState", {.maxPendingWrites = 1});
@@ -481,9 +462,7 @@ const Scenario callbacksRun{"Callbacks run one at a time on the server thread, a
 
                                 when("a browser disconnects", [&] {
                                     second.reset();
-                                    broadcastWaitUntil([&] {
-                                        return observed.closed == 1;
-                                    });
+                                    broadcastWaitUntil([&] { return observed.closed == 1; });
                                     then("its closure is reported, and a broadcast reaches the remaining browser", [&] {
                                         require(observed.closed == 1);
                                         app.broadcast("siliconForge.onState", {.maxPendingWrites = 1})(std::string{"after-close"});
@@ -492,18 +471,14 @@ const Scenario callbacksRun{"Callbacks run one at a time on the server thread, a
                                 });
                                 first.reset();
                                 second.reset();
-                                broadcastWaitUntil([&] {
-                                    return app.connectedBrowsers() == 0;
-                                });
+                                broadcastWaitUntil([&] { return app.connectedBrowsers() == 0; });
                                 app.stop();
                                 server.join();
                                 app.shutdown();
                                 then("every callback ran on the server thread", [&] {
                                     std::scoped_lock lock{observed.mutex};
                                     require(!observed.threads.empty());
-                                    require(std::ranges::all_of(observed.threads, [&](std::thread::id id) {
-                                        return id == serverThread;
-                                    }));
+                                    require(std::ranges::all_of(observed.threads, [&](std::thread::id id) { return id == serverThread; }));
                                 });
                             }};
 
@@ -530,12 +505,8 @@ const Scenario uIKept{
             std::scoped_lock lock{mutex};
             started.push_back(ui);
         });
-        auto                 closedSubscription  = app.subscribeUIClosed([&](App::UI) {
-            ++closed;
-        });
-        std::thread          server([&] {
-            app.run();
-        });
+        auto                 closedSubscription  = app.subscribeUIClosed([&](App::UI) { ++closed; });
+        std::thread          server([&] { app.run(); });
         const auto           startedCount = [&] {
             std::scoped_lock lock{mutex};
             return started.size();
@@ -543,9 +514,7 @@ const Scenario uIKept{
 
         webfront::testing::ConnectionIds<App>::startAt(app, 65535);
         auto first = std::make_unique<Browser>(app.port());
-        broadcastWaitUntil([&] {
-            return startedCount() == 1;
-        });
+        broadcastWaitUntil([&] { return startedCount() == 1; });
         require(startedCount() == 1);
         const App::UI stale = [&] {
             std::scoped_lock lock{mutex};
@@ -554,17 +523,13 @@ const Scenario uIKept{
         require(stale.id() == 65535);
 
         first.reset();
-        broadcastWaitUntil([&] {
-            return closed == 1 && app.connectedBrowsers() == 0;
-        });
+        broadcastWaitUntil([&] { return closed == 1 && app.connectedBrowsers() == 0; });
         require(app.connectedBrowsers() == 0);
 
         // The identifier counter wraps back to the identifier the closed connection had.
         webfront::testing::ConnectionIds<App>::startAt(app, 65535);
         auto second = std::make_unique<Browser>(app.port());
-        broadcastWaitUntil([&] {
-            return startedCount() == 2;
-        });
+        broadcastWaitUntil([&] { return startedCount() == 2; });
         require(startedCount() == 2);
         const App::UI current = [&] {
             std::scoped_lock lock{mutex};
@@ -581,12 +546,8 @@ const Scenario uIKept{
                 stale.jsFunction("onStale")(std::string{"stale-call"});
                 auto typed = stale.jsFunction<std::string>("typedStale")();
                 require(typed.wait_for(0s) == std::future_status::ready);  // failed at once: the later browser never replies
-                requireThrows<std::runtime_error>([&] {
-                    (void)typed.get();
-                });
-                requireThrows<ConnectionError>([&] {
-                    stale.addScript("stale-script");
-                });
+                requireThrows<std::runtime_error>([&] { (void)typed.get(); });
+                requireThrows<ConnectionError>([&] { stale.addScript("stale-script"); });
                 require(stale.pendingWrites() == 0);
                 current.jsFunction("onCurrent")(std::string{"current-call"});
                 require(second->receiveUntil("current-call"));
@@ -594,18 +555,14 @@ const Scenario uIKept{
             });
             then("forEachUI visits the later connection's value only", [&] {
                 std::vector<App::UI> visited;
-                app.forEachUI([&](App::UI ui) {
-                    visited.push_back(ui);
-                });
+                app.forEachUI([&](App::UI ui) { visited.push_back(ui); });
                 require(visited.size() == 1);
                 require(visited.front() == current);
                 require(!(visited.front() == stale));
             });
         });
         second.reset();
-        broadcastWaitUntil([&] {
-            return app.connectedBrowsers() == 0;
-        });
+        broadcastWaitUntil([&] { return app.connectedBrowsers() == 0; });
         app.stop();
         server.join();
         app.shutdown();

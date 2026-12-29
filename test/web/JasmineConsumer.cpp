@@ -28,9 +28,7 @@ int main(int argc, char** argv) {
         App app{
             webfront::WebFrontConfig{.port = "0", .documentRoot = argv[1]}
         };
-        app.cppFunction("consumer.answer", [] {
-            return 42;
-        });
+        app.cppFunction("consumer.answer", [] { return 42; });
         webfront::testing::JasmineTest tests{app};
         app.show();
         app.shutdown();

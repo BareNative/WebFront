@@ -157,9 +157,8 @@ std::string shownMatches(SceneStage& stage, bool underPage) {
         for (int y = 4; y < shown->height - 4; y += 13)
             for (int x = 4; x < shown->width - 4; x += 11) {
                 const double left = geometry->bounds.x + (x + 0.5) / geometry->scale, top = geometry->bounds.y + (y + 0.5) / geometry->scale;
-                if (std::ranges::any_of(covered, [&](const Area& area) {
-                        return left >= area.left && left <= area.right && top >= area.top && top <= area.bottom;
-                    }))
+                if (std::ranges::any_of(covered,
+                                        [&](const Area& area) { return left >= area.left && left <= area.right && top >= area.top && top <= area.bottom; }))
                     continue;
                 ++total;
                 if (differ(drawn->at(left, top), reference(*shown, x, y), 12))
@@ -241,9 +240,7 @@ int glass() {
                 return false;
             const auto  scale   = geometry->pixels().width / view;
             const auto& panel   = seen.back();
-            const auto  matches = [&](float drawn, double shown) {
-                return std::abs(static_cast<double>(drawn) - shown * scale) < 1;
-            };
+            const auto  matches = [&](float drawn, double shown) { return std::abs(static_cast<double>(drawn) - shown * scale) < 1; };
             return panel.opacity >= 1 && matches(panel.x, left) && matches(panel.y, top) && matches(panel.width, width) && matches(panel.height, height)
                    && matches(panel.radius, 12);
         };
@@ -259,11 +256,7 @@ int glass() {
                                                     2s));
             slowed = true;
         };
-        const auto between = [&] {
-            return std::ranges::count_if(seen, [](const auto& panel) {
-                return panel.opacity > 0 && panel.opacity < 1;
-            });
-        };
+        const auto between = [&] { return std::ranges::count_if(seen, [](const auto& panel) { return panel.opacity > 0 && panel.opacity < 1; }); };
         const auto stepped = [&] {
             if (slowed && between() >= 2)  // asked again if the page did not answer in time
                 slowed = !stage.window.evaluate("document.getAnimations().forEach(one => one.playbackRate = 1); 'ok'", 2s).has_value();
@@ -321,14 +314,10 @@ int fullscreen() {
             return "the page never received the telemetry of the engine";
         for (const bool wanted : {true, false}) {
             static_cast<void>(stage.window.evaluate("document.querySelector('#native-scene [name=fullscreen]').click(); 'ok'", 2s));
-            if (!pumpUntil(stage.window, [&] {
-                    return stage.window.isFullscreen() == wanted;
-                }))
+            if (!pumpUntil(stage.window, [&] { return stage.window.isFullscreen() == wanted; }))
                 return wanted ? "the button did not put the window in full screen" : "the button did not give the window its size back";
             const auto from = stage.engine.statistics().presented;
-            if (!pumpUntil(stage.window, [&] {
-                    return stage.engine.statistics().presented > from + 3;
-                }))
+            if (!pumpUntil(stage.window, [&] { return stage.engine.statistics().presented > from + 3; }))
                 return "the engine stopped presenting: " + stage.engine.lastFailure();
         }
         return {};
@@ -339,9 +328,7 @@ int fullscreen() {
 int satellite() {
     std::vector<std::string> closed;
     const auto               status = nativerender::runSceneStage({}, [&](SceneStage& stage) -> std::string {
-        const auto watching = stage.app.subscribeWindowClosed([&](const std::string& page) {
-            closed.push_back(page);
-        });
+        const auto watching = stage.app.subscribeWindowClosed([&](const std::string& page) { closed.push_back(page); });
         if (!waitFor(stage.window, telemetryArrived, "true"))
             return "the page never received the telemetry of the engine";
         std::string answer;
@@ -365,9 +352,7 @@ int satellite() {
         if (ask("call('watchWindows')") != "void" || ask("call('openSatellite', '?panel=1', 'Panel', 360, 240, '')") != "void")
             return "the page cannot open a satellite: " + answer;
         const auto from = stage.engine.statistics().presented;
-        if (!pumpUntil(stage.window, [&] {
-                return stage.engine.statistics().presented > from + 3;
-            }))
+        if (!pumpUntil(stage.window, [&] { return stage.engine.statistics().presented > from + 3; }))
             return "the engine stopped presenting beside the satellite: " + stage.engine.lastFailure();
         if (ask("call('closeWindow', '?panel=1')") != "true" || !waitFor(stage.window, "globalThis.told", "window:?panel=1"))
             return "the page is not told that its satellite closed: " + answer;
@@ -385,9 +370,7 @@ int loss() {
     return nativerender::runSceneStage({}, [](SceneStage& stage) -> std::string {
         const auto presented = [&](std::uint64_t more) {
             const auto from = stage.engine.statistics().presented;
-            return pumpUntil(stage.window, [&] {
-                return stage.engine.statistics().presented > from + more;
-            });
+            return pumpUntil(stage.window, [&] { return stage.engine.statistics().presented > from + more; });
         };
         if (!presented(5))
             return "no frame was presented: " + stage.engine.lastFailure();
@@ -405,14 +388,10 @@ int loss() {
 /// The window closes under an engine that draws: the stage says whether everything came back.
 int close() {
     return nativerender::runSceneStage({}, [](SceneStage& stage) -> std::string {
-        if (!pumpUntil(stage.window, [&] {
-                return stage.engine.statistics().presented > 5;
-            }))
+        if (!pumpUntil(stage.window, [&] { return stage.engine.statistics().presented > 5; }))
             return "no frame was presented: " + stage.engine.lastFailure();
         stage.window.close();
-        if (!pumpUntil(stage.window, [&] {
-                return stage.window.closed();
-            }))
+        if (!pumpUntil(stage.window, [&] { return stage.window.closed(); }))
             return "the window did not close";
         return stage.window.surface().borrow() ? "a closed window still lends a surface" : "";
     });
@@ -420,9 +399,7 @@ int close() {
 
 /// Without a display or a device, a run that is skipped and never one that succeeds.
 int absent() {
-    const auto status = nativerender::runSceneStage({}, [](SceneStage&) -> std::string {
-        return "a stage opened without a display";
-    });
+    const auto status = nativerender::runSceneStage({}, [](SceneStage&) -> std::string { return "a stage opened without a display"; });
     if (status != 77)
         throw std::runtime_error("the stage ended with " + std::to_string(status));
     return 0;

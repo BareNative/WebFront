@@ -116,9 +116,7 @@ int run(bool shared) {
         blocking = true;
         loop.wake();
     });
-    std::thread server([&app] {
-        app.run();
-    });
+    std::thread server([&app] { app.run(); });
     struct Stop {
         App&         app;
         std::thread& server;
@@ -128,12 +126,7 @@ int run(bool shared) {
         }
     } stop{app, server};
 
-    loop.runtime.emplace(webfront::cef::OffscreenSettings{.wake =
-                                                              [&loop] {
-                                                                  loop.wake();
-                                                              },
-                                                          .profile     = folder.path / "profile",
-                                                          .accelerated = shared});
+    loop.runtime.emplace(webfront::cef::OffscreenSettings{.wake = [&loop] { loop.wake(); }, .profile = folder.path / "profile", .accelerated = shared});
     const auto        composition = shared ? graphics::Composition::uiTexture : graphics::Composition::uiTextureUpload;
     const std::string origin      = "http://127.0.0.1:" + std::string(app.port());
     const auto        count       = [&] {
@@ -195,21 +188,12 @@ int run(bool shared) {
         auto unreachable = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, exchange, webfront::detail::BoundContentPolicy{nowhere, {}});
         auto failing     = graphics::Session::attach(loop.runtime->executor(), unreachable, {.capabilities = wanted, .url = nowhere});
         require(failing.has_value(), "the unreachable view was not mounted");
-        require(loop.until([&] {
-            return !unreachable->failure().empty();
-        }),
-                "the failed load was not reported");
-        static_cast<void>(loop.until(
-            [] {
-                return false;
-            },
-            300ms));  // the engine's error page is painted meanwhile
+        require(loop.until([&] { return !unreachable->failure().empty(); }), "the failed load was not reported");
+        static_cast<void>(loop.until([] { return false; },
+                                     300ms));  // the engine's error page is painted meanwhile
         require(!exchange.acquire().has_value(), "an image of a view that failed is offered");
         require(failing->detach().has_value(), "the failed view did not detach");
-        require(loop.until([&] {
-            return loop.runtime->state()->browsers == 0;
-        }),
-                "the failed view did not close");
+        require(loop.until([&] { return loop.runtime->state()->browsers == 0; }), "the failed view did not close");
     }
 
     auto session = graphics::Session::attach(loop.runtime->executor(), container, {.capabilities = wanted, .url = origin + "/index.html", .proofs = proofs});
@@ -220,45 +204,24 @@ int run(bool shared) {
     };
     require(container->hostSurface({.handle = &windowSurface, .geometry = geometry}).has_value(), "the surface was refused");
 
-    require(loop.until(
-                [&] {
-                    return count() == 1 && look(exchange).colour == red;
-                },
-                30s),
-            "no image of the page: " + container->failure());
+    require(loop.until([&] { return count() == 1 && look(exchange).colour == red; }, 30s), "no image of the page: " + container->failure());
     require(look(exchange).size == graphics::UiSize{320, 200}, "not the size of the surface");
     require(!container->hostSurface({.handle = nullptr, .geometry = {.bounds = {0, 0, 640, 400}}}).has_value(), "a surface without a handle was taken");
-    require(!loop.until(
-                [&] {
-                    return look(exchange).size != graphics::UiSize{320, 200};
-                },
-                500ms),
-            "a refused surface changed the view");
+    require(!loop.until([&] { return look(exchange).size != graphics::UiSize{320, 200}; }, 500ms), "a refused surface changed the view");
     {
         std::lock_guard lock(mutex);
         require(provenView != 0, "the page did not prove its view");
     }
     paint("#0000ff");
-    require(loop.until([&] {
-        return look(exchange).colour == blue;
-    }),
-            "the call from C++ did not repaint");
+    require(loop.until([&] { return look(exchange).colour == blue; }), "the call from C++ did not repaint");
 
     const auto still = look(exchange).number;
-    require(!loop.until(
-                [&] {
-                    return look(exchange).number != still;
-                },
-                300ms),
-            "a still page was painted again");
+    require(!loop.until([&] { return look(exchange).number != still; }, 300ms), "a still page was painted again");
 
     geometry.bounds = {0, 0, 400, 300};
     geometry.scale  = 2;
     container->hostGeometry(geometry);
-    require(loop.until([&] {
-        return look(exchange).size == graphics::UiSize{800, 600} && look(exchange).colour == blue;
-    }),
-            "no image at the new size");
+    require(loop.until([&] { return look(exchange).size == graphics::UiSize{800, 600} && look(exchange).colour == blue; }), "no image at the new size");
     call("offscreen.metrics");
     require(loop.until([&] {
         std::lock_guard lock(mutex);
@@ -275,48 +238,27 @@ int run(bool shared) {
     invalid.scale = std::numeric_limits<double>::quiet_NaN();
     container->hostGeometry(invalid);
     paint("#00ff00");
-    require(loop.until([&] {
-        return look(exchange).colour == green && look(exchange).size == graphics::UiSize{800, 600};
-    }),
+    require(loop.until([&] { return look(exchange).colour == green && look(exchange).size == graphics::UiSize{800, 600}; }),
             "an invalid geometry changed the view");
     auto empty          = geometry;
     empty.bounds.width  = 0;
     empty.bounds.height = 0;
     container->hostGeometry(empty);
-    require(!loop.until(
-                [&] {
-                    return look(exchange).size == graphics::UiSize{1, 1};
-                },
-                500ms),
-            "an empty surface was given an image");
+    require(!loop.until([&] { return look(exchange).size == graphics::UiSize{1, 1}; }, 500ms), "an empty surface was given an image");
     container->hostGeometry(geometry);
     paint("#0000ff");
-    require(loop.until([&] {
-        return look(exchange).colour == blue && look(exchange).size == graphics::UiSize{800, 600};
-    }),
+    require(loop.until([&] { return look(exchange).colour == blue && look(exchange).size == graphics::UiSize{800, 600}; }),
             "nothing painted once the surface is back");
 
     geometry.visible = false;
     container->hostGeometry(geometry);
-    static_cast<void>(loop.until(
-        [] {
-            return false;
-        },
-        300ms));
+    static_cast<void>(loop.until([] { return false; }, 300ms));
     const auto hidden = look(exchange).number;
     paint("#00ff00");
-    require(!loop.until(
-                [&] {
-                    return look(exchange).number != hidden;
-                },
-                500ms),
-            "a hidden view was painted");
+    require(!loop.until([&] { return look(exchange).number != hidden; }, 500ms), "a hidden view was painted");
     geometry.visible = true;
     container->hostGeometry(geometry);
-    require(loop.until([&] {
-        return look(exchange).colour == green;
-    }),
-            "nothing painted once visible again");
+    require(loop.until([&] { return look(exchange).colour == green; }), "nothing painted once visible again");
 
     // A dialog with no window is dismissed, and the page goes on; a navigation outside the policy is refused.
     call("offscreen.ask");
@@ -326,16 +268,9 @@ int run(bool shared) {
     }),
             "confirm() was not dismissed");
     call("offscreen.leave");
-    static_cast<void>(loop.until(
-        [] {
-            return false;
-        },
-        500ms));
+    static_cast<void>(loop.until([] { return false; }, 500ms));
     paint("#0000ff");
-    require(loop.until([&] {
-        return look(exchange).colour == blue;
-    }),
-            "the page left its origin");
+    require(loop.until([&] { return look(exchange).colour == blue; }), "the page left its origin");
 
     // A new view replaces the first: the frame held from it is stale, and the new page is proven.
     std::uint64_t first;
@@ -349,12 +284,7 @@ int run(bool shared) {
     require(held->validity() == graphics::UiValidity::stale, "an image of the replaced view is still offered");
     held->release();
     require(container->hostSurface({.handle = &windowSurface, .geometry = geometry}).has_value(), "the surface was refused after the replacement");
-    require(loop.until(
-                [&] {
-                    return count() == 2 && look(exchange).colour == red;
-                },
-                30s),
-            "no image of the new view");
+    require(loop.until([&] { return count() == 2 && look(exchange).colour == red; }, 30s), "no image of the new view");
     {
         std::lock_guard lock(mutex);
         require(provenView != 0 && provenView != first, "the new view has no proof of its own");
@@ -362,10 +292,7 @@ int run(bool shared) {
 
     // A render process that dies takes its image with it.
     require(killProcesses("renderer") > 0, "no render process was found");
-    require(loop.until([&] {
-        return !container->failure().empty();
-    }),
-            "the death of the render process was not reported");
+    require(loop.until([&] { return !container->failure().empty(); }), "the death of the render process was not reported");
     require(!exchange.acquire().has_value(), "an image of a dead page is still offered");
     // Every render process was killed, the one that Chromium keeps in reserve included: the new view may be given that one before its
     // death is known, and then says so as the first did. The answer of an application is the same each time: mount the view again.
@@ -388,18 +315,10 @@ int run(bool shared) {
 
     // Closing does not wait for a page whose script never returns.
     call("offscreen.block");
-    require(loop.until([&] {
-        return blocking.load();
-    }),
-            "the page did not start blocking");
+    require(loop.until([&] { return blocking.load(); }), "the page did not start blocking");
     require(session->detach().has_value(), "the session did not detach");
     require(!exchange.acquire().has_value(), "an image of the closed view is still offered");
-    require(loop.until(
-                [&] {
-                    return loop.runtime->state()->browsers == 0;
-                },
-                10s),
-            "the blocked view did not close");
+    require(loop.until([&] { return loop.runtime->state()->browsers == 0; }, 10s), "the blocked view did not close");
     require(exchange.awaitIdle(1s), "a texture is still in use");
     loop.runtime.reset();
     return 0;
@@ -444,12 +363,7 @@ int elsewhere() {
     // Nothing answers there: the proof has a page of its own.
     const std::string origin = webfront::testdriver::unservedPage;
     Loop              loop;
-    loop.runtime.emplace(webfront::cef::OffscreenSettings{.wake =
-                                                              [&loop] {
-                                                                  loop.wake();
-                                                              },
-                                                          .profile     = profile,
-                                                          .accelerated = true});
+    loop.runtime.emplace(webfront::cef::OffscreenSettings{.wake = [&loop] { loop.wake(); }, .profile = profile, .accelerated = true});
     graphics::UiTextureExchange exchange{std::make_shared<nativerender::VulkanD3D11TextureFactory>(true), {.composition = graphics::Composition::uiTexture}};
     const auto container = std::make_shared<webfront::cef::OffscreenContainer>(*loop.runtime, exchange, webfront::detail::BoundContentPolicy{origin, {}});
     container->hostGeometry({
@@ -457,9 +371,7 @@ int elsewhere() {
     });
     const auto view = container->mountView({.url = origin + "index.html"});
     require(view != nullptr, "no view: " + container->failure());
-    const bool refused = loop.until([&] {
-        return container->sharedImagesProof() == graphics::UiProofState::refused;
-    });
+    const bool refused = loop.until([&] { return container->sharedImagesProof() == graphics::UiProofState::refused; });
     require(refused, "the texture of another adapter was not refused: " + container->sharedImagesRefusal());
     require(container->sharedImagesRefusal().find("another GPU") != std::string::npos,
             "the refusal does not give its reason: " + container->sharedImagesRefusal());

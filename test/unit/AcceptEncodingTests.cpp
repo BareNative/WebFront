@@ -33,18 +33,14 @@ const Scenario acceptEncodingMatches{"Accept-Encoding matches complete case-inse
                                              given(value, [&] {
                                                  Headers headers;
                                                  headers.headers.emplace_back("accept-ENCODING", value);
-                                                 then("gzip is accepted", [&] {
-                                                     require(headers.acceptsEncoding("gzip"));
-                                                 });
+                                                 then("gzip is accepted", [&] { require(headers.acceptsEncoding("gzip")); });
                                              });
                                          }
                                          for (const auto value : {"xgzip", "gzip2", "br, deflate"}) {
                                              given(value, [&] {
                                                  Headers headers;
                                                  headers.headers.emplace_back("Accept-Encoding", value);
-                                                 then("substrings do not advertise gzip", [&] {
-                                                     require(!headers.acceptsEncoding("gzip"));
-                                                 });
+                                                 then("substrings do not advertise gzip", [&] { require(!headers.acceptsEncoding("gzip")); });
                                              });
                                          }
                                      }};
@@ -80,9 +76,7 @@ const Scenario acceptEncodingRejects{"Accept-Encoding rejects malformed qvalues"
                                              given("q=", value, [&] {
                                                  Headers headers;
                                                  headers.headers.emplace_back("Accept-Encoding", std::string("gzip;q=") + value);
-                                                 then("the malformed preference does not accept gzip", [&] {
-                                                     require(!headers.acceptsEncoding("gzip"));
-                                                 });
+                                                 then("the malformed preference does not accept gzip", [&] { require(!headers.acceptsEncoding("gzip")); });
                                              });
                                          }
                                      }};
@@ -92,18 +86,14 @@ const Scenario acceptEncodingIgnores{"Accept-Encoding ignores unknown parameters
                                              given(value, [&] {
                                                  Headers headers;
                                                  headers.headers.emplace_back("Accept-Encoding", value);
-                                                 then("extension parameters do not disable gzip", [&] {
-                                                     require(headers.acceptsEncoding("gzip"));
-                                                 });
+                                                 then("extension parameters do not disable gzip", [&] { require(headers.acceptsEncoding("gzip")); });
                                              });
                                          }
                                          for (const auto value : {"gzip;level=1;q=0", "gzip;q=0;level=1", "gzip;level=1;q=1.5"}) {
                                              given(value, [&] {
                                                  Headers headers;
                                                  headers.headers.emplace_back("Accept-Encoding", value);
-                                                 then("extensions cannot override a rejected qvalue", [&] {
-                                                     require(!headers.acceptsEncoding("gzip"));
-                                                 });
+                                                 then("extensions cannot override a rejected qvalue", [&] { require(!headers.acceptsEncoding("gzip")); });
                                              });
                                          }
                                      }};
@@ -134,9 +124,8 @@ const Scenario acceptEncodingAccepts{"Accept-Encoding accepts any positive dupli
                                              given(value, [&] {
                                                  Headers headers;
                                                  headers.headers.emplace_back("Accept-Encoding", value);
-                                                 then("a valid accepting mention wins over the rejected mention", [&] {
-                                                     require(headers.acceptsEncoding("gzip"));
-                                                 });
+                                                 then("a valid accepting mention wins over the rejected mention",
+                                                      [&] { require(headers.acceptsEncoding("gzip")); });
                                              });
                                          }
                                          for (const auto first : {"gzip", "gzip;q=0"}) {
@@ -144,9 +133,8 @@ const Scenario acceptEncodingAccepts{"Accept-Encoding accepts any positive dupli
                                                  Headers headers;
                                                  headers.headers.emplace_back("Accept-Encoding", first);
                                                  headers.headers.emplace_back("Accept-Encoding", first == std::string_view("gzip") ? "gzip;q=0" : "gzip");
-                                                 then("duplicate mentions across fields follow the same rule", [&] {
-                                                     require(headers.acceptsEncoding("gzip"));
-                                                 });
+                                                 then("duplicate mentions across fields follow the same rule",
+                                                      [&] { require(headers.acceptsEncoding("gzip")); });
                                              });
                                          }
                                      }};
@@ -202,8 +190,6 @@ const Scenario acceptEncodingTreats{"Accept-Encoding treats x-gzip as the gzip a
                                             Headers headers;
                                             headers.headers.emplace_back("Accept-Encoding", "gzip;q=0");
                                             headers.headers.emplace_back("Accept-Encoding", "x-gzip");
-                                            then("accepting duplicates merge across aliases and fields", [&] {
-                                                require(headers.acceptsEncoding("gzip"));
-                                            });
+                                            then("accepting duplicates merge across aliases and fields", [&] { require(headers.acceptsEncoding("gzip")); });
                                         });
                                     }};

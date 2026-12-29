@@ -151,11 +151,8 @@ const Scenario sequenceContainers{"Sequence containers cross the bridge as lists
                                               require(roundTrip(forward_list<string>{}).empty());
                                               require(wire(list<string>{}) == listOf(0, {}));
                                           });
-                                          then("a fixed-size array refuses another number of elements", [&] {
-                                              requireThrows<runtime_error>([&] {
-                                                  (read<array<string, 2>>(wire(names)));
-                                              });
-                                          });
+                                          then("a fixed-size array refuses another number of elements",
+                                               [&] { requireThrows<runtime_error>([&] { (read<array<string, 2>>(wire(names))); }); });
                                       });
                                       given("containers of numbers that are not contiguous", [&] {
                                           const deque<int32_t>        numbers{3, -1, 2};
@@ -186,12 +183,8 @@ const Scenario sequenceContainers{"Sequence containers cross the bridge as lists
                                               require(read<vector<int32_t>>(tupleOf({wire(3.0), wire(-1.0), wire(2.0)})) == vector<int32_t>({3, -1, 2}));
                                           });
                                           then("a typed array of another element type is refused", [&] {
-                                              requireThrows<runtime_error>([&] {
-                                                  (read<deque<int32_t>>(wire(vector<double>{1})));
-                                              });
-                                              requireThrows<runtime_error>([&] {
-                                                  (read<deque<string>>(wire(vector<double>{1})));
-                                              });
+                                              requireThrows<runtime_error>([&] { (read<deque<int32_t>>(wire(vector<double>{1}))); });
+                                              requireThrows<runtime_error>([&] { (read<deque<string>>(wire(vector<double>{1}))); });
                                           });
                                       });
                                       given("containers of booleans", [&] {
@@ -232,15 +225,9 @@ const Scenario associativeContainers{"Associative and unordered containers cross
                                              });
                                              then("a key given twice is refused by a set and kept by a multiset", [&] {
                                                  const auto twice = wire(vector<string>{"a", "a"});
-                                                 requireThrows<runtime_error>([&] {
-                                                     (read<set<string>>(twice));
-                                                 });
-                                                 requireThrows<runtime_error>([&] {
-                                                     (read<unordered_set<string>>(twice));
-                                                 });
-                                                 requireThrows<runtime_error>([&] {
-                                                     (read<set<int>>(wire(vector<int>{1, 1})));
-                                                 });
+                                                 requireThrows<runtime_error>([&] { (read<set<string>>(twice)); });
+                                                 requireThrows<runtime_error>([&] { (read<unordered_set<string>>(twice)); });
+                                                 requireThrows<runtime_error>([&] { (read<set<int>>(wire(vector<int>{1, 1}))); });
                                                  requireEqual(read<multiset<string>>(twice).size(), size_t{2});
                                              });
                                          });
@@ -281,18 +268,12 @@ const Scenario associativeContainers{"Associative and unordered containers cross
                                                      {1, "a"},
                                                      {1, "b"}
                                                  });
-                                                 requireThrows<runtime_error>([&] {
-                                                     (read<map<int, string>>(twice));
-                                                 });
-                                                 requireThrows<runtime_error>([&] {
-                                                     (read<unordered_map<int, string>>(twice));
-                                                 });
+                                                 requireThrows<runtime_error>([&] { (read<map<int, string>>(twice)); });
+                                                 requireThrows<runtime_error>([&] { (read<unordered_map<int, string>>(twice)); });
                                                  requireEqual(read<multimap<int, string>>(twice).size(), size_t{2});
                                              });
                                              then("an entry that is not a pair is refused", [&] {
-                                                 requireThrows<runtime_error>([&] {
-                                                     (read<map<string, double>>(wire(vector<string>{"ada"})));
-                                                 });
+                                                 requireThrows<runtime_error>([&] { (read<map<string, double>>(wire(vector<string>{"ada"}))); });
                                                  requireThrows<runtime_error>([&] {
                                                      (read<map<string, double>>(wire(vector<tuple<string, double, bool>>{
                                                          {"ada", 1, true}
@@ -321,117 +302,92 @@ const Scenario associativeContainers{"Associative and unordered containers cross
 #endif
                                      }};
 
-const Scenario optionalsVariants{"Optionals, variants and expected values cross the bridge", [] {
-                                     given("optionals", [&] {
-                                         then("an empty optional is the undefined code and a value is the value itself", [&] {
-                                             require(wire(optional<double>{}) == undefinedByte);
-                                             require(wire(optional<double>{2.5}) == wire(2.5));
-                                             require(wire(optional<string>{"x"}) == wire(string{"x"}));
-                                         });
-                                         then("they come back equal, nested included", [&] {
-                                             require(roundTrip(optional<double>{}) == nullopt);
-                                             require(roundTrip(optional<double>{2.5}) == 2.5);
-                                             require(roundTrip(optional<vector<string>>{
-                                                         {"a", "b"}
-                                             })
-                                                     == vector<string>({"a", "b"}));
-                                             require(roundTrip(tuple<int, optional<string>, bool>{1, nullopt, true})
-                                                     == tuple<int, optional<string>, bool>{1, nullopt, true});
-                                         });
-                                         then("a value that is not optional refuses the undefined code", [&] {
-                                             requireThrows<runtime_error>([&] {
-                                                 (read<double>(undefinedByte));
-                                             });
-                                             requireThrows<runtime_error>([&] {
-                                                 (read<string>(undefinedByte));
-                                             });
-                                             requireThrows<runtime_error>([&] {
-                                                 (read<vector<string>>(undefinedByte));
-                                             });
-                                         });
-                                     });
-                                     given("a list whose elements may be absent", [&] {
-                                         const vector<optional<double>> samples{1.5, nullopt, -3};
-                                         then("it is a list of numbers and undefined values, and comes back equal", [&] {
-                                             require(wire(samples) == listOf(3, {wire(1.5), undefinedByte, wire(-3.0)}));
-                                             require(roundTrip(samples) == samples);
-                                             require(roundTrip(vector<optional<double>>{nullopt, nullopt}) == vector<optional<double>>({nullopt, nullopt}));
-                                         });
-                                         then("the values present must still be of one type", [&] {
-                                             requireThrows<runtime_error>([&] {
-                                                 (read<vector<optional<bool>>>(listOf(3, {wire(true), undefinedByte, wire(1.0)})));
-                                             });
-                                         });
-                                     });
-                                     given("variants", [&] {
-                                         using Value = variant<monostate, double, string, vector<string>>;
-                                         then("a variant is the index of its alternative and its value", [&] {
-                                             require(wire(Value{string{"x"}}) == tupleOf({wire(2.0), wire(string{"x"})}));
-                                             require(wire(Value{}) == tupleOf({wire(0.0), undefinedByte}));
-                                         });
-                                         then("each alternative comes back", [&] {
-                                             require(roundTrip(Value{}) == Value{});
-                                             require(roundTrip(Value{4.5}) == Value{4.5});
-                                             require(roundTrip(Value{string{"x"}}) == Value{string{"x"}});
-                                             require(roundTrip(Value{vector<string>{"a"}}) == Value{vector<string>{"a"}});
-                                         });
-                                         then("an index out of range, a value of another alternative and a bare value are refused", [&] {
-                                             requireThrows<runtime_error>([&] {
-                                                 (read<Value>(tupleOf({wire(4.0), wire(1.0)})));
-                                             });
-                                             requireThrows<runtime_error>([&] {
-                                                 (read<Value>(tupleOf({wire(-1.0), wire(1.0)})));
-                                             });
-                                             // A fraction is not truncated into the alternative before it.
-                                             requireThrows<runtime_error>([&] {
-                                                 (read<Value>(tupleOf({wire(1.9), wire(1.0)})));
-                                             });
-                                             requireThrows<runtime_error>([&] {
-                                                 (read<Value>(tupleOf({wire(true), wire(1.0)})));
-                                             });
-                                             requireThrows<runtime_error>([&] {
-                                                 (read<Value>(tupleOf({wire(2.0), wire(1.0)})));
-                                             });
-                                             requireThrows<runtime_error>([&] {
-                                                 (read<Value>(wire(1.0)));
-                                             });
-                                         });
-                                         then("a list of variants holding different alternatives is not a list of one wire shape", [&] {
-                                             // Documented: the alternatives of the elements of a list must have one shape on the wire.
-                                             require(roundTrip(vector<variant<int, double>>{1, 2.5}) == vector<variant<int, double>>({1, 2.5}));
-                                             requireThrows<runtime_error>([&] {
-                                                 (roundTrip(vector<variant<int, string>>{1, string{"x"}}));
-                                             });
-                                         });
-                                     });
-                                     given("expected values", [&] {
-                                         using Result = expected<vector<int>, string>;
-                                         then("a value and an error come back, and the first field tells them apart", [&] {
-                                             require(wire(Result{unexpect, "no"}) == tupleOf({wire(false), wire(string{"no"})}));
-                                             require(roundTrip(Result{
-                                                         vector<int>{1, 2}
-                                             })
-                                                     == Result{vector<int>{1, 2}});
-                                             require(roundTrip(Result{unexpect, "no"}) == Result{unexpect, "no"});
-                                         });
-                                         then("an expected<void, E> carries no value", [&] {
-                                             require(wire(expected<void, string>{}) == tupleOf({wire(true), undefinedByte}));
-                                             require(roundTrip(expected<void, string>{}).has_value());
-                                             requireEqual(roundTrip(expected<void, string>{unexpect, "no"}).error(), string{"no"});
-                                         });
-                                         then("a first field that is not a boolean is refused", [&] {
-                                             requireThrows<runtime_error>([&] {
-                                                 static_cast<void>(read<Result>(tupleOf({wire(1.0), wire(vector<int>{1})})));
-                                             });
-                                         });
-                                     });
-                                     given("pairs", [&] {
-                                         then("a pair is a tuple of two", [&] {
-                                             require(wire(pair<string, int>{"a", 1}) == wire(tuple<string, int>{"a", 1}));
-                                             require(roundTrip(pair<string, int>{"a", 1}) == pair<string, int>{"a", 1});
-                                         });
-                                     });
-                                 }};
+const Scenario optionalsVariants{
+    "Optionals, variants and expected values cross the bridge",
+    [] {
+        given("optionals", [&] {
+            then("an empty optional is the undefined code and a value is the value itself", [&] {
+                require(wire(optional<double>{}) == undefinedByte);
+                require(wire(optional<double>{2.5}) == wire(2.5));
+                require(wire(optional<string>{"x"}) == wire(string{"x"}));
+            });
+            then("they come back equal, nested included", [&] {
+                require(roundTrip(optional<double>{}) == nullopt);
+                require(roundTrip(optional<double>{2.5}) == 2.5);
+                require(roundTrip(optional<vector<string>>{
+                            {"a", "b"}
+                })
+                        == vector<string>({"a", "b"}));
+                require(roundTrip(tuple<int, optional<string>, bool>{1, nullopt, true}) == tuple<int, optional<string>, bool>{1, nullopt, true});
+            });
+            then("a value that is not optional refuses the undefined code", [&] {
+                requireThrows<runtime_error>([&] { (read<double>(undefinedByte)); });
+                requireThrows<runtime_error>([&] { (read<string>(undefinedByte)); });
+                requireThrows<runtime_error>([&] { (read<vector<string>>(undefinedByte)); });
+            });
+        });
+        given("a list whose elements may be absent", [&] {
+            const vector<optional<double>> samples{1.5, nullopt, -3};
+            then("it is a list of numbers and undefined values, and comes back equal", [&] {
+                require(wire(samples) == listOf(3, {wire(1.5), undefinedByte, wire(-3.0)}));
+                require(roundTrip(samples) == samples);
+                require(roundTrip(vector<optional<double>>{nullopt, nullopt}) == vector<optional<double>>({nullopt, nullopt}));
+            });
+            then("the values present must still be of one type",
+                 [&] { requireThrows<runtime_error>([&] { (read<vector<optional<bool>>>(listOf(3, {wire(true), undefinedByte, wire(1.0)}))); }); });
+        });
+        given("variants", [&] {
+            using Value = variant<monostate, double, string, vector<string>>;
+            then("a variant is the index of its alternative and its value", [&] {
+                require(wire(Value{string{"x"}}) == tupleOf({wire(2.0), wire(string{"x"})}));
+                require(wire(Value{}) == tupleOf({wire(0.0), undefinedByte}));
+            });
+            then("each alternative comes back", [&] {
+                require(roundTrip(Value{}) == Value{});
+                require(roundTrip(Value{4.5}) == Value{4.5});
+                require(roundTrip(Value{string{"x"}}) == Value{string{"x"}});
+                require(roundTrip(Value{vector<string>{"a"}}) == Value{vector<string>{"a"}});
+            });
+            then("an index out of range, a value of another alternative and a bare value are refused", [&] {
+                requireThrows<runtime_error>([&] { (read<Value>(tupleOf({wire(4.0), wire(1.0)}))); });
+                requireThrows<runtime_error>([&] { (read<Value>(tupleOf({wire(-1.0), wire(1.0)}))); });
+                // A fraction is not truncated into the alternative before it.
+                requireThrows<runtime_error>([&] { (read<Value>(tupleOf({wire(1.9), wire(1.0)}))); });
+                requireThrows<runtime_error>([&] { (read<Value>(tupleOf({wire(true), wire(1.0)}))); });
+                requireThrows<runtime_error>([&] { (read<Value>(tupleOf({wire(2.0), wire(1.0)}))); });
+                requireThrows<runtime_error>([&] { (read<Value>(wire(1.0))); });
+            });
+            then("a list of variants holding different alternatives is not a list of one wire shape", [&] {
+                // Documented: the alternatives of the elements of a list must have one shape on the wire.
+                require(roundTrip(vector<variant<int, double>>{1, 2.5}) == vector<variant<int, double>>({1, 2.5}));
+                requireThrows<runtime_error>([&] { (roundTrip(vector<variant<int, string>>{1, string{"x"}})); });
+            });
+        });
+        given("expected values", [&] {
+            using Result = expected<vector<int>, string>;
+            then("a value and an error come back, and the first field tells them apart", [&] {
+                require(wire(Result{unexpect, "no"}) == tupleOf({wire(false), wire(string{"no"})}));
+                require(roundTrip(Result{
+                            vector<int>{1, 2}
+                })
+                        == Result{vector<int>{1, 2}});
+                require(roundTrip(Result{unexpect, "no"}) == Result{unexpect, "no"});
+            });
+            then("an expected<void, E> carries no value", [&] {
+                require(wire(expected<void, string>{}) == tupleOf({wire(true), undefinedByte}));
+                require(roundTrip(expected<void, string>{}).has_value());
+                requireEqual(roundTrip(expected<void, string>{unexpect, "no"}).error(), string{"no"});
+            });
+            then("a first field that is not a boolean is refused",
+                 [&] { requireThrows<runtime_error>([&] { static_cast<void>(read<Result>(tupleOf({wire(1.0), wire(vector<int>{1})}))); }); });
+        });
+        given("pairs", [&] {
+            then("a pair is a tuple of two", [&] {
+                require(wire(pair<string, int>{"a", 1}) == wire(tuple<string, int>{"a", 1}));
+                require(roundTrip(pair<string, int>{"a", 1}) == pair<string, int>{"a", 1});
+            });
+        });
+    }};
 
 const Scenario adaptorsMdspan{"Container adaptors and multidimensional views cross the bridge", [] {
                                   given("a stack and a queue", [&] {
@@ -474,9 +430,8 @@ const Scenario adaptorsMdspan{"Container adaptors and multidimensional views cro
                                   given("a std::mdspan over six numbers in two rows", [&] {
                                       const array<float, 6>                          values{1, 2, 3, 4, 5, 6};
                                       const mdspan<const float, dextents<size_t, 2>> grid{values.data(), 2, 3};
-                                      then("it is the tuple of its elements and of its extents", [&] {
-                                          require(wire(grid) == tupleOf({wire(values), wire(vector<uint32_t>{2, 3})}));
-                                      });
+                                      then("it is the tuple of its elements and of its extents",
+                                           [&] { require(wire(grid) == tupleOf({wire(values), wire(vector<uint32_t>{2, 3})})); });
                                   });
 #endif
                               }};
@@ -512,9 +467,8 @@ const Scenario nestedContainers{
             });
             then("an empty inner list agrees with any other, and inner lists must still agree with each other", [&] {
                 require(read<vector<vector<string>>>(listOf(3, {listOf(0, {}), wire(vector<string>{"a"}), listOf(0, {})})).size() == 3);
-                requireThrows<runtime_error>([&] {
-                    (read<vector<vector<tuple<bool>>>>(listOf(2, {listOf(1, {wire(tuple<bool>{true})}), listOf(1, {wire(tuple<double>{1})})})));
-                });
+                requireThrows<runtime_error>(
+                    [&] { (read<vector<vector<tuple<bool>>>>(listOf(2, {listOf(1, {wire(tuple<bool>{true})}), listOf(1, {wire(tuple<double>{1})})}))); });
                 requireThrows<runtime_error>([&] {
                     (read<vector<vector<tuple<bool>>>>(listOf(3, {listOf(0, {}), listOf(1, {wire(tuple<bool>{true})}), listOf(1, {wire(tuple<double>{1})})})));
                 });
@@ -523,12 +477,8 @@ const Scenario nestedContainers{
         given("a message that announces more than it holds", [&] {
             then("an inner list whose count exceeds the message is refused before anything is allocated for it", [&] {
                 auto inner = listOf(0xffffffffu, {wire(string{"a"})});
-                requireThrows<runtime_error>([&] {
-                    (read<vector<vector<string>>>(listOf(1, {inner})));
-                });
-                requireThrows<runtime_error>([&] {
-                    (read<map<string, vector<string>>>(listOf(1, {tupleOf({wire(string{"k"}), inner})})));
-                });
+                requireThrows<runtime_error>([&] { (read<vector<vector<string>>>(listOf(1, {inner}))); });
+                requireThrows<runtime_error>([&] { (read<map<string, vector<string>>>(listOf(1, {tupleOf({wire(string{"k"}), inner})}))); });
             });
             then("lists nested deeper than the shared limit are refused by the shape check", [&] {
                 // 40 list headers of one element each, then a string: deeper than any destination type needs to be.
@@ -539,9 +489,7 @@ const Scenario nestedContainers{
                 }
                 const auto leaf = wire(string{"x"});
                 bytes.insert(bytes.end(), leaf.begin(), leaf.end());
-                requireThrows<runtime_error>([&] {
-                    (read<vector<vector<vector<string>>>>(bytes));
-                });
+                requireThrows<runtime_error>([&] { (read<vector<vector<vector<string>>>>(bytes)); });
             });
         });
         given("a message reused for another call", [&] {

@@ -218,18 +218,11 @@ Running start(cocoa::Options options = testOptions()) {
     auto window = cocoa::Window::create(std::move(options));
     settle(*window);
     auto attached = gfx::attachDesktop(window->interfaceLoop().executor(), window, attachOptions());
-    require(pumpUntil(*window,
-                      [&] {
-                          return attached.wait_for(0s) == std::future_status::ready;
-                      }),
-            "the attachment never completed");
+    require(pumpUntil(*window, [&] { return attached.wait_for(0s) == std::future_status::ready; }), "the attachment never completed");
     auto outcome = attached.get();
     require(outcome.has_value(), "the attachment failed: " + (outcome ? std::string{} : outcome.error().message));
     auto session = std::move(*outcome);
-    require(pumpUntil(*window,
-                      [&] {
-                          return session.surface().snapshot().presentable();
-                      }),
+    require(pumpUntil(*window, [&] { return session.surface().snapshot().presentable(); }),
             "the surface never became presentable (the window may be hidden or occluded)");
     return {std::move(window), std::move(session)};
 }
@@ -241,9 +234,7 @@ nativerender::Frame frameOf(std::uint64_t sequence, int width, int height) {
 /// Submits a frame into the lease's layer and hands the lease back when the command buffer completed.
 void submitLeased(nativerender::MetalEngine& engine, std::shared_ptr<gfx::Lease> lease, std::uint64_t sequence) {
     const auto size = cocoa::msg<CGSize>(static_cast<id>(lease->native()), "drawableSize");
-    engine.submit(frameOf(sequence, static_cast<int>(size.width), static_cast<int>(size.height)), lease->native(), [lease] {
-        lease->release();
-    });
+    engine.submit(frameOf(sequence, static_cast<int>(size.width), static_cast<int>(size.height)), lease->native(), [lease] { lease->release(); });
 }
 
 /// The compute shader of the engine draws what boing::pixel(), its reference, computes: the opaque ball, and the glass one with
@@ -277,9 +268,7 @@ int gpuFrame() {
 }
 
 int conformance(bool overlay = false) {
-    const auto failures = gfx::adapterConformance([overlay](gfx::AdapterKind kind) {
-        return std::make_unique<CocoaDriver>(kind, overlay);
-    });
+    const auto failures = gfx::adapterConformance([overlay](gfx::AdapterKind kind) { return std::make_unique<CocoaDriver>(kind, overlay); });
     for (const auto& failure : failures)
         std::cerr << failure << '\n';
     return failures.empty() ? 0 : 1;
@@ -297,9 +286,7 @@ enum class During : std::uint8_t {
 /// The answer is a double: covering the window for real would put an opaque one on their screen.
 void cover(cocoa::Window& window) {
     const auto native = window.nativeWindow();
-    const auto nobody = +[](id, SEL) -> unsigned long {
-        return 0;
-    };
+    const auto nobody = +[](id, SEL) -> unsigned long { return 0; };
     class_replaceMethod(object_getClass(native), sel_registerName("occlusionState"), reinterpret_cast<IMP>(nobody), "Q@:");
     cw::Owned name(cw::string("NSWindowDidChangeOcclusionStateNotification"));
     cocoa::msg<void>(cocoa::msg(cocoa::classNamed("NSNotificationCenter"), "defaultCenter"), "postNotificationName:object:", name.value, native);
@@ -328,11 +315,7 @@ int present(nativerender::MetalEngine::Shading shading = nativerender::MetalEngi
     const auto interval = std::chrono::milliseconds(1000 / std::clamp(static_cast<int>(env.maxFramesPerSecond), 30, 240) + 1);
     if (during == During::refused) {
         run.window->resize(0, 300);
-        require(pumpUntil(*run.window,
-                          [&] {
-                              return !run.session.surface().snapshot().presentable();
-                          }),
-                "a scene of no width stayed presentable");
+        require(pumpUntil(*run.window, [&] { return !run.session.surface().snapshot().presentable(); }), "a scene of no width stayed presentable");
     }
     for (std::uint64_t sequence = 1; sequence <= 12; ++sequence) {
         if (during == During::covered && sequence == 7)
@@ -340,10 +323,7 @@ int present(nativerender::MetalEngine::Shading shading = nativerender::MetalEngi
         auto lease = run.session.surface().borrow();
         if (!lease && isCovered()) {
             run.window->ignoreOcclusion(true);
-            require(pumpUntil(*run.window,
-                              [&] {
-                                  return run.session.surface().snapshot().presentable();
-                              }),
+            require(pumpUntil(*run.window, [&] { return run.session.surface().snapshot().presentable(); }),
                     "the surface of a covered window is not presentable once its occlusion is ignored");
             lease = run.session.surface().borrow();
         }
@@ -352,23 +332,12 @@ int present(nativerender::MetalEngine::Shading shading = nativerender::MetalEngi
         submitLeased(engine, std::make_shared<gfx::Lease>(std::move(*lease)), sequence);
         run.window->pumpFor(interval);
     }
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return engine.completedFrames() == 12;
-                      }),
-            "the command buffers did not all complete: " + engine.lastFailure());
+    require(pumpUntil(*run.window, [&] { return engine.completedFrames() == 12; }), "the command buffers did not all complete: " + engine.lastFailure());
     require(engine.failedFrames() == 0, "a frame failed: " + engine.lastFailure());
     if (during == During::coveredLate)
         cover(*run.window);
-    const auto shown = [&] {
-        return during == During::coveredLate ? 0 : engine.presentedFrames();
-    };
-    pumpUntil(
-        *run.window,
-        [&] {
-            return isCovered() || shown() > 0;
-        },
-        5s);
+    const auto shown = [&] { return during == During::coveredLate ? 0 : engine.presentedFrames(); };
+    pumpUntil(*run.window, [&] { return isCovered() || shown() > 0; }, 5s);
     std::cout << engine.completedFrames() << " frames completed, " << shown() << " shown by the display\n";
     // A virtual machine's paravirtual GPU has no display that reports presentation times: frames complete, none is "shown".
     const bool virtualGpu = env.device.find("Paravirtual") != std::string::npos;
@@ -411,11 +380,7 @@ int resize() {
     auto  run  = start();
     auto  page = run.window->mountHtml("<!doctype html><body style='margin:0'><input id='box'><button id='go'>go</button></body>");
     auto& view = static_cast<cocoa::View&>(*page);
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return !view.loading();
-                      }),
-            "the page never loaded");
+    require(pumpUntil(*run.window, [&] { return !view.loading(); }), "the page never loaded");
     nativerender::MetalEngine engine;
     for (const auto [width, height] : {
              std::pair{700, 420},
@@ -442,11 +407,7 @@ int resize() {
         const auto inner = view.evaluate("String(window.innerWidth)");
         require(inner && *inner == "360", "the page is not laid out in the panel: " + inner.value_or("no answer"));
     }
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return engine.completedFrames() == 3;
-                      }),
-            "a frame after a resize did not complete");
+    require(pumpUntil(*run.window, [&] { return engine.completedFrames() == 3; }), "a frame after a resize did not complete");
     require(run.window->viewAt(100, 100) == "scene" && run.window->viewAt(static_cast<double>(run.window->paneFrames().second.origin.x + 50), 100) == "web",
             "AppKit does not give the point of each pane to its view");
     return 0;
@@ -471,20 +432,12 @@ int zeroSize() {
     const auto size = cocoa::msg<CGSize>(run.window->sceneLayer(), "drawableSize");
     require(size.width >= 1 && size.height >= 1, "the drawable was given a size of zero");
     run.window->resize(640, 400);
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return run.session.surface().snapshot().presentable();
-                      }),
-            "the surface did not present again");
+    require(pumpUntil(*run.window, [&] { return run.session.surface().snapshot().presentable(); }), "the surface did not present again");
     require(run.session.surface().snapshot().generation == generation, "the generation changed with the size");
     auto lease = run.session.surface().borrow();
     require(lease.has_value(), "no borrow after the scene came back");
     submitLeased(engine, std::make_shared<gfx::Lease>(std::move(*lease)), 1);
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return engine.completedFrames() == 1;
-                      }),
-            "no frame after the scene came back");
+    require(pumpUntil(*run.window, [&] { return engine.completedFrames() == 1; }), "no frame after the scene came back");
     return 0;
 }
 
@@ -509,18 +462,8 @@ int closeInFlight() {
     const auto idle = run.session.awaitIdle(300ms);
     require(idle.has_value() && *idle == gfx::IdleStatus::timedOut, "the session reported idle with a command in flight");
     engine.releaseFrames();
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return engine.completedFrames() == 1;
-                      }),
-            "the held command never completed");
-    require(pumpUntil(
-                *run.window,
-                [&] {
-                    return counts.released == 1;
-                },
-                5s),
-            "the layer was not released after the last command");
+    require(pumpUntil(*run.window, [&] { return engine.completedFrames() == 1; }), "the held command never completed");
+    require(pumpUntil(*run.window, [&] { return counts.released == 1; }, 5s), "the layer was not released after the last command");
     const auto done = run.session.awaitIdle(2s);
     require(done.has_value() && *done == gfx::IdleStatus::idle, "the session never became idle");
     require(counts.surfaces == 0 && counts.releasedTwice == 0 && counts.releasedAbroad == 0 && counts.views == 0, "something was left behind");
@@ -534,20 +477,12 @@ int replacedSession() {
     auto lease = run.session.surface().borrow();
     require(lease.has_value(), "no borrow");
     auto attached = gfx::attachDesktop(run.window->interfaceLoop().executor(), run.window, attachOptions());
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return attached.wait_for(0s) == std::future_status::ready;
-                      }),
-            "the second attachment never completed");
+    require(pumpUntil(*run.window, [&] { return attached.wait_for(0s) == std::future_status::ready; }), "the second attachment never completed");
     auto second = attached.get();
     require(second.has_value(), "the second attachment failed");
     require(!lease->current(), "the lease of the replaced session is still current");
     require(!run.session.surface().snapshot().presentable(), "the replaced session still has a presentable surface");
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return second->surface().snapshot().presentable();
-                      }),
-            "the second session never got a surface");
+    require(pumpUntil(*run.window, [&] { return second->surface().snapshot().presentable(); }), "the second session never got a surface");
     run.window->close();
     run.window->pump();
     require(!second->surface().snapshot().presentable(), "the surface outlived the close of the window");
@@ -568,27 +503,13 @@ int targetLost() {
     require(!held->current(), "the lease of a lost layer is still current");
     require(run.window->counters()->released == 0, "the lost layer was released under a command");
     engine.releaseFrames();
-    require(pumpUntil(
-                *run.window,
-                [&] {
-                    return run.window->counters()->released == 1;
-                },
-                5s),
-            "the lost layer was never released");
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return run.session.surface().snapshot().presentable();
-                      }),
-            "no new surface after the loss");
+    require(pumpUntil(*run.window, [&] { return run.window->counters()->released == 1; }, 5s), "the lost layer was never released");
+    require(pumpUntil(*run.window, [&] { return run.session.surface().snapshot().presentable(); }), "no new surface after the loss");
     require(run.session.surface().snapshot().generation > first, "the new surface has the generation of the lost one");
     auto again = run.session.surface().borrow();
     require(again.has_value(), "no borrow of the new surface");
     submitLeased(engine, std::make_shared<gfx::Lease>(std::move(*again)), 2);
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return engine.completedFrames() == 2;
-                      }),
-            "the new layer did not present");
+    require(pumpUntil(*run.window, [&] { return engine.completedFrames() == 2; }), "the new layer did not present");
     return 0;
 }
 
@@ -601,11 +522,7 @@ int page() {
         "<input id='box' style='position:absolute;left:10px;top:70px;width:120px'>"
         "<script>window.clicks=0;document.getElementById('go').onclick=()=>{window.clicks++};</script></body>");
     auto& view = static_cast<cocoa::View&>(*html);
-    require(pumpUntil(*run.window,
-                      [&] {
-                          return !view.loading();
-                      }),
-            "the page never loaded");
+    require(pumpUntil(*run.window, [&] { return !view.loading(); }), "the page never loaded");
     const auto [scene, panel] = run.window->paneFrames();
     // A click on the button, as AppKit delivers it to the window: the page counts it.
     auto*         nativeWindow  = run.window->nativeWindow();
@@ -654,12 +571,7 @@ int page() {
     // The page cannot leave its origin.
     const auto before = view.refused();
     static_cast<void>(view.evaluate("location.href = 'https://example.invalid/'", 2s));
-    pumpUntil(
-        *run.window,
-        [&] {
-            return view.refused() > before;
-        },
-        5s);
+    pumpUntil(*run.window, [&] { return view.refused() > before; }, 5s);
     require(view.refused() > before, "a navigation outside the application's origin was not refused");
     // A page mounted over the session's view hides it, and the window is resized meanwhile: when the page goes, the view below is
     // laid out again for the new size.
@@ -701,14 +613,8 @@ int windowControls() {
     auto&      window   = *run.window;
     auto       html     = window.mountHtml("<!doctype html><body style='margin:0;background:#e01010'></body>");
     auto&      view     = static_cast<cocoa::View&>(*html);
-    require(pumpUntil(window,
-                      [&] {
-                          return !view.loading();
-                      }),
-            "the page never loaded");
-    const auto title = [&] {
-        return std::string(cocoa::msg<const char*>(cocoa::msg(window.nativeWindow(), "title"), "UTF8String"));
-    };
+    require(pumpUntil(window, [&] { return !view.loading(); }), "the page never loaded");
+    const auto title = [&] { return std::string(cocoa::msg<const char*>(cocoa::msg(window.nativeWindow(), "title"), "UTF8String")); };
     require(title() == "caf\xC3\xA9", "the title given at the start is not that of the window: " + title());
     window.setTitle("renomm\xC3\xA9");
     require(title() == "renomm\xC3\xA9", "the title did not change: " + title());
@@ -766,9 +672,7 @@ int windowControls() {
                               }),
                     "full screen did not reach the published geometry");
             window.setFullscreen(false);  // AppKit may still be animating the entry: the request is kept until it ends
-            const bool left  = pumpUntil(window, [&] {
-                return !window.isFullscreen() && window.sceneSize() == before;
-            });
+            const bool left  = pumpUntil(window, [&] { return !window.isFullscreen() && window.sceneSize() == before; });
             const auto after = window.sceneSize();
             require(left,
                     std::format("the window did not get its size back: {}, scene {} x {}, before {} x {}",
@@ -885,9 +789,7 @@ int command() {
         mouse(6UL, 150);
         mouse(6UL, 200);
         mouse(2UL, 200);
-        if (!pumpUntil(window, [&] {
-                return std::fabs(controls.snapshot().first.camera.azimuth - (0.6 - 1.0)) < 0.05;
-            }))
+        if (!pumpUntil(window, [&] { return std::fabs(controls.snapshot().first.camera.azimuth - (0.6 - 1.0)) < 0.05; }))
             return "a drag over the scene did not orbit the camera: azimuth " + std::to_string(controls.snapshot().first.camera.azimuth);
         if (controls.snapshot().first.camera.distance != 6)
             return "a drag changed the distance, which the page holds at its own value";
@@ -897,9 +799,7 @@ int command() {
                                           "const slider = document.querySelector('#native-scene [name=azimuth]');"
                                           "slider.value = '0.25'; slider.dispatchEvent(new Event('input')); 'ok'",
                                           2s));
-        if (!pumpUntil(window, [&] {
-                return controls.snapshot().first.camera.azimuth == 0.25;
-            }))
+        if (!pumpUntil(window, [&] { return controls.snapshot().first.camera.azimuth == 0.25; }))
             return "the slider's command did not reach the engine";
         window.pumpFor(300ms);
         if (controls.snapshot().first.camera.distance != 6)
@@ -925,11 +825,7 @@ int absent() {
     require(!refusal.has_value() && refusal.error().message().find("Metal") != std::string::npos, "the refusal does not carry the diagnostic");
     window->show();
     auto attached = gfx::attachDesktop(window->interfaceLoop().executor(), window, attachOptions());
-    require(pumpUntil(*window,
-                      [&] {
-                          return attached.wait_for(0s) == std::future_status::ready;
-                      }),
-            "the attachment never answered");
+    require(pumpUntil(*window, [&] { return attached.wait_for(0s) == std::future_status::ready; }), "the attachment never answered");
     const auto outcome = attached.get();
     require(!outcome.has_value() && outcome.error().error == gfx::AttachError::capabilities, "a session attached to a window with no Metal device");
     std::cout << "unavailable: " << offer.unavailable << '\n';
@@ -997,11 +893,7 @@ int overlayRefused() {
             .proofs       = {},
             .listener     = {}
     });
-    require(pumpUntil(*window,
-                      [&] {
-                          return attached.wait_for(0s) == std::future_status::ready;
-                      }),
-            "the attachment never answered");
+    require(pumpUntil(*window, [&] { return attached.wait_for(0s) == std::future_status::ready; }), "the attachment never answered");
     require(!attached.get().has_value(), "a refused overlay attached a session");
     return 0;
 }
@@ -1060,11 +952,7 @@ int overlayDeclined() {
             .proofs       = {},
             .listener     = {}
     });
-    require(pumpUntil(*window,
-                      [&] {
-                          return attached.wait_for(0s) == std::future_status::ready;
-                      }),
-            "the attachment never answered");
+    require(pumpUntil(*window, [&] { return attached.wait_for(0s) == std::future_status::ready; }), "the attachment never answered");
     auto session = attached.get();
     require(session.has_value(), "the qualified overlay did not attach");
     require(!window->qualifyOverlay().has_value(), "the overlay was qualified under an attached session");
@@ -1105,19 +993,11 @@ HudRun hudRun(bool overlay, bool animated) {
             .proofs       = {},
             .listener     = {}
     });
-    require(pumpUntil(*window,
-                      [&] {
-                          return attached.wait_for(0s) == std::future_status::ready;
-                      }),
-            "the attachment never completed");
+    require(pumpUntil(*window, [&] { return attached.wait_for(0s) == std::future_status::ready; }), "the attachment never completed");
     auto outcome = attached.get();
     require(outcome.has_value(), "the attachment failed: " + (outcome ? std::string{} : outcome.error().message));
     auto session = std::move(*outcome);
-    require(pumpUntil(*window,
-                      [&] {
-                          return session.surface().snapshot().presentable();
-                      }),
-            "the surface never became presentable");
+    require(pumpUntil(*window, [&] { return session.surface().snapshot().presentable(); }), "the surface never became presentable");
     // The HUD: transparent, a control, a field, a scroller, and (animated) a counter that moves every frame of the page.
     std::string hud =
         "<!doctype html><html style='background:transparent'><body style='margin:0;background:transparent'>"
@@ -1132,11 +1012,7 @@ HudRun hudRun(bool overlay, bool animated) {
     hud       += "</script></body>";
     auto  html = window->mountHtml(hud);
     auto& view = static_cast<cocoa::View&>(*html);
-    require(pumpUntil(*window,
-                      [&] {
-                          return !view.loading();
-                      }),
-            "the HUD never loaded");
+    require(pumpUntil(*window, [&] { return !view.loading(); }), "the HUD never loaded");
     nativerender::MetalEngine        engine;
     nativerender::Controls           controls{nativerender::Settings{.load = 2}};
     nativerender::Presenter::Options presenting;
@@ -1161,10 +1037,8 @@ HudRun hudRun(bool overlay, bool animated) {
     auto*      nativeWindow  = window->nativeWindow();
     const auto windowNumber  = cocoa::msg<long>(nativeWindow, "windowNumber");
     const auto contentHeight = cocoa::rectOf(cocoa::msg(nativeWindow, "contentView"), "bounds").size.height;
-    const auto point         = [&](double x, double y) {
-        return CGPoint{x, contentHeight - y};
-    };
-    const auto click = [&](CGPoint at) {
+    const auto point         = [&](double x, double y) { return CGPoint{x, contentHeight - y}; };
+    const auto click         = [&](CGPoint at) {
         for (const unsigned long type : {1UL, 2UL}) {
             const auto event  = cocoa::msg(cocoa::classNamed("NSEvent"),
                                            "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:",
@@ -1296,35 +1170,20 @@ int inputRegression(bool overlay, bool regions = false, bool byHand = false) {
         qualifyControlOrSkip(*window);
     auto  html = window->mountHtml(inputregression::page(overlay));
     auto& view = static_cast<cocoa::View&>(*html);
-    require(pumpUntil(*window,
-                      [&] {
-                          return !view.loading();
-                      }),
-            "the page never loaded");
+    require(pumpUntil(*window, [&] { return !view.loading(); }), "the page never loaded");
     window->pumpFor(500ms);
 
     if (byHand) {
         inputregression::Desktop hand;
-        hand.evaluate = [&](const std::string& expression) {
-            return view.evaluate(expression);
-        };
-        hand.pump = [&](std::chrono::milliseconds time) {
-            window->pumpFor(time);
-        };
+        hand.evaluate          = [&](const std::string& expression) { return view.evaluate(expression); };
+        hand.pump              = [&](std::chrono::milliseconds time) { window->pumpFor(time); };
         auto             queue = std::make_shared<gfx::SceneInputQueue>();
         gfx::InputRouter router{queue};
         if (regions) {
             inputregression::publishHole(router, hand);
             window->routeInputs({.router = &router, .synchronize = {}});
         }
-        const int code = inputregression::byHand(
-            hand,
-            [&] {
-                return queue->drain();
-            },
-            [&] {
-                return window->closed();
-            });
+        const int code = inputregression::byHand(hand, [&] { return queue->drain(); }, [&] { return window->closed(); });
         window->routeInputs({});
         return code;
     }
@@ -1334,9 +1193,7 @@ int inputRegression(bool overlay, bool regions = false, bool byHand = false) {
     const auto windowNumber  = cocoa::msg<long>(nativeWindow, "windowNumber");
     const auto contentHeight = cocoa::rectOf(content, "bounds").size.height;
     const auto left          = overlay ? 0.0 : window->paneFrames().second.origin.x;
-    const auto point         = [=](double x, double y) {
-        return CGPoint{left + x, contentHeight - y};
-    };
+    const auto point         = [=](double x, double y) { return CGPoint{left + x, contentHeight - y}; };
     // A window that is not the key window would use the first click to become it: the event goes to the view under the point.
     const auto mouse = [&](unsigned long type, CGPoint at, id target, unsigned long flags = 0UL) {
         const auto event = cocoa::msg(cocoa::classNamed("NSEvent"),
@@ -1375,13 +1232,9 @@ int inputRegression(bool overlay, bool regions = false, bool byHand = false) {
     };
 
     inputregression::Desktop desktop;
-    desktop.evaluate = [&](const std::string& expression) {
-        return view.evaluate(expression);
-    };
-    desktop.pump = [&](std::chrono::milliseconds time) {
-        window->pumpFor(time);
-    };
-    desktop.click = [&](double x, double y) {
+    desktop.evaluate = [&](const std::string& expression) { return view.evaluate(expression); };
+    desktop.pump     = [&](std::chrono::milliseconds time) { window->pumpFor(time); };
+    desktop.click    = [&](double x, double y) {
         const auto at     = point(x, y);
         const auto target = cocoa::msg(content, "hitTest:", at);
         mouse(1UL, at, target);
@@ -1411,9 +1264,7 @@ int inputRegression(bool overlay, bool regions = false, bool byHand = false) {
         const char text[2]{letter, 0};
         key(text, 0, 0UL);
     };
-    desktop.tab = [&] {
-        key("\t", 48, 0UL);
-    };
+    desktop.tab        = [&] { key("\t", 48, 0UL); };
     desktop.arrowRight = [&] {
         key("\uF703", 124, 1UL << 23 | 1UL << 21);  // function and numeric pad, as the arrow keys say
     };
@@ -1446,19 +1297,10 @@ int inputRegression(bool overlay, bool regions = false, bool byHand = false) {
         };
         require(router.publish(published) == gfx::RegionsVerdict::accepted, "the regions of the page were refused");
         window->routeInputs({.router = &router, .synchronize = {}});
-        desktop.press = [&](double px, double py) {
-            mouse(1UL, point(px, py), cocoa::msg(content, "hitTest:", point(px, py)));
-        };
+        desktop.press = [&](double px, double py) { mouse(1UL, point(px, py), cocoa::msg(content, "hitTest:", point(px, py))); };
         // The window stops being the key window, as AppKit tells its delegate.
-        desktop.interrupt = [&] {
-            cocoa::msg<void>(cocoa::msg(nativeWindow, "delegate"), "windowDidResignKey:", static_cast<id>(nullptr));
-        };
-        failures = inputregression::runRegions(
-            desktop,
-            [&] {
-                return queue->drain();
-            },
-            "regions over the scene");
+        desktop.interrupt = [&] { cocoa::msg<void>(cocoa::msg(nativeWindow, "delegate"), "windowDidResignKey:", static_cast<id>(nullptr)); };
+        failures          = inputregression::runRegions(desktop, [&] { return queue->drain(); }, "regions over the scene");
         // The keys an event says are held come with the contact (#1169).
         static_cast<void>(queue->drain());
         const auto at     = point(100, 270);

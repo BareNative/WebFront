@@ -68,9 +68,7 @@ struct Running {
             };
             return reply;
         });
-        thread   = std::jthread([this] {
-            server.run();
-        });
+        thread   = std::jthread([this] { server.run(); });
     }
     ~Running() {
         stop();
@@ -195,12 +193,8 @@ const Scenario closingRequests{"What does not frame another request closes the c
                                        require(client.closed());
                                        return response;
                                    };
-                                   then("a client that asks for it", [&] {
-                                       require(closing(lastOn(get("/echo/a", "Connection: close\r\n"))));
-                                   });
-                                   then("HTTP/1.0", [&] {
-                                       require(closing(lastOn(get("/echo/a", "", "1.0"))));
-                                   });
+                                   then("a client that asks for it", [&] { require(closing(lastOn(get("/echo/a", "Connection: close\r\n")))); });
+                                   then("HTTP/1.0", [&] { require(closing(lastOn(get("/echo/a", "", "1.0")))); });
                                    then("an error", [&] {
                                        require(closing(lastOn(get("/missing"))));
                                        require(closing(lastOn("BROKEN\x01 / HTTP/1.1\r\n\r\n")));
@@ -295,15 +289,9 @@ const Scenario noStaleSpace{"An upgrade on a reused connection takes the space o
                                 std::promise<std::string> upgraded;
                                 auto                      path = upgraded.get_future();
                                 Persisting                server("127.0.0.1", "0");
-                                server.mount("/s/", [](std::string_view) {
-                                    return MountAnswer{};
-                                });
-                                server.onUpgrade([&upgraded](Net::Socket&&, const UpgradeSpace& space) {
-                                    upgraded.set_value(space.path);
-                                });
-                                std::jthread thread([&] {
-                                    server.run();
-                                });
+                                server.mount("/s/", [](std::string_view) { return MountAnswer{}; });
+                                server.onUpgrade([&upgraded](Net::Socket&&, const UpgradeSpace& space) { upgraded.set_value(space.path); });
+                                std::jthread thread([&] { server.run(); });
                                 struct Stop {
                                     Persisting&   server;
                                     std::jthread& thread;

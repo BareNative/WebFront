@@ -47,9 +47,7 @@ using namespace webfront::bdd;
 using namespace webfront;
 
 const Scenario publicVersion{"The public version matches the version detected by CMake", {"version"}, [] {
-                                 then("consumers and CMake observe the same version", [&] {
-                                     require(webfront::version == cmakeProjectVersion);
-                                 });
+                                 then("consumers and CMake observe the same version", [&] { require(webfront::version == cmakeProjectVersion); });
                              }};
 
 const Scenario ptyPageAuthorization{
@@ -57,9 +55,7 @@ const Scenario ptyPageAuthorization{
     [] {
         then("registration is refused by default and opt-in rejects wildcard and non-loopback binds", [] {
             WebFront app{WebFrontConfig{.port = "0"}};
-            requireThrows<std::logic_error>([&] {
-                registerPtyPage(app, {});
-            });
+            requireThrows<std::logic_error>([&] { registerPtyPage(app, {}); });
             require(!app.hasCppFunction("webfront.pty.open"));
             for (const auto* address : {"0.0.0.0", "::", "192.0.2.1", "localhost", "0:0:0:0:0:0:0:1"}) {
                 requireThrows<std::invalid_argument>([&] {
@@ -261,9 +257,8 @@ const Scenario frontendSelection{
         static_assert(frontend::FrontendType<frontend::WebKitGTKFrontend>);
         static_assert(frontend::FrontendType<frontend::WebView2Frontend>);
         static_assert(frontend::WebView2Frontend::action == frontend::Action::closeServerAfterOpen);
-        then("the default frontend is always the system browser, regardless of CEF availability", [&] {
-            require(std::is_same_v<frontend::DefaultFrontend, frontend::DefaultBrowserFrontend>);
-        });
+        then("the default frontend is always the system browser, regardless of CEF availability",
+             [&] { require(std::is_same_v<frontend::DefaultFrontend, frontend::DefaultBrowserFrontend>); });
 
         then("the convenience alias keeps the selected frontend type", [&] {
             using FrontendWF = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, OpeningFrontend>;
@@ -281,13 +276,8 @@ const Scenario selectingNative{"Selecting the native web view without support pr
     #else
     const auto diagnostic = "WebKitGTKFrontend is unavailable. Configure on Linux with -DWEBFRONT_EMBED_WEBKITGTK=ON";
     #endif
-                                   then("opening names the platform adapter's enabling option", [&] {
-                                       requireThrows(
-                                           [&] {
-                                               frontend::NativeWebViewFrontend::open("9200", "index.html");
-                                           },
-                                           equals(diagnostic));
-                                   });
+                                   then("opening names the platform adapter's enabling option",
+                                        [&] { requireThrows([&] { frontend::NativeWebViewFrontend::open("9200", "index.html"); }, equals(diagnostic)); });
                                }};
 #endif
 
@@ -296,39 +286,25 @@ const Scenario selectingFrontend{
     [] {
 #if !defined(WEBFRONT_EMBED_WKWEBVIEW) || !defined(__APPLE__)
         then("WKWebView's initialization and opening name the enabling option", [&] {
-            requireThrows(
-                [&] {
-                    frontend::WKWebViewFrontend::initialize();
-                },
-                equals("WKWebViewFrontend is unavailable. Configure on macOS with -DWEBFRONT_EMBED_WKWEBVIEW=ON"));
-            requireThrows(
-                [&] {
-                    frontend::WKWebViewFrontend::open("9200", "index.html");
-                },
-                equals("WKWebViewFrontend is unavailable. Configure on macOS with -DWEBFRONT_EMBED_WKWEBVIEW=ON"));
-            requireThrows<std::runtime_error>([&] {
-                frontend::WKWebViewFrontend::open("127.0.0.1", "9200", "index.html", ContentPolicy{});
-            });
+            requireThrows([&] { frontend::WKWebViewFrontend::initialize(); },
+                          equals("WKWebViewFrontend is unavailable. Configure on macOS with -DWEBFRONT_EMBED_WKWEBVIEW=ON"));
+            requireThrows([&] { frontend::WKWebViewFrontend::open("9200", "index.html"); },
+                          equals("WKWebViewFrontend is unavailable. Configure on macOS with -DWEBFRONT_EMBED_WKWEBVIEW=ON"));
+            requireThrows<std::runtime_error>([&] { frontend::WKWebViewFrontend::open("127.0.0.1", "9200", "index.html", ContentPolicy{}); });
         });
 #endif
 #if !defined(WEBFRONT_EMBED_WEBVIEW2) || !defined(_WIN32)
         then("opening WebView2 explains which option to enable", [&] {
             using App = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, frontend::WebView2Frontend>;
             App app("9200");
-            requireThrows(
-                [&] {
-                    app.openWindow("index.html");
-                },
-                equals("WebView2Frontend is unavailable. Configure on Windows with -DWEBFRONT_EMBED_WEBVIEW2=ON"));
+            requireThrows([&] { app.openWindow("index.html"); },
+                          equals("WebView2Frontend is unavailable. Configure on Windows with -DWEBFRONT_EMBED_WEBVIEW2=ON"));
         });
 #endif
 #ifndef WEBFRONT_EMBED_WEBKITGTK
         then("WebKitGTK's initialization names the enabling option", [&] {
-            requireThrows(
-                [&] {
-                    frontend::WebKitGTKFrontend::initialize();
-                },
-                equals("WebKitGTKFrontend is unavailable. Configure on Linux with -DWEBFRONT_EMBED_WEBKITGTK=ON"));
+            requireThrows([&] { frontend::WebKitGTKFrontend::initialize(); },
+                          equals("WebKitGTKFrontend is unavailable. Configure on Linux with -DWEBFRONT_EMBED_WEBKITGTK=ON"));
         });
 #endif
         if constexpr (!cef::webfrontEmbedCEF) {
@@ -336,18 +312,11 @@ const Scenario selectingFrontend{
                  "enable it",
                  [&] {
                      using CEFWF = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, frontend::CEFFrontend>;
-                     requireThrows<std::runtime_error>([&] {
-                         CEFWF("9200");
-                     });
-                     requireThrows(
-                         [&] {
-                             frontend::CEFFrontend::open("9200", "index.html");
-                         },
-                         equals("webfront::frontend::CEFFrontend requires CEF support, but this build was configured with "
-                                "WEBFRONT_EMBED_CEF=OFF. Reconfigure with -DWEBFRONT_EMBED_CEF=ON to use the embedded CEF frontend."));
-                     requireThrows<std::runtime_error>([&] {
-                         frontend::CEFFrontend::open("127.0.0.1", "9200", "index.html", ContentPolicy{});
-                     });
+                     requireThrows<std::runtime_error>([&] { CEFWF("9200"); });
+                     requireThrows([&] { frontend::CEFFrontend::open("9200", "index.html"); },
+                                   equals("webfront::frontend::CEFFrontend requires CEF support, but this build was configured with "
+                                          "WEBFRONT_EMBED_CEF=OFF. Reconfigure with -DWEBFRONT_EMBED_CEF=ON to use the embedded CEF frontend."));
+                     requireThrows<std::runtime_error>([&] { frontend::CEFFrontend::open("127.0.0.1", "9200", "index.html", ContentPolicy{}); });
                  });
         }
     }};
@@ -366,20 +335,14 @@ const Scenario frontendInitialized{"A frontend is initialized once per process, 
                                            using FrontendWF = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, InitializingFrontend>;
                                            FrontendWF first("8080");
                                            FrontendWF second("8081");
-                                           then("the frontend initialization runs only once", [&] {
-                                               require(InitializingFrontend::initializeCalls == 1);
-                                           });
+                                           then("the frontend initialization runs only once", [&] { require(InitializingFrontend::initializeCalls == 1); });
                                        });
                                        given("a frontend whose first initialization fails", [&] {
                                            using App      = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, RetryingFrontend>;
                                            using OtherApp = BasicWFWithFrontend<WebFrontNetworkingMock, fs::DefaultFS, RetryingFrontend>;
                                            when("construction is retried and another application type uses the frontend", [&] {
                                                then("construction propagates the error, retries once, and reuses successful initialization", [&] {
-                                                   requireThrows(
-                                                       [&] {
-                                                           App("9200");
-                                                       },
-                                                       equals("frontend initialization failed"));
+                                                   requireThrows([&] { App("9200"); }, equals("frontend initialization failed"));
                                                    require(RetryingFrontend::initializeCalls == 1);
                                                    App retry("9201");
                                                    require(RetryingFrontend::initializeCalls == 2);
@@ -529,14 +492,8 @@ const Scenario embeddedFrontendDeclared{
 #endif
         if constexpr (!embeddedFrontendAvailable) {
             then("constructing it throws std::runtime_error naming the missing engine", [&] {
-                requireThrows(
-                    [&] {
-                        EmbeddedWebFront{};
-                    },
-                    contains("no embedded web view engine"));
-                requireThrows<std::runtime_error>([&] {
-                    EmbeddedWebFront{};
-                });
+                requireThrows([&] { EmbeddedWebFront{}; }, contains("no embedded web view engine"));
+                requireThrows<std::runtime_error>([&] { EmbeddedWebFront{}; });
             });
         }
     }};
@@ -600,12 +557,9 @@ const Scenario registeredC{"Registered C++ function handlers own and invoke thei
                                    webFront.cppFunction<void>("temporary", registeredFunction);
                                    registeredFunction();
 
-                                   auto voidHandler      = detail::makeCppFunctionHandler<http::DefaultBuffersPolicy, void, int>([&decodedValue](int value) {
-                                       decodedValue = value;
-                                   });
-                                   auto returningHandler = detail::makeCppFunctionHandler<http::DefaultBuffersPolicy, int>([] {
-                                       return 42;
-                                   });
+                                   auto voidHandler = detail::makeCppFunctionHandler<http::DefaultBuffersPolicy, void, int>(
+                                       [&decodedValue](int value) { decodedValue = value; });
+                                   auto returningHandler = detail::makeCppFunctionHandler<http::DefaultBuffersPolicy, int>([] { return 42; });
 
                                    std::array<std::byte, 1 + sizeof(double)> encodedNumber{};
                                    encodedNumber.front() = static_cast<std::byte>(msg::CodedType::number);
@@ -616,9 +570,7 @@ const Scenario registeredC{"Registered C++ function handlers own and invoke thei
                                        voidHandler(encodedNumber);
                                        returningHandler(std::span<const std::byte>{});
 
-                                       then("the stored callables remain valid", [&] {
-                                           require(decodedValue == 42);
-                                       });
+                                       then("the stored callables remain valid", [&] { require(decodedValue == 42); });
                                    });
                                });
                            }};
@@ -647,9 +599,7 @@ const Scenario applicationServes{"An application that serves a document root is 
                                          FrontendWF webFront;
                                          when("it is shown", [&] {
                                              webFront.show();
-                                             then("nothing is said", [&] {
-                                                 require(captured.str().empty());
-                                             });
+                                             then("nothing is said", [&] { require(captured.str().empty()); });
                                          });
                                      });
                                      given("two applications that serve a document root", [&] {
@@ -688,9 +638,7 @@ const Scenario showOpens{"show opens the default page and returns when the windo
                                  when("show is called with a page", [&] {
                                      webFront.show("greeter.html");
 
-                                     then("that page is opened", [&] {
-                                         require(ClosingFrontend::lastFile == "greeter.html");
-                                     });
+                                     then("that page is opened", [&] { require(ClosingFrontend::lastFile == "greeter.html"); });
                                  });
                              });
                          }};
@@ -703,15 +651,11 @@ const Scenario cppFunctionDeduces{
             require(std::is_same_v<detail::callable_traits<decltype(voidLambda)>::Return, void>);
             require(std::is_same_v<detail::callable_traits<decltype(voidLambda)>::DecayedArgs, std::tuple<int>>);
 
-            auto valueLambda = [](const std::string& text) {
-                return text + "!";
-            };
+            auto valueLambda = [](const std::string& text) { return text + "!"; };
             require(std::is_same_v<detail::callable_traits<decltype(valueLambda)>::Return, std::string>);
             require(std::is_same_v<detail::callable_traits<decltype(valueLambda)>::DecayedArgs, std::tuple<std::string>>);
 
-            auto mutableLambda = [count = 0](int add) mutable {
-                return count += add;
-            };
+            auto mutableLambda = [count = 0](int add) mutable { return count += add; };
             require(std::is_same_v<detail::callable_traits<decltype(mutableLambda)>::Return, int>);
             require(std::is_same_v<detail::callable_traits<decltype(mutableLambda)>::DecayedArgs, std::tuple<int>>);
 
@@ -731,19 +675,13 @@ const Scenario deducedCppFunction{"Deduced cppFunction registration accepts comm
 
                                           when("callables are registered without explicit template arguments", [&] {
                                               int  observed   = 0;
-                                              auto voidLambda = [&observed](int value) {
-                                                  observed = value;
-                                              };
+                                              auto voidLambda = [&observed](int value) { observed = value; };
                                               webFront.cppFunction("onVoid", voidLambda);
 
-                                              auto valueLambda = [](const std::string& text) {
-                                                  return text + "!";
-                                              };
+                                              auto valueLambda = [](const std::string& text) { return text + "!"; };
                                               webFront.cppFunction("onValue", valueLambda);
 
-                                              auto mutableLambda = [count = 0](int add) mutable {
-                                                  return count += add;
-                                              };
+                                              auto mutableLambda = [count = 0](int add) mutable { return count += add; };
                                               webFront.cppFunction("onMutable", mutableLambda);
 
                                               webFront.cppFunction("onFreeFunction", &freeFunctionForDeductionTest);
@@ -766,9 +704,8 @@ const Scenario cFunction{"C++ function responders encode values and failures", [
 
                              given("a successful result", [&] {
                                  ResultLinkMock link;
-                                 auto           responder = detail::makeCppFunctionResponder<Net, Policy, std::string>([](std::span<const std::byte>) {
-                                     return std::string{"answer"};
-                                 });
+                                 auto           responder = detail::makeCppFunctionResponder<Net, Policy, std::string>(
+                                     [](std::span<const std::byte>) { return std::string{"answer"}; });
                                  responder({}, link, 42);
 
                                  auto        result  = msg::FunctionReturn<Policy>::castFromRawData(link.message);
@@ -785,9 +722,8 @@ const Scenario cFunction{"C++ function responders encode values and failures", [
 
                              given("a standard exception", [&] {
                                  ResultLinkMock link;
-                                 auto           responder = detail::makeCppFunctionResponder<Net, Policy, void>([](std::span<const std::byte>) {
-                                     throw std::runtime_error("callback failed");
-                                 });
+                                 auto           responder = detail::makeCppFunctionResponder<Net, Policy, void>(
+                                     [](std::span<const std::byte>) { throw std::runtime_error("callback failed"); });
                                  responder({}, link, 7);
 
                                  auto        result  = msg::FunctionReturn<Policy>::castFromRawData(link.message);
@@ -795,16 +731,12 @@ const Scenario cFunction{"C++ function responders encode values and failures", [
                                  std::string message;
                                  result->decodeParameter(message, payload);
 
-                                 then("its useful message is encoded", [&] {
-                                     require(message == "callback failed");
-                                 });
+                                 then("its useful message is encoded", [&] { require(message == "callback failed"); });
                              });
 
                              given("a non-standard exception", [&] {
                                  ResultLinkMock link;
-                                 auto           responder = detail::makeCppFunctionResponder<Net, Policy, void>([](std::span<const std::byte>) {
-                                     throw 42;
-                                 });
+                                 auto           responder = detail::makeCppFunctionResponder<Net, Policy, void>([](std::span<const std::byte>) { throw 42; });
                                  responder({}, link, 8);
 
                                  auto        result  = msg::FunctionReturn<Policy>::castFromRawData(link.message);
@@ -812,17 +744,13 @@ const Scenario cFunction{"C++ function responders encode values and failures", [
                                  std::string message;
                                  result->decodeParameter(message, payload);
 
-                                 then("a stable fallback message is encoded", [&] {
-                                     require(message == "Unknown C++ exception");
-                                 });
+                                 then("a stable fallback message is encoded", [&] { require(message == "Unknown C++ exception"); });
                              });
 
                              given("a fire-and-forget call", [&] {
                                  ResultLinkMock link;
-                                 bool           called    = false;
-                                 auto           responder = detail::makeCppFunctionResponder<Net, Policy, void>([&called](std::span<const std::byte>) {
-                                     called = true;
-                                 });
+                                 bool           called = false;
+                                 auto responder = detail::makeCppFunctionResponder<Net, Policy, void>([&called](std::span<const std::byte>) { called = true; });
                                  responder({}, link, 0);
 
                                  then("the callback runs without sending a result", [&] {
@@ -849,9 +777,7 @@ std::string sentString(const ResultLinkMock& link) {
 template <typename R, http::BuffersPolicyType Policy = http::DefaultBuffersPolicy>
 std::string respondWith(R value) {
     ResultLinkMock link;
-    auto           responder = detail::makeCppFunctionResponder<networking::NetworkingMock, Policy, R>([value](std::span<const std::byte>) {
-        return value;
-    });
+    auto           responder = detail::makeCppFunctionResponder<networking::NetworkingMock, Policy, R>([value](std::span<const std::byte>) { return value; });
     responder({}, link, 9);
     return sentString<Policy>(link);
 }
@@ -879,30 +805,21 @@ std::pair<std::string, std::string> sentException(std::function<void()> thrower)
 const Scenario callbackFailure{"A callback failure is sent with its code", [] {
                                    given("a callback throwing a BridgeError", [&] {
                                        then("the rejection carries its code", [&] {
-                                           require(sentException([] {
-                                                       throw BridgeError("denied", "no");
-                                                   })
+                                           require(sentException([] { throw BridgeError("denied", "no"); })
                                                    == std::pair<std::string, std::string>{"denied", "no"});
                                        });
                                    });
                                    given("a callback throwing an ordinary exception or something else", [&] {
                                        then("the code is the generic one", [&] {
-                                           require(sentException([] {
-                                                       throw std::runtime_error("plain");
-                                                   })
+                                           require(sentException([] { throw std::runtime_error("plain"); })
                                                    == std::pair<std::string, std::string>{std::string(bridge_code::generic), "plain"});
-                                           require(sentException([] {
-                                                       throw 42;
-                                                   }).first
-                                                   == bridge_code::generic);
+                                           require(sentException([] { throw 42; }).first == bridge_code::generic);
                                        });
                                    });
                                    given("a callback whose message exceeds what a small policy leaves", [&] {
                                        using SmallPolicy = http::CustomBuffersPolicy<8192, 8192, 32768, 64>;
                                        then("the rejection is still sent, with the message cut to fit", [&] {
-                                           const auto [code, message] = sentException<SmallPolicy>([] {
-                                               throw BridgeError("quota", std::string(1000, 'x'));
-                                           });
+                                           const auto [code, message] = sentException<SmallPolicy>([] { throw BridgeError("quota", std::string(1000, 'x')); });
                                            require(code == "quota");
                                            require(message == std::string(64 - 12 - 2 - 5 - 2, 'x'));
                                        });
@@ -910,9 +827,7 @@ const Scenario callbackFailure{"A callback failure is sent with its code", [] {
                                            std::string text;
                                            for (int i = 0; i < 500; ++i)
                                                text += "\xc3\xa9";
-                                           const auto message = sentException<SmallPolicy>([text] {
-                                                                    throw BridgeError("quota", text);
-                                                                }).second;
+                                           const auto message = sentException<SmallPolicy>([text] { throw BridgeError("quota", text); }).second;
                                            require(message.size() == 42);  // 43 bytes fit, the 22nd character would need the 44th
                                            require(message == text.substr(0, 42));
                                        });
@@ -938,15 +853,10 @@ const Scenario cString{"C++ string results cross the bridge up to the message si
                            const std::string overlong(1024 * 1024, 'x');
                            const std::string tooLong = "WebFront message exceeds the maximum message size of the buffers policy";
 
-                           given("a callback returning a string of more than 65535 bytes", [&] {
-                               then("it is sent whole as a longString", [&] {
-                                   require(respondWith(longText) == longText);
-                               });
-                           });
+                           given("a callback returning a string of more than 65535 bytes",
+                                 [&] { then("it is sent whole as a longString", [&] { require(respondWith(longText) == longText); }); });
                            given("a callback returning a string that does not fit the message size of the policy", [&] {
-                               then("a single well-formed exception is sent", [&] {
-                                   require(respondWith<std::string, SmallPolicy>(overlong) == tooLong);
-                               });
+                               then("a single well-formed exception is sent", [&] { require(respondWith<std::string, SmallPolicy>(overlong) == tooLong); });
                            });
                            given("a callback returning such a string inside a tuple", [&] {
                                then("the partly encoded result is replaced by a single well-formed exception", [&] {
@@ -976,14 +886,11 @@ const Scenario cCallback{"A C++ callback can receive the browser that called it"
 
                              given("a handler whose callable takes the caller before its JavaScript parameters", [&] {
                                  auto handler = detail::makeCppFunctionHandler<Policy, std::string, std::string>(
-                                     [](const CallerMock& caller, const std::string& text) {
-                                         return std::to_string(caller.id) + ":" + text;
-                                     });
+                                     [](const CallerMock& caller, const std::string& text) { return std::to_string(caller.id) + ":" + text; });
                                  const auto data = smallStringData("hi");
 
-                                 then("the caller is passed first and only the remaining parameters are decoded", [&] {
-                                     require(handler(data, CallerMock{3}) == "3:hi");
-                                 });
+                                 then("the caller is passed first and only the remaining parameters are decoded",
+                                      [&] { require(handler(data, CallerMock{3}) == "3:hi"); });
                              });
                              given("a callable taking the caller by mutable reference, adapted to its declared type", [&] {
                                  auto handler = detail::makeCppFunctionHandler<Policy, std::string, std::string>(
@@ -1001,15 +908,12 @@ const Scenario cCallback{"A C++ callback can receive the browser that called it"
                              });
                              given("a responder for such a handler", [&] {
                                  ResultLinkMock link;
-                                 auto           handler = detail::makeCppFunctionHandler<Policy, std::string>([](CallerMock caller) {
-                                     return std::to_string(caller.id);
-                                 });
-                                 auto responder         = detail::makeCppFunctionResponder<networking::NetworkingMock, Policy, std::string>(std::move(handler));
+                                 auto           handler = detail::makeCppFunctionHandler<Policy, std::string>(
+                                     [](CallerMock caller) { return std::to_string(caller.id); });
+                                 auto responder = detail::makeCppFunctionResponder<networking::NetworkingMock, Policy, std::string>(std::move(handler));
                                  responder({}, link, 5, CallerMock{11});
 
-                                 then("the caller reaches the callable and the result is returned", [&] {
-                                     require(sentString(link) == "11");
-                                 });
+                                 then("the caller reaches the callable and the result is returned", [&] { require(sentString(link) == "11"); });
                              });
                          }};
 
@@ -1027,30 +931,17 @@ const Scenario uIFirst{"A UI first parameter selects the caller form of cppFunct
                            given("an application", [&] {
                                FrontendWF webFront("9161");
                                then("the caller may be taken by value or by const reference", [&] {
-                                   requireNothrow([&] {
-                                       webFront.cppFunction("byValue", [](AppUI) { });
-                                   });
-                                   requireNothrow([&] {
-                                       webFront.cppFunction("byConstReference", [](const AppUI&) { });
-                                   });
+                                   requireNothrow([&] { webFront.cppFunction("byValue", [](AppUI) { }); });
+                                   requireNothrow([&] { webFront.cppFunction("byConstReference", [](const AppUI&) { }); });
                                });
                                then("the caller may be taken by mutable or rvalue reference", [&] {
-                                   requireNothrow([&] {
-                                       webFront.cppFunction("byReference", [](AppUI&) { });
-                                   });
-                                   requireNothrow([&] {
-                                       webFront.cppFunction("byRvalueReference", [](AppUI&&) { });
-                                   });
+                                   requireNothrow([&] { webFront.cppFunction("byReference", [](AppUI&) { }); });
+                                   requireNothrow([&] { webFront.cppFunction("byRvalueReference", [](AppUI&&) { }); });
                                });
                                then("caller callbacks register through deduction and explicit types", [&] {
-                                   requireNothrow([&] {
-                                       webFront.cppFunction("deduced", [](AppUI, std::string) { });
-                                   });
-                                   requireNothrow([&] {
-                                       webFront.template cppFunction<int, const AppUI&, double>("explicit", [](const AppUI&, double) {
-                                           return 1;
-                                       });
-                                   });
+                                   requireNothrow([&] { webFront.cppFunction("deduced", [](AppUI, std::string) { }); });
+                                   requireNothrow(
+                                       [&] { webFront.template cppFunction<int, const AppUI&, double>("explicit", [](const AppUI&, double) { return 1; }); });
                                });
                                then("browser subscriptions can be taken, and released after the application", [&] {
                                    UISubscription subscription;
@@ -1059,9 +950,7 @@ const Scenario uIFirst{"A UI first parameter selects the caller form of cppFunct
                                        subscription = scoped.subscribeUIStarted([](AppUI) { });
                                        require(subscription.active());
                                    }
-                                   requireNothrow([&] {
-                                       subscription.reset();
-                                   });
+                                   requireNothrow([&] { subscription.reset(); });
                                });
                            });
                        }};
@@ -1079,11 +968,8 @@ const Scenario basicWFSupports{"BasicWF supports default construction", [] {
                                    given("a frontend and networking mock", [&] {
                                        when("a BasicWF is default-constructed", [&] {
                                            using DefaultCtorWF = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, InitializingFrontend>;
-                                           then("construction succeeds without specifying port, root, page, frontend, or callbacks", [&] {
-                                               requireNothrow([&] {
-                                                   DefaultCtorWF{};
-                                               });
-                                           });
+                                           then("construction succeeds without specifying port, root, page, frontend, or callbacks",
+                                                [&] { requireNothrow([&] { DefaultCtorWF{}; }); });
                                        });
                                    });
                                }};
@@ -1137,15 +1023,10 @@ const Scenario webFrontPasses{
             .address       = "127.0.0.2",
             .contentPolicy = {.navigationAllowedOrigins = {"https://docs.example"}, .popups = PopupPolicy::systemBrowser, .devToolsEnabled = false}
         });
-        requireNothrow([&] {
-            app.openWindow("index.html");
-        });
-        then("the configured address reaches the preferred overload", [&] {
-            require(PolicyFrontend::receivedAddress == "127.0.0.2");
-        });
-        then("the navigation allow-list is preserved", [&] {
-            require(PolicyFrontend::received.navigationAllowedOrigins == std::vector<std::string>{"https://docs.example"});
-        });
+        requireNothrow([&] { app.openWindow("index.html"); });
+        then("the configured address reaches the preferred overload", [&] { require(PolicyFrontend::receivedAddress == "127.0.0.2"); });
+        then("the navigation allow-list is preserved",
+             [&] { require(PolicyFrontend::received.navigationAllowedOrigins == std::vector<std::string>{"https://docs.example"}); });
         then("popup and DevTools settings are preserved independently", [&] {
             require(PolicyFrontend::received.popups == PopupPolicy::systemBrowser);
             require(!PolicyFrontend::received.devToolsEnabled);
@@ -1181,9 +1062,7 @@ const Scenario sendingDOM{"Sending a DOM batch through a lost UI link throws Con
                                   msg::DomBatch batch(7);
                                   batch.add({msg::DomOp::text, 1, 0, 0, "unreachable"});
                                   then("sending fails synchronously without queuing a frame", [&] {
-                                      requireThrows<ConnectionError>([&] {
-                                          ui.sendDomBatch(batch);
-                                      });
+                                      requireThrows<ConnectionError>([&] { ui.sendDomBatch(batch); });
                                       require(ui.pendingWrites() == 0);
                                   });
                               });
@@ -1200,9 +1079,7 @@ const Scenario uIAssignable{"A UI is an assignable value identifying one browser
                                         static_assert(!std::is_copy_constructible_v<App> && !std::is_move_constructible_v<App>);
                                         static_assert(!std::is_copy_assignable_v<App> && !std::is_move_assignable_v<App>);
                                         std::vector<App::UI> clients{App::UI(app, 1, 1), App::UI(app, 2, 1), App::UI(app, 3, 1)};
-                                        std::erase_if(clients, [](const App::UI& ui) {
-                                            return ui.id() == 2;
-                                        });
+                                        std::erase_if(clients, [](const App::UI& ui) { return ui.id() == 2; });
                                         require(clients.size() == 2);
                                         check(clients[0] == App::UI(app, 1, 1));
                                         check(clients[0] != clients[1]);
@@ -1227,27 +1104,15 @@ const Scenario uIAssignable{"A UI is an assignable value identifying one browser
                                         const App::UI gone(app, 42, 1);
                                         ui = gone;
                                         check(ui == gone);
-                                        checkThrows<ConnectionError>([&] {
-                                            ui.addScript("1");
-                                        });
+                                        checkThrows<ConnectionError>([&] { ui.addScript("1"); });
                                         check(ui.pendingWrites() == 0);
-                                        checkNothrow([&] {
-                                            ui.jsFunction("console.log")("dropped");
-                                        });
+                                        checkNothrow([&] { ui.jsFunction("console.log")("dropped"); });
                                         auto result = ui.jsFunction<int>("Math.abs")(-1);
-                                        checkThrows(
-                                            [&] {
-                                                (void)result.get();
-                                            },
-                                            equals("Browser connection closed"));
-                                        checkNothrow([&] {
-                                            (void)ui.writesAtMost(0);
-                                        });
+                                        checkThrows([&] { (void)result.get(); }, equals("Browser connection closed"));
+                                        checkNothrow([&] { (void)ui.writesAtMost(0); });
                                         App::UI moved(std::move(ui));
                                         check(moved.id() == 42);
-                                        checkThrows<ConnectionError>([&] {
-                                            moved.addScript("1");
-                                        });
+                                        checkThrows<ConnectionError>([&] { moved.addScript("1"); });
                                     });
                                 });
                             }};
@@ -1270,9 +1135,7 @@ const Scenario dOMReadiness{"DOM readiness explains a missing network timer whil
                                 Socket::reset();
                                 DomNoTimerNet::accepted = false;
                                 BasicWF<DomNoTimerNet, fs::DefaultFS> app{WebFrontConfig{.port = "0"}};
-                                app.cppFunction("echo", [] {
-                                    return std::string{"bridge stays available"};
-                                });
+                                app.cppFunction("echo", [] { return std::string{"bridge stays available"}; });
                                 const std::string upgrade = "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                                                             "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
                                 Socket::receive(std::as_bytes(std::span(upgrade)));

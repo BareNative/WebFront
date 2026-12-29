@@ -35,9 +35,7 @@ const Scenario pathsBrowser{"Paths from the browser stay inside their directory"
                                             "a|b", "a\"b",        "main..html", "a/b..c/d",  string("a\0b", 3), string(4097, 'a')};
                                         for (const auto& path : paths) {
                                             auto scope = info(path);
-                                            requireThrows<invalid_argument>([&] {
-                                                fs::safeRelativePath(path);
-                                            });
+                                            requireThrows<invalid_argument>([&] { fs::safeRelativePath(path); });
                                         }
                                     });
                                 });
