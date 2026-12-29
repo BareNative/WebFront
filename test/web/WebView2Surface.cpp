@@ -1568,12 +1568,12 @@ HudRun hudRun(bool overlay, bool animated) {
     if (overlay && result.duringBlock == 0) {
         // The run fails already. An image that comes now was a slow one; none at all tells an engine that stopped (#1295).
         const auto milliseconds = [](auto time) { return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(time).count()) + " ms"; };
-        const auto accepted     = engine->presentedFrames() - queued;
+        const auto meanwhile    = engine->presentedFrames() - queued;
         const bool came         = pumpUntil(*window, [&] { return engine->completedFrames() != blocked; }, 10s);
         const auto waited       = std::chrono::steady_clock::now() - returned;
         result.stopped = "the script blocked for " + milliseconds(returned - begun) + " of the " + milliseconds(block) + " asked and answered "
                          + answer.value_or("nothing") + ", " + std::to_string(seen - finished) + " images were finished in the " + milliseconds(last - since)
-                         + " before, the last one " + milliseconds(begun - last) + " before the block, " + std::to_string(accepted)
+                         + " before, the last one " + milliseconds(begun - last) + " before the block, " + std::to_string(meanwhile)
                          + " were accepted during it, and " + (came ? "the next one was finished " : "none was finished ") + milliseconds(waited) + " after it";
     }
     if (overlay) {
