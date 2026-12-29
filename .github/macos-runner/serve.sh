@@ -4,9 +4,10 @@
 # other and keeps the Mac awake meanwhile. A job that cannot be served yet only keeps it awake on mains power.
 # Written for the bash 3.2 of macOS. Needs gh, logged in with admin rights on the repository.
 #
-# The Mac serves its owner only: the pull requests they opened, whose last push and whose every commit are theirs. Who reviews
-# or merges them does not matter. The repository is public, so no runner stays registered: one is made for one job, under a
-# label nobody can guess, and refuses on arrival any job of another run.
+# The Mac serves its owner only: the pull requests they opened, whose last push and whose every commit are theirs, then what they
+# pushed or merged into develop, while it is its last commit. Who reviews or merges a pull request does not matter. The
+# repository is public, so no runner stays registered: one is made for one job, under a label nobody can guess, and refuses on
+# arrival any job of another run.
 set -uo pipefail
 
 repo="${WEBFRONT_RUNNER_REPO:?the repository, owner/name}"
@@ -177,12 +178,13 @@ install_runner() {
     echo "$file" >"$here/runner/.archive"
 }
 
-# The two checks below answer 0 for yes, 1 for no, and 2 when GitHub did not answer: only a no is remembered.
+# The checks below answer 0 for yes, 1 for no, and 2 when GitHub did not answer: only a no is remembered.
 
 # Whether the workflow a run uses reads the variable. For a pull request it is the one of the merge with its base.
-reads_variable() {   # reads_variable <pull request>
-    local text
-    text="$(gh api "repos/$repo/contents/.github/workflows/$workflow?ref=refs/pull/$1/merge" -H "Accept: application/vnd.github.raw" 2>/dev/null)" || return 2
+reads_variable() {   # reads_variable <pull request, or develop> <commit>
+    local text ref="refs/pull/$1/merge"
+    [ "$1" != develop ] || ref="$2"
+    text="$(gh api "repos/$repo/contents/.github/workflows/$workflow?ref=$ref" -H "Accept: application/vnd.github.raw" 2>/dev/null)" || return 2
     grep -q "$variable" <<<"$text"
 }
 
@@ -198,6 +200,17 @@ is_owners() {   # is_owners <pull request> <commit>
         own="$(gh api "repos/$repo/compare/develop...$ref" --jq "([.commits[] | select(.author.login == \"$owner\")] | length) == .total_commits")" || return 2
         [ "$own" = true ] || return 1
     done
+}
+
+# Whether a commit is the last one of develop: what a push there builds is then in develop, and no newer run replaces it.
+heads_develop() {   # heads_develop <commit>
+    local head
+    head="$(gh api "repos/$repo/branches/develop" --jq .commit.sha 2>/dev/null)" || return 2
+    [ "$head" = "$1" ]
+}
+
+may_serve() {   # may_serve <pull request, or develop> <commit>
+    if [ "$1" = develop ]; then heads_develop "$2"; else is_owners "$1" "$2"; fi
 }
 
 forget() { gh api "$api/runs/$1" --jq '"\(.id)/\(.run_attempt)"' >>"$skipped"; }
@@ -368,22 +381,24 @@ choose() {   # choose <run>
 # Writes in "chosen" the run to serve, and nothing when none can be now. Answers 0 when jobs of the owner wait, 1 when none
 # do, 2 when GitHub did not answer. A run that failed is looked at for a day: GitHub may have given up while the Mac slept.
 look() {
-    local waiting=1 status run attempt pull commit
+    local waiting=1 status run attempt source commit
     : >"$here/chosen"
     for status in queued in_progress failure; do
         gh api "$api/workflows/$workflow/runs?status=$status&per_page=100" --jq ".workflow_runs[]
-            | select(.head_repository.full_name == \"$repo\" and .event == \"pull_request\" and .actor.login == \"$owner\")
+            | select(.head_repository.full_name == \"$repo\" and .actor.login == \"$owner\")
+            | (if .event == \"pull_request\" then .pull_requests[0].number elif .event == \"push\" and .head_branch == \"develop\" then \"develop\" else null end) as \$source
+            | select(\$source)
             | select(.status != \"completed\" or (now - (.run_started_at | fromdate)) < 86400)
-            | select(.pull_requests[0]) | \"\(.run_started_at) \(.id) \(.run_attempt) \(.pull_requests[0].number) \(.head_sha)\"" || return 2
+            | \"\(if \$source == \"develop\" then 0 else 1 end) \(.run_started_at) \(.id) \(.run_attempt) \(\$source) \(.head_sha)\"" || return 2
     done >"$here/runs"
-    while read -r _ run attempt pull commit; do
+    while read -r _ _ run attempt source commit; do
         grep -qx "$run/$attempt" "$skipped" 2>/dev/null && continue
         choose "$run"
         case "$choice" in
             never) echo "$run/$attempt" >>"$skipped"; continue ;;
             unknown) continue ;;
         esac
-        is_owners "$pull" "$commit" && reads_variable "$pull"
+        may_serve "$source" "$commit" && reads_variable "$source" "$commit"
         case $? in
             0) waiting=0 ;;
             1) echo "$run/$attempt" >>"$skipped"; continue ;;
@@ -392,7 +407,7 @@ look() {
         [ "$choice" = ready ] || continue
         echo "$run" >"$here/chosen"
         break
-    done < <(sort -r "$here/runs")   # the latest first: it is the one its author is working on
+    done < <(sort -r "$here/runs")   # the pull requests before develop, the latest first: it is the one its author is working on
     return $waiting
 }
 
