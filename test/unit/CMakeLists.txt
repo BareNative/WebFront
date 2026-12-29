@@ -818,13 +818,13 @@ add_test(NAME MsvcAnalysisDecision
 add_test(NAME MsvcAnalysisUnits
     COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/msvc-analysis-units
         -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckMsvcAnalysisUnits.cmake)
-add_test(NAME MobileJobsDecision
-    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/mobile-jobs-decision
-        -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckMobileJobsDecision.cmake)
+add_test(NAME PullRequestJobs
+    COMMAND ${CMAKE_COMMAND} -DROOT=${PROJECT_SOURCE_DIR} -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/pull-request-jobs
+        -P ${PROJECT_SOURCE_DIR}/test/cmake/CheckPullRequestJobs.cmake)
 
 # Checks of the repository's content: the same verdict on every system, so a pull request runs them on Linux only (#966).
 set_property(TEST RepositoryLayout RepositoryLayoutRejectsVendoredSources SourceHeaders SourceHeadersRejectsDrift
     TestPorts TestPortsRejectsDrift NewcomerDocsMatchExamples AgentGuidance ReleaseVersionConsistency ReleaseVersionRegression DeveloperPinConsistency
     DeveloperPinRegression ReleaseDeveloperWorkflow ReleaseDeveloperWorkflowRegression ChangelogFormat
-    MsvcAnalysisDecision MsvcAnalysisUnits MobileJobsDecision
+    MsvcAnalysisDecision MsvcAnalysisUnits PullRequestJobs
     APPEND PROPERTY LABELS repository)

@@ -1,6 +1,6 @@
-# Which mobile jobs a pull request into develop runs (BuildAndTest.yml, job `changes`; docs/TEST_TIERS.md):
-#   cmake -DCHANGED_FILES=<file with one path per line> [-DROOT=<checkout>] -P .github/scripts/mobile-jobs.cmake
-# Prints `ios=true|false`, `android=true|false` and `units=true|false`.
+# Which jobs a pull request into develop runs beyond the desktop ones (BuildAndTest.yml, job `changes`; docs/TEST_TIERS.md):
+#   cmake -DCHANGED_FILES=<file with one path per line> [-DROOT=<checkout>] -P .github/scripts/pull-request-jobs.cmake
+# Prints `ios=true|false`, `android=true|false`, `units=true|false`, `cef=true|false` and `sanitizers=true|false`.
 #
 # `ios` and `android` are the jobs of one system. A path counts for a system when:
 #   - it is an input of both: the build system of the mobile projects, the bridge script, the pages and the example they embed;
@@ -20,6 +20,14 @@
 # Only the direct includes of the mobile headers count for a system: followed at any depth they reach the whole library,
 # and every pull request would run the macOS jobs this rule spares.
 #
+# `cef` is the browser integration under CEF with GCC and Clang (job `web-integration`), which AGENTS.md asks of a change of
+# the bridge, of the browser lifecycle, of what the server serves to a page and of the network under it, of the Jasmine assets
+# or of the CEF frontend; the workflow itself counts, since it holds that job.
+#
+# `sanitizers` is the address, undefined-behaviour and thread sanitizers (job `sanitizers`): the bridge, the server and the
+# network under them, where lifetimes and threads meet, and what pins stdnet and stdexec. Not the Jasmine assets, the CEF
+# frontend nor the script of the page, which no sanitizer instruments.
+#
 # A path that enters no compilation (docs/, Markdown) never counts. What only a phone would show in the rest appears on the
 # push to develop, which runs every mobile job (#966).
 cmake_minimum_required(VERSION 3.20)
@@ -32,12 +40,14 @@ if(NOT ROOT)
 endif()
 
 set(DOCUMENTS "^docs/|\\.md$")
-set(BOTH "^(CMakeLists\\.txt|cmake/Frontends\\.cmake|cmake/toolchains/|js/core/|js/regions/|examples/life/|test/web/suite/|test/unit/[^/]*\\.hpp|include/webfront/Platform\\.hpp|\\.github/workflows/BuildAndTest\\.yml|\\.github/scripts/mobile-jobs\\.cmake|\\.github/actions/(remove-node|setup-cmake)/)")
+set(BOTH "^(CMakeLists\\.txt|cmake/Frontends\\.cmake|cmake/toolchains/|js/core/|js/regions/|examples/life/|test/web/suite/|test/unit/[^/]*\\.hpp|include/webfront/Platform\\.hpp|\\.github/workflows/BuildAndTest\\.yml|\\.github/scripts/pull-request-jobs\\.cmake|\\.github/actions/(remove-node|setup-cmake)/)")
 set(IOS_NAME "(^|/)ios/|Ios|UIKit|uikit|[Ss]wift|Simulator")
 set(ANDROID_NAME "[Aa]ndroid|[Gg]radle|Emulator")
 set(IOS_CODE "WEBFRONT_TARGET_(IOS|MOBILE)|TARGET_OS_(IOS|IPHONE)|UIKit|SYSTEM_NAME STREQUAL \"iOS\"")
 set(ANDROID_CODE "WEBFRONT_TARGET_(ANDROID|MOBILE)|__ANDROID__|ANDROID")
 set(DESKTOP_ENGINE "^include/webfront/frontend/(WebView2|WKWebView|WebKitGTK|CEF)")
+set(CEF "^(js/core/|include/webfront/(weblink|http|system|networking)/|include/webfront/(Bridge|BridgeHost|BridgeState|BridgeError|JsFunction|JsFunctionSender|DeferredCalls|Stream|WebFront)\\.hpp|include/webfront/frontend/(CEF|Frontend\\.hpp|EmbeddedFrontend\\.hpp)|include/webfront/testing/Jasmine|cmake/(CEF|WebFrontDependencies\\.cmake|CPM\\.cmake)|test/web/suite/|test/web/Jasmine|test/web/FrontendLifecycle\\.cpp|\\.github/workflows/BuildAndTest\\.yml|\\.github/scripts/pull-request-jobs\\.cmake)")
+set(SANITIZERS "^(include/webfront/(weblink|http|networking)/|include/webfront/(Bridge|BridgeHost|BridgeState|BridgeError|JsFunction|JsFunctionSender|DeferredCalls|Stream|WebFront)\\.hpp|cmake/(WebFrontDependencies|CPM)\\.cmake|\\.github/scripts/pull-request-jobs\\.cmake)")
 
 # The files that these files include with quotes, as paths of the repository.
 function(quoted_includes result)
@@ -90,10 +100,18 @@ set(SHARED "^(cmake/(WebFrontDependencies|CPM)\\.cmake|include/webfront/weblink/
 set(ios false)
 set(android false)
 set(units false)
+set(cef false)
+set(sanitizers false)
 file(STRINGS "${CHANGED_FILES}" paths)
 foreach(path IN LISTS paths)
     if(path MATCHES "${DOCUMENTS}")
         continue()
+    endif()
+    if(path MATCHES "${CEF}")
+        set(cef true)
+    endif()
+    if(path MATCHES "${SANITIZERS}")
+        set(sanitizers true)
     endif()
     get_filename_component(name "${path}" NAME)
     string(FIND "${mobile_project}" "${name}" compiled)
@@ -142,3 +160,5 @@ endif()
 execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "ios=${ios}")
 execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "android=${android}")
 execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "units=${units}")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "cef=${cef}")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "sanitizers=${sanitizers}")
