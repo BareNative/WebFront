@@ -6,7 +6,7 @@
 // Role: A real AppKit window with a CAMetalLayer scene and a WKWebView lends a Metal surface to the graphics contract (ADR-031, #928).
 // Thread: ui-loop | Alloc: unrestricted
 // LLM: modes conformance, present, present-covered, present-covered-late, present-refused, resize, zero-size, close-in-flight, target-lost, page, scale,
-// window-controls, command, absent; exit 77 when the machine lacks what a mode proves
+// window-controls, command, command-covered, absent; exit 77 when the machine lacks what a mode proves
 
 #include "../../examples/native-rendering/MacWindow.hpp"
 #include "../../examples/native-rendering/MetalEngine.hpp"
@@ -322,6 +322,8 @@ int present(nativerender::MetalEngine::Shading shading = nativerender::MetalEngi
             cover(*run.window);
         auto lease = run.session.surface().borrow();
         if (!lease && isCovered()) {
+            if (during == During::refused)
+                throw Skip{"the window was covered during the run, so a refusal in a window that is seen is not verified"};
             run.window->ignoreOcclusion(true);
             require(pumpUntil(*run.window, [&] { return run.session.surface().snapshot().presentable(); }),
                     "the surface of a covered window is not presentable once its occlusion is ignored");
@@ -725,9 +727,25 @@ int scale() {
 }
 
 /// The page of the example, served by a real WebFront application to the web view that the window mounted, proves it is that view
-/// and gives a command to the scene that a real Metal engine presents; a refused value rejects the page's Promise.
-int command() {
-    const auto drive = [](cocoa::Window& window, nativerender::Controls& controls) -> std::string {
+/// and gives a command to the scene that a real Metal engine presents; a refused value rejects the page's Promise. The page relays
+/// the gestures from its animation frames, which WebKit stops in a covered window: they are then said not to be verified, while a
+/// gesture lost in a window that is seen is a failure. `covering` covers the window before the first gesture.
+int command(bool covering = false) {
+    bool       notVerified = false;
+    const auto drive       = [&](cocoa::Window& window, nativerender::Controls& controls) -> std::string {
+        // Whether the gesture came through; one that did not in a covered window ends the test without failing it.
+        const auto relayed = [&](const auto& done) {
+            bool came = false, covered = false;
+            pumpUntil(window, [&] {
+                came    = done();
+                covered = covered || window.environment().occluded;
+                return came || covered;
+            });
+            notVerified = covered && !came;
+            if (notVerified)
+                std::cout << "NOT VERIFIED: the window was covered during the run, so the gestures relayed by its page are not required\n";
+            return came;
+        };
         const auto waitFor = [&](const std::string& expression, const std::string& expected) {
             return pumpUntil(
                 window,
@@ -785,12 +803,17 @@ int command() {
             cocoa::msg<void>(target, type == 1UL ? "mouseDown:" : type == 2UL ? "mouseUp:" : "mouseDragged:", event);
             window.pumpFor(100ms);
         };
+        if (covering) {
+            cover(window);
+            if (!waitFor("document.visibilityState", "hidden"))
+                return "the page of a covered window does not find itself hidden";
+        }
         mouse(1UL, 100);
         mouse(6UL, 150);
         mouse(6UL, 200);
         mouse(2UL, 200);
-        if (!pumpUntil(window, [&] { return std::fabs(controls.snapshot().first.camera.azimuth - (0.6 - 1.0)) < 0.05; }))
-            return "a drag over the scene did not orbit the camera: azimuth " + std::to_string(controls.snapshot().first.camera.azimuth);
+        if (!relayed([&] { return std::fabs(controls.snapshot().first.camera.azimuth - (0.6 - 1.0)) < 0.05; }))
+            return notVerified ? "" : "a drag over the scene did not orbit the camera: azimuth " + std::to_string(controls.snapshot().first.camera.azimuth);
         if (controls.snapshot().first.camera.distance != 6)
             return "a drag changed the distance, which the page holds at its own value";
         // A gesture interrupted before its frame is forgotten: the next command does not carry it.
@@ -799,14 +822,15 @@ int command() {
                                           "const slider = document.querySelector('#native-scene [name=azimuth]');"
                                           "slider.value = '0.25'; slider.dispatchEvent(new Event('input')); 'ok'",
                                           2s));
-        if (!pumpUntil(window, [&] { return controls.snapshot().first.camera.azimuth == 0.25; }))
-            return "the slider's command did not reach the engine";
+        if (!relayed([&] { return controls.snapshot().first.camera.azimuth == 0.25; }))
+            return notVerified ? "" : "the slider's command did not reach the engine";
         window.pumpFor(300ms);
         if (controls.snapshot().first.camera.distance != 6)
             return "an interrupted zoom was sent later: distance " + std::to_string(controls.snapshot().first.camera.distance);
         return {};
     };
     const auto outcome = nativerender::runMacWindow(0, 1, 60, drive, {}, nativerender::MetalEngine::Shading::gpu, webfront::testdriver::discreetWindows());
+    require(outcome != 0 || !covering || notVerified, "the window was covered and its gestures still counted as verified");
     return outcome;
 }
 
@@ -1394,14 +1418,16 @@ int main(int argc, char** argv) {
             return inputRegression(true, true);
         if (mode == "command")
             return command();
+        if (mode == "command-covered")
+            return command(true);
         if (mode == "absent")
             return absent();
-        std::cerr
-            << "usage: wkwebview_surface "
-               "conformance|conformance-overlay|overlay-refused|overlay-control|overlay-declined|overlay-static-hud|overlay-animated-hud|window-controls|"
-               "present|present-cpu|present-covered|present-covered-late|present-refused|resize|"
-               "zero-size|close-in-flight|target-lost|replaced-session|page|scale|command|input-regression|input-regression-overlay|input-regression-regions|"
-               "absent\n";
+        std::cerr << "usage: wkwebview_surface "
+                     "conformance|conformance-overlay|overlay-refused|overlay-control|overlay-declined|overlay-static-hud|overlay-animated-hud|window-controls|"
+                     "present|present-cpu|present-covered|present-covered-late|present-refused|resize|"
+                     "zero-size|close-in-flight|target-lost|replaced-session|page|scale|command|command-covered|input-regression|input-regression-overlay|"
+                     "input-regression-regions|"
+                     "absent\n";
         return 2;
     } catch (const Skip& skip) {
         std::cout << "Skipped: " << skip.why << '\n';
