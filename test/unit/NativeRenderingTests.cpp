@@ -563,9 +563,10 @@ std::uint32_t paceOfThePresenter() {
     return pace;
 }
 
-/// The same pace held by a bare loop with a fine timer of its own: what this machine allows at this moment.
+/// The same pace held by a bare loop: what this machine allows at this moment. It asks Windows for the fine timer itself, so that a
+/// FineTimer that no longer does is a defect of the engine, not a slow machine.
 std::uint32_t paceOfTheMachine() {
-    const FineTimer         fine;
+    require(timeBeginPeriod(1) == TIMERR_NOERROR);
     std::mutex              mutex;
     std::condition_variable never;
     std::uint64_t           frames = 0;
@@ -575,7 +576,9 @@ std::uint32_t paceOfTheMachine() {
         std::unique_lock lock{mutex};
         never.wait_until(lock, next, [] { return false; });
     }
-    return framesIn300ms(frames, std::chrono::steady_clock::now() - began);
+    const auto pace = framesIn300ms(frames, std::chrono::steady_clock::now() - began);
+    timeEndPeriod(1);
+    return pace;
 }
 
 }  // namespace
