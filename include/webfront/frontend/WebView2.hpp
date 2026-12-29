@@ -84,6 +84,7 @@ inline void check(HRESULT result, const char* operation) {
 struct ViewRefusals {
     unsigned count = 0;     ///< In a row, busy or not: a busy profile takes nothing from the tries of another failure.
     HRESULT  last  = S_OK;  ///< The engine's last answer.
+    UINT     first = 250;   ///< Milliseconds before the first new try. A test of the tries shortens it; an application never does.
 
     /// Counts `result`, and gives the milliseconds to wait before asking again; empty when the failure is to be reported.
     std::optional<UINT> retryDelay(HRESULT result) noexcept {
@@ -94,7 +95,7 @@ struct ViewRefusals {
         last = result;
         if (SUCCEEDED(result) || result == HRESULT_FROM_WIN32(ERROR_INVALID_STATE) || (result != busy && count >= retries))
             return std::nullopt;
-        return 250U << (std::min)(count++, result == busy ? 3U : retries);  // every two seconds at most while busy
+        return first << (std::min)(count++, result == busy ? 3U : retries);  // every two seconds at most while busy
     }
 };
 
@@ -329,6 +330,7 @@ public:
     Microsoft::WRL::ComPtr<ICoreWebView2Environment> environment;
     Microsoft::WRL::ComPtr<ICoreWebView2Controller>  controller;
     Microsoft::WRL::ComPtr<ICoreWebView2>            view;
+    ViewRefusals                                     refusals;  ///< The views that the engine did not create for this window.
     std::exception_ptr                               failure;
     std::wstring                                     url;
     webfront::detail::BoundContentPolicy             contentPolicy;
@@ -661,7 +663,6 @@ private:
     // The longest wait for a closing secondary window's page to end, after which it closes all the same.
     static constexpr UINT unloadMilliseconds = 1000;
     std::function<void()> requestView;  // asks again for the view, as its first request did
-    ViewRefusals          refusals;
     bool                  unloading   = false;
     UINT_PTR              unloadTimer = 0;
 

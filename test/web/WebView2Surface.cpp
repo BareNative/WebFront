@@ -72,8 +72,7 @@ bool pumpUntil(win32::Window& window, Done&& done, std::chrono::milliseconds wit
 /// Waits for the page of `view`, longer than the view gives the runtime to make its controller: on a machine that has not started WebView2
 /// yet, its processes alone take up to eight seconds, and the view says itself when they never come (#1115).
 void awaitPage(win32::Window& window, win32::detail::View& view) {
-    const bool loaded =
-        pumpUntil(window, [&] { return (view.created() && !view.loading()) || !view.failure().empty(); }, win32::detail::View::makeTimeout + 10s);
+    const bool loaded = pumpUntil(window, [&] { return (view.created() && !view.loading()) || !view.failure().empty(); }, view.makeTimeout + 10s);
     if (!view.failure().empty() && !view.created())
         webfront::testdriver::stallReport();  // a frozen browser process answers nothing, not even a refusal (#1253)
     require(view.failure().empty(), "the page never loaded: " + view.failure());
@@ -709,10 +708,13 @@ int controllerFailure() {
     const auto file = std::filesystem::temp_directory_path() / ("webfront-surface-file-" + std::to_string(GetCurrentProcessId()));
     { std::ofstream{file} << "not a folder"; }
     win32::Options options;
-    options.profileFolder    = file;
-    auto            run      = start(options);
-    auto            html     = run.window->mountHtml("<!doctype html><body>page</body>");
-    auto&           view     = static_cast<win32::detail::View&>(*html);
+    options.profileFolder = file;
+    auto  run             = start(options);
+    auto  html            = run.window->mountHtml("<!doctype html><body>page</body>");
+    auto& view            = static_cast<win32::detail::View&>(*html);
+    // The runtime makes an environment there and never answers for the controller: the view says so at the end of its wait, which
+    // need not be the 15 s an application gives a slow machine.
+    view.makeTimeout         = 3s;
     const auto      reported = pumpUntil(*run.window, [&] { return !view.failure().empty(); }, 20s);
     std::error_code ignored;
     std::filesystem::remove(file, ignored);

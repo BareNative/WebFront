@@ -1207,7 +1207,8 @@ namespace detail {
 /// @brief The WebView2 of a window: its environment and controller are created asynchronously, then it loads what it was given.
 class View final : public graphics::MountedView {
 public:
-    static constexpr std::chrono::seconds makeTimeout{15};
+    /// How long the runtime has to make the controller. A test of a view that never comes shortens it; an application never does.
+    std::chrono::seconds makeTimeout{15};
     View(Window& owner, graphics::ViewLoad plan, webfront::detail::BoundContentPolicy rules, std::string html = {})
         : window(&owner), alive(owner.alive()), state(std::make_shared<State>()) {
         state->policy   = std::move(rules);
