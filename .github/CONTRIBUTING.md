@@ -199,8 +199,8 @@ by Runner of type hosted"). A maintainer's Apple Silicon Mac can take those jobs
 ```
 
 The Mac needs `ninja` (Homebrew) and Xcode in `/Applications/Xcode.app` with an iOS simulator runtime. launchd starts
-`serve.sh` every minute; `~/.webfront-runner/serve.log` says what it did. The script is installed as a copy: run `install.sh`
-again after changing it.
+`serve.sh` every minute; `~/.webfront-runner/serve.log` says what it did, and `~/.webfront-runner/previous` holds the logs of the
+runner before the current one. The script is installed as a copy: run `install.sh` again after changing it.
 
 - When the macOS jobs of a run have waited three minutes and every other job is done, the run is cancelled, the repository
   variable `WEBFRONT_MACOS_RUNNER` names a label for that run, and the cancelled jobs are started again. `runs-on` reads the
