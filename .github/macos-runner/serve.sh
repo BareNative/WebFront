@@ -293,8 +293,9 @@ labelled() {   # labelled <run> <label> [open]
 # Jobs still to serve: those not completed and, while the run goes on, those expected that GitHub has not listed yet. One that
 # is skipped is never listed with the label: the end of the run settles it. Answers 2 when GitHub did not answer.
 remaining() {   # remaining <run> <label> <expected>
-    local open all status
-    open="$(labelled "$1" "$2" open)" && all="$(labelled "$1" "$2")" || return 2
+    local jobs open all status
+    jobs="$(macos_jobs "$1")" || return 2   # both counts from one answer: a job may appear between two
+    read -r open all <<<"$(awk -v l="$2" '$4 == l { all++; if ($2 != "completed") open++ } END { print open + 0, all + 0 }' <<<"$jobs")"
     if [ "$all" -lt "$3" ]; then
         status="$(gh api "$api/runs/$1" --jq .status)" || return 2
         [ "$status" = completed ] || open=$((open + $3 - all))
