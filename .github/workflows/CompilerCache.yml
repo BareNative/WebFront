@@ -7,15 +7,13 @@ on:
     branches: [develop]
   schedule:
     - cron: '47 3 * * *'
-  pull_request_target:
-    types: [closed]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: compiler-cache-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: compiler-cache-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
@@ -23,32 +21,30 @@ env:
   SCCACHE_GHA_ENABLED: 'true'
 
 jobs:
-  # Nothing reads the objects of a pull request once it is closed, and they push those of develop out. No code of the pull
-  # request runs here: the job checks nothing out.
-  forget-closed-pull-request:
-    if: github.event_name == 'pull_request_target'
+  # Nothing reads the objects of a pull request once it is closed, and they push those of develop out. On each push to develop, which
+  # is what a merge does, and once a day: not when a pull request closes, since GitHub refuses `pull_request_target` on a public
+  # repository unless a policy allows it, and the job that used it never ran.
+  forget-closed-pull-requests:
     permissions:
       actions: write
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
-      - name: Delete the caches of the closed pull request
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Delete the caches of the closed pull requests
         env:
           GH_TOKEN: ${{ github.token }}
-          REF: refs/pull/${{ github.event.pull_request.number }}/merge
-        run: |
-          set -euo pipefail
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100&ref=$REF" --jq '.actions_caches[].id' > caches.txt
-          echo "$(wc -l < caches.txt) caches under $REF"
-          # One that GitHub evicted meanwhile is not an error.
-          while read -r id; do gh api --silent -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" || true; done < caches.txt
+        run: .github/scripts/forget-closed-pull-requests.sh
 
   # The Windows pull requests compile without optimization (BuildAndTest.yml, desktop-native, Configure), so the push to develop,
   # which keeps /O2, leaves nothing they can reuse. This build does: same options as theirs, no tests, and no pull request waits
   # for it (#978). Once a day it also runs when the runner's image is one it has not built with: another compiler makes every
   # object of the cache useless.
   windows-pull-requests:
-    if: github.event_name != 'pull_request_target'
     runs-on: windows-2025
     timeout-minutes: 60
     steps:

@@ -361,8 +361,10 @@ Measured on 2026-12-24 with eleven pull requests open, eight of which change a c
 - **A pull request keeps writing its cache.** What it wrote is what it compiles again: with a cache it can only read, each
   push would compile the same units from nothing (2631 s at worst, above). Bounding it per pull request gains little,
   since its last run read nearly all of it.
-- **A closed pull request leaves nothing.** `CompilerCache.yml` deletes its caches when it closes: nobody can read them, and
-  they pushed the objects of `develop` out.
+- **A closed pull request leaves nothing for long.** `CompilerCache.yml` deletes its caches on each push to `develop` and once a day,
+  the largest first (`.github/scripts/forget-closed-pull-requests.sh`): nobody can read them, and they push the objects of `develop`
+  out. Until 29 December 2026 it was to do so when the pull request closed, but GitHub refused to start each of its 96 runs
+  (`pull_request_target` on a public repository): fifteen closed pull requests then held 5.5 of the 10 GiB.
 - **A run started by hand writes nothing** (`SCCACHE_GHA_RW_MODE`): the CEF and sanitizer jobs of a branch read the cache only.
 - The summary of every desktop job gives the compiler and the share of hits.
 
