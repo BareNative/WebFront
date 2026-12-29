@@ -1,14 +1,14 @@
 <div align="center">
 
-# <img src="images/webfront-icon.svg" width="24" height="24" alt=""> WebFront
+# <img src="images/webfront-icon.svg" width="24" height="24" alt=""> BareNative WebFront
 
-**La vitesse native du GPU. Une interface TypeScript moderne. Une bibliothèque C++23 header-only.**
+**L’interface graphique native qui manquait au C++. La vitesse du GPU, des interfaces modernes, une bibliothèque C++23 header-only.**
 
-Votre moteur dessine dans une fenêtre native, à sa propre cadence. Par-dessus, une interface transparente et animée en TypeScript,<br>avec React ou les paquets navigateur de votre choix. Sans dépendance ni environnement de développement à installer : WebFront n’utilise ni Node.js ni npm.
+Ce n’est pas un outil pour faire des sites web : c’est la fenêtre de votre application C++. Votre moteur y dessine à sa propre cadence, avec Vulkan ou Metal. Par-dessus la scène ou à côté, une interface animée en TypeScript, avec React ou les paquets navigateur de votre choix, affichée par le moteur web déjà présent dans votre système. Sans dépendance ni environnement de développement à installer : WebFront n’utilise ni Node.js ni npm.
 
 [English](../README.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
 
-[En images](#en-images) · [Fonctionnement](#comment-ça-marche) · [Construire avec un agent](#décrivez-linterface-votre-agent-la-construit) · [Hello World](#hello-world) · [Plateformes](#plateformes-et-déploiement) · [Site et livre](https://webfront.fr/fr/)
+[En images](#en-images) · [Performances](#rapide-mesures-à-lappui) · [Qui l’utilise](#ils-utilisent-webfront) · [Fonctionnement](#comment-ça-marche) · [Construire avec un agent](#décrivez-linterface-votre-agent-la-construit) · [Hello World](#hello-world) · [Plateformes](#plateformes-et-déploiement) · [Site et livre](https://webfront.fr/fr/)
 
 <a href="https://github.com/ambroise-leclerc/ScanForge"><img src="https://raw.githubusercontent.com/ambroise-leclerc/ScanForge/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/media/hero.webp" width="100%" alt="ScanForge, une application WebFront : une galerie de cartes flotte sur une galaxie de points, le Mont-Saint-Michel s'assemble à partir de son nuage de points, puis ses couleurs changent en une onde partie du centre"></a>
 
@@ -35,7 +35,42 @@ Votre moteur dessine dans une fenêtre native, à sa propre cadence. Par-dessus,
 </tr>
 </table>
 
-Pendant que la vue de San Francisco tourne, ScanForge dessine **25 millions de points en 9,5 ms de temps GPU par image, à 60 images par seconde**, dans une fenêtre de 1600 × 1000. C'est [sa propre mesure](https://github.com/ambroise-leclerc/ScanForge/blob/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/README.fr.md#comment-ça-marche), sous Linux avec une Radeon AI PRO R9700 et un écran virtuel à 60 Hz : 60 est donc le plafond. Les [mesures de WebFront](#rendu-gpu-natif) couvrent Windows, macOS et Linux.
+Pendant que la vue de San Francisco tourne, ScanForge dessine **25 millions de points en 9,5 ms de temps GPU par image, à 60 images par seconde**, dans une fenêtre de 1600 × 1000. C'est [sa propre mesure](https://github.com/ambroise-leclerc/ScanForge/blob/a9a24572e0d7f0bb7fb6b8b28b2f3a164f04b496/docs/README.fr.md#comment-ça-marche), sous Linux avec une Radeon AI PRO R9700 et un écran virtuel à 60 Hz : 60 est donc le plafond. Les mesures de WebFront couvrent Windows, macOS et Linux.
+
+## Rapide, mesures à l'appui
+
+Votre moteur écrit dans une surface de la fenêtre, pas dans une page web : aucune image n'est encodée, copiée dans JavaScript ni envoyée par le pont.
+
+| | Mesure | Où |
+| --- | --- | --- |
+| **120 images par seconde sur un GPU intégré** | 119,9 à 120,1 affichées, pour 0,8 ms de temps GPU chacune, avec l'interface à côté de la scène, par-dessus, ou absente | Intel Iris Plus 655, Windows 11, écran à 120 Hz |
+| **Une page occupée n'arrête pas la scène** | JavaScript bloqué pendant une seconde : 60 images sur 60 ont atteint l'affichage, 120 sur 120 à 120 Hz (sous Windows, le bureau composé) | Apple M2 à 60 Hz ; Windows 11 aux deux cadences |
+| **Le processeur reste à vous** | 1 à 3 % d'un cœur pour l'application à 60 images par seconde, 6 à 19 % à 120 | Windows 11 : RTX 4060 Ti à 60 Hz, Intel Iris Plus 655 à 120 Hz |
+| **Un appel de la page vers le C++, aller et retour** | 0,14 ms, en médiane | WebKitGTK, Ryzen 9 3900X, machine chargée |
+| **Une page embarquée s'affiche aussitôt** | environ 24 ms entre le début de sa navigation et son premier affichage, pour une page vide ; ce que la vôtre dessine s'y ajoute | WebKitGTK, même processeur, machine au repos |
+
+Ces chiffres sont ceux des machines nommées, avec la scène légère de l'[exemple](NATIVE_RENDERING_EXAMPLE.md) : une scène plus lourde coûte ce que votre moteur lui fait coûter. Les conditions, les autres systèmes et ce qui n'a pas été atteint sont dans le [rendu GPU natif](#rendu-gpu-natif), la [matrice](NATIVE_RENDERING_MATRIX.md), la [mesure du pont](BUILD_TIME_STUDY.md#a-lower-optimization-level-for-the-application-unit-1228) et l'étude du [démarrage et de la mémoire](PERFORMANCE.md), qui dit aussi ce que prend le moteur web du système : environ 195 Mio pour une fenêtre vide sous Linux.
+
+## Ils utilisent WebFront
+
+<table>
+<tr>
+<td width="50%"><a href="https://github.com/UnusMundusWave/Halo"><img src="https://raw.githubusercontent.com/UnusMundusWave/Halo/443a473090a344365953df6ff08ade560bd2deb3/docs/images/galaxy.webp" width="100%" alt="Halo : les mots d’une réponse s’allument dans une galaxie de 4 864 mots, reliés au texte par des fils"></a><br><b><a href="https://github.com/UnusMundusWave/Halo">Halo</a>.</b> Un modèle de langage de 95 milliards de paramètres, vu de l’intérieur pendant qu’il répond. Le moteur C++ et Vulkan porte les sondes ; la page dessine en direct ce qu’elles lisent.</td>
+<td width="50%"><a href="https://github.com/james-smith-not-an-ia/fractal-explorer"><img src="https://raw.githubusercontent.com/james-smith-not-an-ia/fractal-explorer/929f7c5d0fd53413231a7bba34bd112a7983d3ba/docs/images/mandelbulb.jpg" width="100%" alt="FractalExplorer : le Mandelbulb sous des panneaux translucides"></a><br><b><a href="https://github.com/james-smith-not-an-ia/fractal-explorer">FractalExplorer</a>.</b> Douze fractales en deux et trois dimensions, calculées par Vulkan pendant que vous vous déplacez, sous des panneaux de verre.</td>
+</tr>
+<tr>
+<td width="50%"><a href="https://github.com/camille-martin-paris/ImpactSim"><img src="https://raw.githubusercontent.com/camille-martin-paris/ImpactSim/8a90b05e80a681af211fa8c4f6691a72b5857a8f/docs/interface.fr.gif" width="100%" alt="ImpactSim : une berline contre un SUV, rejoué dans plusieurs vues"></a><br><b><a href="https://github.com/camille-martin-paris/ImpactSim">ImpactSim</a>.</b> Un simulateur de choc automobile pour l’enseignement : quatre solveurs, des mannequins articulés, un rendu Vulkan.</td>
+<td width="50%"><a href="https://github.com/ambroise-leclerc/VoxelKit"><img src="https://raw.githubusercontent.com/ambroise-leclerc/VoxelKit/689b22cf3cc8c9a0221ec32aa98d4d557aafba86/docs/images/vortex.jpg" width="100%" alt="VoxelKit : un volume dans l’espace et ses trois coupes liées"></a><br><b><a href="https://github.com/ambroise-leclerc/VoxelKit">VoxelKit</a>.</b> Des volumes médicaux et scientifiques au fil du temps, coupés dans toutes les directions, annotés et mesurés.</td>
+</tr>
+<tr>
+<td width="50%"><a href="https://github.com/james-smith-not-an-ia/BeamFormers"><img src="https://raw.githubusercontent.com/james-smith-not-an-ia/BeamFormers/6af5b2834dfb1522f4570e90eeb70700a539fdfc/docs/images/matrix.jpg" width="100%" alt="BeamFormers : une matrice de 144 éléments forme un volume"></a><br><b><a href="https://github.com/james-smith-not-an-ia/BeamFormers">BeamFormers</a>.</b> Comment des réseaux de transducteurs à ultrasons forment des images, simulé sur le GPU pendant que vous réglez les paramètres.</td>
+<td width="50%"><a href="https://github.com/ambroise-leclerc/SiliconForge"><img src="https://raw.githubusercontent.com/ambroise-leclerc/SiliconForge/9179e443ca332bf3fd31fd7af443ab651187da76/docs/images/counter.png" width="100%" alt="SiliconForge : un compteur sur une platine d’essai, ses signaux et les registres du processeur"></a><br><b><a href="https://github.com/ambroise-leclerc/SiliconForge">SiliconForge</a>.</b> Un émulateur de microcontrôleur : un cœur exact au cycle près, une platine d’essai, un analyseur logique et un moniteur série.</td>
+</tr>
+</table>
+
+<sub>Images issues des projets eux-mêmes, sous leurs propres licences ; chacune mène à son dépôt.</sub>
+
+Et aussi [ScanForge](https://github.com/ambroise-leclerc/ScanForge) ci-dessus, [LocalMind](https://github.com/BareNative/LocalMind) (de grands modèles de langage sur votre machine), [Partition](https://github.com/ambroise-leclerc/Partition) (apprendre le piano avec une partition qui vous suit) et [WorldBolt](https://github.com/ambroise-leclerc/WorldBolt) (un atelier de recherche sur les modèles du monde). La [liste des projets publics](WEBFRONT_USERS.md) donne le fichier de construction et la version de chacun. Le vôtre y est le bienvenu.
 
 ## Comment ça marche
 
