@@ -113,7 +113,7 @@ Modes of `ctest -R WebView2Surface`:
 | `input-regression`, `-overlay`, `-regions` | the [common input page](NATIVE_RENDERING.md#the-input-regression-page), beside the scene, over it, and routed by regions |
 | `overlay-remembered` | with a profile folder, the next window takes the proof back without a measure and attaches; another page, an opaque page, a damaged file and a forgotten proof are measured |
 | `overlay-input` | the pointer over a transparent area, a click on the control and a wheel turn reach the page; the page covers the scene; typing is reported (Windows decides the foreground), not asserted |
-| `static-hud`, `animated-hud` | the real Vulkan engine under a transparent HUD: a click reaches the control, the scene is on the screen behind the page, frames keep completing while the page's script blocks; the panel layout is the reference |
+| `static-hud`, `animated-hud` | the real Vulkan engine under a transparent HUD: a click reaches the control, the scene is on the screen behind the page, frames keep completing while the page's script blocks; `static-hud` then runs the same engine beside the page, as the reference |
 
 ## Reproducing
 
