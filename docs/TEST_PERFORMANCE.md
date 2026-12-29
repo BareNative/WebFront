@@ -217,6 +217,8 @@ took 47 s for 47 cases on Windows, 96 s for 57 on macOS and 22 s for 21 on Linux
 window the mode is about. Grouping them could not take back more than a part of that, and one process a mode keeps a start
 that fails, a watchdog and a native close apart. The same job spent 155 s in 32 `WebView2Surface` cases and 109 s in five
 `Automation*` cases: the worker time is there.
+Starting the lifecycle program and leaving it at once takes 0.09 s on a development machine, where a mode takes 1.1 s on
+average (56 s for the 49 cases): one process for several modes would save that start and nothing of the window.
 
 Coverage of the Linux job, which runs every case of a pull request (`lcov --list` of the push to `develop`): 91.6 % of 90,859
 lines before the cases above were removed or moved (run 52415703812) and 91.7 % of 90,820 after (run 52488090700);
