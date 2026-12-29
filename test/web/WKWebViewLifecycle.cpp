@@ -894,7 +894,7 @@ void discreetWindow() {
             };
             if (!unseen(live->window) || !send<BOOL>(live->window, "isVisible"))
                 wrong = "The window shows, takes the mouse or is not on screen";
-            if (send<long>(live->window, "level") < 3L)
+            if (send<long>(live->window, "level") <= 101L)  // the level of the pop-up menus, and of some full screen videos
                 wrong = "Another window can cover the window, which would stop its drawing";
             if (send<BOOL>(live->app, "isActive") || send<long>(live->app, "activationPolicy") != 2L)
                 wrong = "The application took the front or a Dock tile";
