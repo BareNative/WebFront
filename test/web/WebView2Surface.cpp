@@ -1454,9 +1454,10 @@ int overlayInput() {
 /// A real Vulkan engine under a transparent HUD: the scene is on the screen behind the page, a control of the page is usable, frames keep
 /// completing while the page's script blocks, and the same engine in the panel layout is the reference.
 struct HudRun {
-    double                    rate{0};     ///< Images finished per second, over the four or more that the run waits for.
-    std::chrono::milliseconds longest{0};  ///< The longest wait for one of them.
+    double                    rate{0};      ///< Images finished per second, over the four or more that the run waits for.
+    std::chrono::milliseconds longest{0};   ///< The longest wait for one of them.
     std::uint32_t             duringBlock{0};
+    std::string               stopped;      ///< When no image was finished during the block: how long it was, and when the next one came.
     std::string               clicks;
     std::uint32_t             scene{0};     ///< What the desktop shows at a point of the sky of the scene, whose colour never changes.
     std::uint32_t             expected{0};  ///< What the scene has there.
@@ -1557,10 +1558,24 @@ HudRun hudRun(bool overlay, bool animated) {
     result.rate      = static_cast<double>(seen - finished) / std::chrono::duration<double>(last - since).count();
     const auto block = std::max(4000ms, std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since));
     // The page's script blocks for a while: the engine keeps presenting, which a composited page does not hold up.
-    const auto blocked = engine->completedFrames();
-    static_cast<void>(
-        view.evaluate("(function(){const end=performance.now()+" + std::to_string(block.count()) + ";while(performance.now()<end){}return 1})()", block + 5s));
-    result.duringBlock = static_cast<std::uint32_t>(engine->completedFrames() - blocked);
+    const auto blocked = engine->completedFrames(), queued = engine->presentedFrames();
+    const auto begun    = std::chrono::steady_clock::now();
+    const auto answer   = view.evaluate("(function(){const end=performance.now()+" + std::to_string(block.count())
+                                            + ";while(performance.now()<end){}return 1})()",
+                                        block + 5s);
+    const auto returned = std::chrono::steady_clock::now();
+    result.duringBlock  = static_cast<std::uint32_t>(engine->completedFrames() - blocked);
+    if (overlay && result.duringBlock == 0) {
+        // The run fails already. An image that comes now was a slow one; none at all tells an engine that stopped (#1295).
+        const auto milliseconds = [](auto time) { return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(time).count()) + " ms"; };
+        const auto accepted     = engine->presentedFrames() - queued;
+        const bool came         = pumpUntil(*window, [&] { return engine->completedFrames() != blocked; }, 10s);
+        const auto waited       = std::chrono::steady_clock::now() - returned;
+        result.stopped = "the script blocked for " + milliseconds(returned - begun) + " of the " + milliseconds(block) + " asked and answered "
+                         + answer.value_or("nothing") + ", " + std::to_string(seen - finished) + " images were finished in the " + milliseconds(last - since)
+                         + " before, the last one " + milliseconds(begun - last) + " before the block, " + std::to_string(accepted)
+                         + " were accepted during it, and " + (came ? "the next one was finished " : "none was finished ") + milliseconds(waited) + " after it";
+    }
     if (overlay) {
         // The scene is on the screen, behind the page: at a point of the sky, where the ball never passes and the page has nothing.
         RECT client{};
@@ -1746,7 +1761,7 @@ int overlayHud(bool animated) {
     }
     std::cout << '\n';
     require(over.clicks == "1", "the control of the HUD was not usable over the scene: " + over.clicks);
-    require(over.duringBlock > 0, "the engine stopped presenting while the page's script blocked");
+    require(over.duringBlock > 0, "the engine stopped presenting while the page's script blocked: " + over.stopped);
     require(over.coveredBy.empty(), "the pixel of the scene cannot be read, the desktop shows there " + over.coveredBy);
     require(win32::detail::sameColour(over.scene, over.expected, 24),  // the tolerance of qualifyOverlay()
             "the scene is not on the screen behind the page: " + win32::detail::hex(over.scene) + " instead of " + win32::detail::hex(over.expected));
