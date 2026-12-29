@@ -155,10 +155,13 @@ suite, the bounded report, the diagnostics, the refusals of a native program), `
 jobs of pull requests, before `WebFrontDistribution` joined them, they took 440 s of the 1437 s of worker time, and 454 s of 1510 s in
 19 macOS jobs (medians).
 The driver and Jasmine cases joined them later: 72 s of worker time in one Windows job (run 52355848796).
+So did the sessions of an agent with the application (`AutomationMcpWindow`, `AutomationStableMcp`, `AutomationConsumerWindow`,
+`AutomationSdkWindow`): 72 s of 618 s in one Windows job (run 52406777053). `AutomationMcpWatchdog`, which blocks a renderer and
+ends a window of the system, stays on the three systems.
 
 A pull request into `develop` runs them in the Linux job, and on Windows and macOS only when it changes one of their inputs: the
 scripts and the starters (`js/`, `examples/life/`), their specs and fixtures, the C++ side of the developer environment and of the
-PTY, the build system, the lines that declare them in `test/web/CMakeLists.txt` and `test/unit/CMakeLists.txt`, or the workflow. A push to `develop`, the weekly run and the full tier run them on the three systems, so a
+PTY, the automation and MCP headers, the frontends (`include/webfront/frontend/`), the build system, the lines that declare them in `test/web/CMakeLists.txt` and `test/unit/CMakeLists.txt`, or the workflow. A push to `develop`, the weekly run and the full tier run them on the three systems, so a
 fault that only Windows shows in a journey, from a change outside these inputs, appears after the merge.
 
 Windows and macOS always keep the unit tests, the shared Jasmine suite in the native engine, the lifecycle and the surfaces of the

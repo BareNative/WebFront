@@ -171,6 +171,7 @@ No contract goes without a test: each case that left a pull request names what k
 | `WfDriverIncompatibleProtocol` | An environment of another protocol is refused with status 70 | Removed | `WfDriverIncompatibleApi` passes through the same refusal with the versions the application declares; `test/developer/specs/environment-specs.mjs` checks both messages |
 | `WfDriverInstall`, `WfDriverTestFails`, `WfDriverTestStage` | What the driver reports of `wf test`: status, report, stage at its limit | Linux only on a pull request (`one-system`) | The three systems on a push to `develop`; `WfDriverTimeout` and `WfDriverBlockedPage` still end a window everywhere |
 | `ConsumerJasmine-pending`, `-broken`, `-report-bounds`, `-async-diagnostics`, `-host-denied`, `-host-unauthorized`, `-host-timeout`, `-host-launch`, `ConsumerJasmineReportShapes` | Reports and refusals of the consumers' Jasmine runner that no engine shapes | Linux only on a pull request (`one-system`) | The three systems on a push to `develop`; `test/unit/JasmineConsumerTests.cpp` and `test/unit/HostTests.cpp` on every system |
+| `AutomationMcpWindow`, `AutomationStableMcp`, `AutomationConsumerWindow`, `AutomationSdkWindow` | The session of an agent with the application: tools, refusals, grants, preview, cleanup | Linux only on a pull request (`one-system`), unless it changes the automation, MCP or frontend headers | The three systems on a push to `develop`; `AutomationMcpWatchdog` on every system; the unit tests of `include/webfront/automation/` on every system |
 
 Two unit scenarios of `test/unit/WebFrontTests.cpp` (a failing `open()` stops the server before it propagates; `open()` runs on the
 calling thread) are removed: `test/unit/FrontendContractTests.cpp` checks both for the two actions of a frontend, with the state of
@@ -178,6 +179,12 @@ the server loop at each step.
 
 The tests keep a short lambda on one line (`AllowShortLambdasOnASingleLine: All` in `test/.clang-format` only): the C++ sources of
 `test/` went from 94,972 lines to 88,499 with no other change than their format. The library and the examples keep their style.
+
+The modes of the `*Lifecycle` programs stay one process each. In the jobs of one ordinary pull request (run 52406777053) they
+took 47 s for 47 cases on Windows, 96 s for 57 on macOS and 22 s for 21 on Linux: one to two seconds a case, most of it the
+window the mode is about. Grouping them could not take back more than a part of that, and one process a mode keeps a start
+that fails, a watchdog and a native close apart. The same job spent 155 s in 32 `WebView2Surface` cases and 109 s in five
+`Automation*` cases: the worker time is there.
 
 ## Persistent HTTP connections (#765)
 
