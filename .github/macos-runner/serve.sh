@@ -282,16 +282,16 @@ wait_runner() {   # wait_runner <run> <label>
     stop_display
 }
 
-# Jobs of the run that carry the label: all of them, or those not completed. Answers 2, and writes nothing, when GitHub did not
-# answer: that is not the same as no job.
-labelled() {   # labelled <run> <label> [open]
+# Jobs of the run that carry the label: all of them, those not completed, or those that are. Answers 2, and writes nothing, when
+# GitHub did not answer: that is not the same as no job.
+labelled() {   # labelled <run> <label> [open|done]
     local jobs
     jobs="$(macos_jobs "$1")" || return 2
-    awk -v l="$2" -v open="${3:-}" '$4 == l && (open == "" || $2 != "completed") { n++ } END { print n + 0 }' <<<"$jobs"
+    awk -v l="$2" -v which="${3:-}" '$4 == l && (which == "" || (which == "done") == ($2 == "completed")) { n++ } END { print n + 0 }' <<<"$jobs"
 }
 
 serve() {   # serve <run>
-    local run="$1" label number i left now
+    local run="$1" label number i expected left now
     label="$prefix$(uuidgen | tr '[:upper:]' '[:lower:]')"
     install_runner || return 1
     choose "$run"
@@ -322,14 +322,16 @@ serve() {   # serve <run>
         return 1
     fi
 
-    left="$restarted"
-    [ "${now:-0}" -le "$left" ] || left="$now"
+    # Counted by those that are done: one that GitHub has not listed yet is still to come.
+    expected="$restarted"
+    [ "${now:-0}" -le "$expected" ] || expected="$now"
+    left="$expected"
     number=1
     while true; do
         wait_runner "$run" "$label"
         for i in 1 2 3 4 5 6; do
             sleep 5
-            now="$(labelled "$run" "$label" open)" && [ "$now" -lt "$left" ] && break
+            now="$(labelled "$run" "$label" "done")" && now=$((expected - now)) && [ "$now" -lt "$left" ] && break
         done
         # The state stays until finish() can ask GitHub what is left, now or at the next start.
         [ -n "$now" ] || { log "run $run: the runner left and GitHub does not answer"; return 1; }
