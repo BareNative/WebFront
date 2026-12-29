@@ -230,6 +230,16 @@ of the page (`jasmineScriptBody` in `include/webfront/testing/Jasmine.hpp`), so 
 has only in a browser. Their C++ side is already at the unit level on every system: the configuration and the session in
 `test/unit/JasmineConsumerTests.cpp`, the programs a spec may run, their refusals and their limits in `test/unit/HostTests.cpp`.
 
+Two Windows cases waited the delays an application waits. `WebView2Lifecycle-refused-view-for-good` asked again for a view
+after 250 ms, then twice as long each time, 7.75 s in all: the delays are checked on the policy itself, and the window now
+starts from 10 ms (10.3 s to 3.1 s on a development machine). `WebView2Surface-controller-failure` waited the 15 s a view
+gives the runtime to make its controller; its view now gives 3 s (15.1 s to 3.4 s). Neither value changes for an application.
+
+Unstable cases: in the 1,000 runs of `BuildAndTest.yml` from 18 to 29 December 2026, 88 of which failed, no case failed in
+more than two runs, and `AutomationMcpWindow`, `AutomationConsumerWindow` and `CodeModeReplay` failed in none. The report of
+ThreadSanitizer on `A server is not destroyed before a blocked open() returns` was a release of the exception that libc++abi
+counts out of its sight, settled in #1318.
+
 ## Persistent HTTP connections (#765)
 
 Ninety 4 KiB responses of one route, fetched one after another by one `curl` 8.18.0 invocation over the loopback, median of

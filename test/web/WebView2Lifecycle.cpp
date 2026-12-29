@@ -498,6 +498,10 @@ int refusedViewForGood() {
         RefusingEnvironment::asked    = 0;
         RefusingEnvironment::refusals = 100;
         auto session                  = busy ? std::make_shared<Session>(std::chrono::milliseconds{2500}) : makeSession();
+        // The tries of a failure that is not a busy profile keep their count and their doubling, from 10 ms and not 250: the delays an
+        // application waits are the ones checked above, and waiting them here was 7.75 s of the test.
+        if (!busy)
+            session->refusals.first = 10;
         session->createWindow(false);
         session->start(L"unused-profile", RefusingEnvironment::create);
         std::string said;
