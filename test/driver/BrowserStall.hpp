@@ -23,6 +23,7 @@
     #include <algorithm>
     #include <cstdint>
     #include <filesystem>
+    #include <fstream>
     #include <memory>
     #include <string_view>
     #include <utility>
@@ -71,12 +72,76 @@ inline std::uint64_t processorMilliseconds(HANDLE process) {
     return (ticks(kernel) + ticks(user)) / 10'000;
 }
 
+/// The file beside a dump where the process that writes it keeps the step it is at, for the one that waits.
+inline std::filesystem::path stepsOf(std::filesystem::path dump) {
+    return dump += L".step";
+}
+
+/// What a dump is doing, written over the previous step as soon as it changes: a dump that is ended at its limit tells no more by itself (#1295).
+class DumpSteps {
+    HANDLE    file;
+    ULONGLONG since = GetTickCount64();
+
+public:
+    explicit DumpSteps(const std::filesystem::path& path)
+        : file(CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr)) { }
+    ~DumpSteps() {
+        if (file != INVALID_HANDLE_VALUE)
+            CloseHandle(file);
+    }
+    DumpSteps(const DumpSteps&)            = delete;
+    DumpSteps& operator=(const DumpSteps&) = delete;
+    void       at(const std::string& step) const {
+        if (file == INVALID_HANDLE_VALUE)
+            return;
+        auto text = step + ", " + std::to_string(GetTickCount64() - since) + " ms after its start";
+        text.resize(160, ' ');  // one length for all, so that a step leaves nothing of the longer one before it
+        OVERLAPPED start{};
+        DWORD      written = 0;
+        WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, &start);
+    }
+    /// The callback of DbgHelp for what it takes in turn: it changes nothing of what the dump holds.
+    static BOOL CALLBACK called(void* self, MINIDUMP_CALLBACK_INPUT* input, MINIDUMP_CALLBACK_OUTPUT*) {
+        const auto& steps = *static_cast<const DumpSteps*>(self);
+        switch (input->CallbackType) {
+            case IncludeThreadCallback:
+                steps.at("choosing thread " + std::to_string(input->IncludeThread.ThreadId));
+                break;
+            case IncludeModuleCallback:
+                steps.at("choosing the modules");
+                break;
+            case ThreadCallback:
+            case ThreadExCallback:
+                steps.at("thread " + std::to_string(input->Thread.ThreadId));
+                break;
+            case ModuleCallback: {
+                const std::wstring_view full{input->Module.FullPath ? input->Module.FullPath : L""};
+                std::string             name;
+                for (const wchar_t letter : full.substr(full.find_last_of(L'\\') + 1))
+                    name += letter < 128 ? static_cast<char>(letter) : '?';
+                steps.at("module " + name);
+                break;
+            }
+            default:
+                break;  // the others say nothing of where it is, as the question whether to cancel, asked all along
+        }
+        return TRUE;
+    }
+};
+
 /// Writes the threads of `process` to `path`, without its heap.
 inline bool dumpThreads(HANDLE process, DWORD id, const std::filesystem::path& path) {
+    DumpSteps steps{stepsOf(path)};
+    steps.at("dump file not created yet");
     const auto file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
+    if (file == INVALID_HANDLE_VALUE) {
+        steps.at("dump file refused, error " + std::to_string(GetLastError()));
         return false;
-    const auto written = MiniDumpWriteDump(process, id, file, static_cast<MINIDUMP_TYPE>(MiniDumpNormal | MiniDumpWithThreadInfo), nullptr, nullptr, nullptr);
+    }
+    steps.at("dump file created");
+    MINIDUMP_CALLBACK_INFORMATION callback{&DumpSteps::called, &steps};
+    const auto written = MiniDumpWriteDump(process, id, file, static_cast<MINIDUMP_TYPE>(MiniDumpNormal | MiniDumpWithThreadInfo), nullptr, nullptr, &callback);
+    steps.at(written ? "dump written" : "dump refused, error " + std::to_string(GetLastError()));
     CloseHandle(file);
     return written != FALSE;
 }
@@ -84,13 +149,19 @@ inline bool dumpThreads(HANDLE process, DWORD id, const std::filesystem::path& p
 /// The arguments that make a test program dump another process instead of running a test: `--dump-process <id> <path>`.
 inline constexpr std::string_view dumpArgument = "--dump-process";
 
+struct DumpResult {
+    bool        written{false};
+    std::string told;  ///< How long it took and, without a dump, the last step it reached.
+};
+
 /// Has this program started again to dump process `id`. A stalled thread may hold a lock that DbgHelp needs, so that a dump made in the stalled
 /// process could stall too: the wait is bounded, and what does not end is ended.
-inline bool dumpFromAnotherProcess(DWORD id, const std::filesystem::path& path) {
+inline DumpResult dumpFromAnotherProcess(DWORD id, const std::filesystem::path& path, std::chrono::milliseconds limit = std::chrono::seconds(4)) {
+    const auto   begun = GetTickCount64();
     std::wstring self(32768, L'\0');
     const auto   length = GetModuleFileNameW(nullptr, self.data(), static_cast<DWORD>(self.size()));
     if (length == 0 || length >= self.size())
-        return false;
+        return {false, "this program has no path"};
     self.resize(length);
     std::wstring line = L"\"" + self + L"\" " + std::wstring(dumpArgument.begin(), dumpArgument.end()) + L" " + std::to_wstring(id) + L" \"" + path.wstring()
                         + L"\"";
@@ -98,15 +169,28 @@ inline bool dumpFromAnotherProcess(DWORD id, const std::filesystem::path& path) 
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION made{};
     if (!CreateProcessW(self.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &made))
-        return false;
+        return {false, "no process to write it, error " + std::to_string(GetLastError())};
     CloseHandle(made.hThread);
-    DWORD status = EXIT_FAILURE;
-    if (WaitForSingleObject(made.hProcess, 4000) == WAIT_OBJECT_0)
+    DWORD      status = EXIT_FAILURE;
+    const bool ended  = WaitForSingleObject(made.hProcess, static_cast<DWORD>(limit.count())) == WAIT_OBJECT_0;
+    if (ended)
         GetExitCodeProcess(made.hProcess, &status);
-    else
+    DumpResult result{status == EXIT_SUCCESS, (ended ? "in " : "ended at its limit, after ") + std::to_string(GetTickCount64() - begun) + " ms"};
+    if (!result.written) {
+        std::ifstream steps{stepsOf(path)};
+        std::string   step;
+        std::getline(steps, step);
+        step.erase(step.find_last_not_of(' ') + 1);
+        result.told += step.empty() ? ", before its first step" : ", last step: " + step;
+    }
+    if (!ended) {
         TerminateProcess(made.hProcess, EXIT_FAILURE);
+        WaitForSingleObject(made.hProcess, 1000);  // it holds the file removed below until it is gone
+    }
     CloseHandle(made.hProcess);
-    return status == EXIT_SUCCESS;
+    std::error_code ignored;
+    std::filesystem::remove(stepsOf(path), ignored);
+    return result;
 }
 
 /// One line for each browser process: its parent, its threads and the processor time it takes in half a second, which tells a blocked
@@ -119,7 +203,8 @@ inline void browserReport(std::ostream& out, const std::filesystem::path& direct
     const auto dump = [&](DWORD id, std::string_view role) {
         const auto path = directory / ("stall-" + std::to_string(self) + "-" + std::string(role) + "-" + std::to_string(id) + ".dmp");
         const auto name = path.u8string();  // string() throws for what the code page does not have
-        return dumpFromAnotherProcess(id, path) ? "dumped to " + std::string(name.begin(), name.end()) : std::string("not dumped");
+        const auto made = dumpFromAnotherProcess(id, path);
+        return (made.written ? "dumped to " + std::string(name.begin(), name.end()) + " " : std::string("not dumped, ")) + made.told;
     };
     out << "this process " << self << ": " << std::flush << dump(self, "test") << std::endl;
     struct Close {

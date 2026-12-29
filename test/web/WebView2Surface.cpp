@@ -296,6 +296,7 @@ int frozenBrowser() {
     const auto      dump = directory / ("stall-" + std::to_string(GetCurrentProcessId()) + "-browser-" + std::to_string(id) + ".dmp");
     std::error_code missing;
     require(std::filesystem::file_size(dump, missing) > 0 && !missing, "the browser was not dumped: " + report);
+    require(report.substr(line, report.find('\n', line) - line).contains(".dmp in "), "the report does not say how long the dump took: " + report);
     return 0;
 }
 
