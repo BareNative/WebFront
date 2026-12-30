@@ -84,6 +84,7 @@ function(webfront_add_webview2_tests)
     # The surface of the native rendering contract (ADR-031): a real Win32 window with a scene HWND and a WebView2 lends a window
     # surface to an engine. The modes that present need Vulkan headers (and a device at run time: exit 77 without one).
     if(WEBFRONT_ENABLE_NATIVE_RENDERING)
+        get_property(_cases_before_scenes DIRECTORY PROPERTY TESTS)
         include(WebFrontVulkanHeaders)
         webfront_vulkan_headers(_webview2_vulkan_include)
         add_executable(webview2_surface "${webtest_source_dir}/WebView2Surface.cpp")
@@ -143,6 +144,17 @@ function(webfront_add_webview2_tests)
             add_test(NAME SceneWindow-${mode} COMMAND scene_window ${mode})
             webfront_set_browser_test_properties("SceneWindow-${mode}" "${webtest_source_dir}" 90)
             set_property(TEST "SceneWindow-${mode}" APPEND PROPERTY SKIP_RETURN_CODE 77)
+        endforeach()
+        # A Windows pull request builds and runs the cases of this block in a job of their own (#966, docs/TEST_TIERS.md), and
+        # configures the job of the other cases of test/web without WEBFRONT_ENABLE_NATIVE_RENDERING. They need no fixture.
+        get_property(_scene_cases DIRECTORY PROPERTY TESTS)
+        list(REMOVE_ITEM _scene_cases ${_cases_before_scenes})
+        set_property(TEST ${_scene_cases} APPEND PROPERTY LABELS scene-programs)
+        add_custom_target(scene_programs)
+        foreach(_program webview2_surface scene_window vulkan_presenter native_scene_stage)
+            if(TARGET ${_program})
+                add_dependencies(scene_programs ${_program})
+            endif()
         endforeach()
     endif()
     # Short direct-channel correctness checks; no measurement batches or reports.
