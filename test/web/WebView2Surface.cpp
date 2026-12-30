@@ -839,9 +839,10 @@ int present(nativerender::VulkanEngine::Shading shading = nativerender::VulkanEn
     return 0;
 }
 
-/// The GPU times every frame, and a duplication of the desktop reads in them which frame it shows: most of the frames are seen,
-/// after their submission and in their order, also once the window moved in the middle. Skipped where no window can be seen or the desktop cannot be
-/// duplicated.
+/// The GPU times every frame, and a duplication of the desktop reads in them which frame it shows: every frame is seen,
+/// after its submission and in their order, also once the window moved in the middle. Each frame stays on the desktop until the capture
+/// read it: the capture gives the latest image only, and on a loaded machine without a GPU one read lasts longer than several
+/// frames (#1295). Skipped where no window can be seen or the desktop cannot be duplicated.
 int displayTimes() {
     needBackend();
     std::mutex                            mutex;
@@ -863,7 +864,12 @@ int displayTimes() {
                                              shown.try_emplace(sequence, at);
                                          }};
     run.window->pumpFor(200ms);
-    bool moved = false;
+    const auto seen = [&](std::uint64_t sequence) {
+        const std::scoped_lock lock{mutex};
+        return shown.contains(sequence);
+    };
+    bool          moved = false;
+    std::uint64_t sent  = 0;
     for (std::uint64_t sequence = 1; sequence <= 30; ++sequence) {
         auto lease = run.session.surface().borrow();
         require(lease.has_value(), "no borrow of a presentable surface");
@@ -872,7 +878,10 @@ int displayTimes() {
             submitted[sequence] = nativerender::winstage::steadyNanoseconds();
         }
         submitLeased(*engine, *run.window, std::make_shared<gfx::Lease>(std::move(*lease)), sequence);
-        run.window->pumpFor(33ms);
+        sent = sequence;
+        // A frame that is not seen ends the run: the reason is looked for below.
+        if (!pumpUntil(*run.window, [&] { return seen(sequence) || !capture.report().unavailable.empty(); }) || !seen(sequence))
+            break;
         if (sequence == 15) {
             RECT frame{};
             GetWindowRect(run.window->nativeWindow(), &frame);
@@ -883,13 +892,12 @@ int displayTimes() {
             moved = after.left != frame.left || after.top != frame.top;
         }
     }
-    require(pumpUntil(*run.window, [&] { return engine->completedFrames() == 30; }), "the frames did not all complete: " + engine->lastFailure());
-    run.window->pumpFor(300ms);
+    require(pumpUntil(*run.window, [&] { return engine->completedFrames() == sent; }), "the frames did not all complete: " + engine->lastFailure());
     const auto unseen = nativerender::winstage::whyUnseen(run.window->nativeWindow(), run.window->sceneWindow());
     capture.stop();
     require(engine->failedFrames() == 0, "a frame failed: " + engine->lastFailure());
     const std::scoped_lock lock{mutex};
-    require(gpu.size() == 30, "the GPU did not time every frame");
+    require(gpu.size() == sent, "the GPU did not time every frame");
     for (const auto& [sequence, seconds] : gpu)
         require(seconds > 0 && seconds < 1, "the GPU time of frame " + std::to_string(sequence) + " is not one of a frame: " + std::to_string(seconds) + " s");
     if (!unseen.empty())
@@ -897,11 +905,8 @@ int displayTimes() {
     if (const auto why = capture.report().unavailable; !why.empty())
         throw Skip{why};
     std::cout << shown.size() << " of 30 frames were seen on the desktop, " << capture.report().missedUpdates << " updates missed\n";
-    require(shown.size() >= 20, "too few of the frames were seen on the desktop");
-    if (moved) {
-        require(capture.report().moves >= 1, "the capture did not notice that the window moved");
-        require(std::distance(shown.upper_bound(15), shown.end()) >= 8, "too few of the frames were seen where the window went");
-    }
+    require(shown.size() == 30, "frame " + std::to_string(sent) + " was not seen on the desktop, although no other frame followed it");
+    require(!moved || capture.report().moves >= 1, "the capture did not notice that the window moved");
     std::int64_t previous = 0;
     for (const auto& [sequence, at] : shown) {
         require(submitted.contains(sequence), "the capture read a frame that was never submitted");
