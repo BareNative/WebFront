@@ -3,7 +3,8 @@
   "default": 45,
   "worker": {
     "Linux": 3800,
-    "Windows": 2700,
+    "Windows-unit": 900,
+    "Windows-web": 1800,
     "macOS": 3400
   },
   "cases": [

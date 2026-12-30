@@ -121,6 +121,7 @@ jobs:
       units: ${{ steps.mobile.outputs.units }}
       cef: ${{ steps.mobile.outputs.cef }}
       sanitizers: ${{ steps.mobile.outputs.sanitizers }}
+      analysis: ${{ steps.mobile.outputs.analysis }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -133,8 +134,11 @@ jobs:
           if [ "$FULL_TIER" != true ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
             cmake -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -P .github/scripts/pull-request-jobs.cmake | tee -a "$GITHUB_OUTPUT"
+            analysis=$(cmake -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -P .github/scripts/msvc-analysis.cmake)
+            echo "analysis=$analysis" | tee -a "$GITHUB_OUTPUT"
           else
-            printf 'ios=true\nandroid=true\nunits=true\ncef=true\nsanitizers=true\n' | tee -a "$GITHUB_OUTPUT"
+            # A push does not analyze, and the full tier compiles with /analyze.
+            printf 'ios=true\nandroid=true\nunits=true\ncef=true\nsanitizers=true\nanalysis=false\n' | tee -a "$GITHUB_OUTPUT"
           fi
 
   # The Linux toolchain image is tagged with the hash of its Dockerfile and built only when that tag is missing from ghcr.io,
@@ -193,6 +197,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Only the Linux job runs in the prebuilt toolchain image; an empty value means no container.
     container: ${{ matrix.use_image && fromJSON(format('{{"image":"{0}","credentials":{{"username":"{1}","password":"{2}"}},"options":"--shm-size=1g"}}', needs.linux-image.outputs.image, github.actor, github.token)) || '' }}
+    env:
+      WEBFRONT_PART: all
     steps: &desktop-steps
       - uses: actions/checkout@v7
         with:
@@ -244,26 +250,26 @@ jobs:
           fi
           echo "Developer journeys: $journeys"
           echo "WEBFRONT_JOURNEYS=$journeys" >> "$GITHUB_ENV"
+      # A pull request that changes only documents (docs/, the Markdown of the root and of .github/) compiles nothing new. Windows
+      # and macOS build and run the fast tier, and leave the rest to Linux, which alone runs the checks that read the documents
+      # (label `repository`): one pull request in five is of this kind, and spent 285 s under the lock of the window tests on
+      # Windows (#966). A Markdown file elsewhere is an input of a build (the guide of the starters) and counts as code.
+      - name: Decide whether the standard tier runs on this system
+        shell: bash
+        run: |
+          standard=true
+          if [ "$FULL_TIER" != true ] && [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$RUNNER_OS" != Linux ]; then
+            if ! git diff --name-only HEAD^1 HEAD | grep -vE '^(docs/|[^/]+\.md$|\.github/[^/]+\.md$)' > /dev/null; then
+              standard=false
+            fi
+          fi
+          echo "Standard tier: $standard"
+          echo "WEBFRONT_STANDARD=$standard" >> "$GITHUB_ENV"
       # No step of a build or of its tests needs a JavaScript runtime or package manager: the runner has none from here on.
       - uses: ./.github/actions/remove-node
       - uses: ./.github/actions/setup-cmake
         with:
           version: '4.4.4'
-      # The MSVC code analysis (/analyze, about 22 % of a Windows build) belongs to the full tier, so a warning of the analyzer
-      # in Windows-only code went unseen in pull requests into develop until the release pull request (#628). A pull request into
-      # develop that changes Windows code (.github/scripts/msvc-analysis.cmake says which paths) has it too, after its build and
-      # on the units concerned alone: an /analyze build shares no object with the compiler cache of develop (#1273). The full tier
-      # compiles with /analyze. A cached build replays the compiler's diagnostics, so the cache never hides a warning; the tier did.
-      - name: Decide whether the MSVC analysis runs
-        shell: bash
-        run: |
-          analysis=$FULL_TIER
-          if [ "$FULL_TIER" != true ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
-            analysis=$(cmake -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -P .github/scripts/msvc-analysis.cmake | tr -d '\r')
-          fi
-          echo "MSVC analysis: $analysis"
-          echo "WEBFRONT_MSVC_ANALYSIS=$analysis" >> "$GITHUB_ENV"
       # In the container the workspace is mounted elsewhere than the host path that `github.workspace` expands to.
       - name: Point the CPM cache at the workspace
         if: matrix.use_image
@@ -320,15 +326,15 @@ jobs:
       - name: Build
         # A pull request stops at the first failed unit (Ninja's default): 21 Windows builds went on to the end after a few
         # MSVC-only errors (#966). Pushes and the full tier keep going, to list every error.
-        run: cmake --build build --config ${{ matrix.build_type }} --parallel 4 ${{ runner.os == 'Windows' && (github.event_name != 'pull_request' || env.FULL_TIER == 'true') && '-- -k 0' || '' }}
+        # One of the two parts of a Windows pull request builds the programs of its own cases (job desktop-native).
+        run: >-
+          cmake --build build --config ${{ matrix.build_type }} --parallel 4
+          ${{ env.WEBFRONT_PART == 'unit' && '--target test/unit/all' || (env.WEBFRONT_PART == 'web' && '--target test/web/all' || '') }}
+          ${{ runner.os == 'Windows' && (github.event_name != 'pull_request' || env.FULL_TIER == 'true') && '-- -k 0' || '' }}
       - name: Stop the build timer
         if: ${{ !cancelled() && env.WEBFRONT_BUILD_START != '' }}
         shell: bash
         run: echo "WEBFRONT_BUILD_SECONDS=$(( $(date +%s) - WEBFRONT_BUILD_START ))" >> "$GITHUB_ENV"
-      - name: MSVC analysis of the units concerned
-        if: runner.os == 'Windows' && env.FULL_TIER != 'true' && env.WEBFRONT_MSVC_ANALYSIS == 'true'
-        shell: bash
-        run: cmake -DBUILD_DIR=build -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -P .github/scripts/msvc-analysis-units.cmake
       - name: Ensure WebView2 Evergreen runtime
         if: runner.os == 'Windows'
         shell: pwsh
@@ -400,9 +406,15 @@ jobs:
         run: echo "WEBFRONT_TEST_START=$(date +%s)" >> "$GITHUB_ENV"
       - name: Fast tests
         shell: bash
-        run: >-
-          ctest --test-dir build -C ${{ matrix.build_type }} -L fast -LE '${{ runner.os == 'Linux' && (env.WEBFRONT_CONFIGURATION == 'true' && '^$' || '^configuration$') || (env.WEBFRONT_CONFIGURATION == 'true' && '^repository$' || '^(configuration|repository)$') }}'
-          --parallel 4 --output-on-failure --no-tests=error --output-junit "$PWD/build/fast-results.xml"
+        run: |
+          exclude=none
+          if [ "$WEBFRONT_CONFIGURATION" != true ]; then exclude="$exclude|configuration"; fi
+          if [ "$RUNNER_OS" != Linux ]; then exclude="$exclude|repository"; fi
+          if [ "$WEBFRONT_PART" = unit ]; then exclude="$exclude|web-programs"; fi
+          only=()
+          if [ "$WEBFRONT_PART" = web ]; then only=(-L '^web-programs$'); fi
+          ctest --test-dir build -C ${{ matrix.build_type }} -L fast "${only[@]}" -LE "^($exclude)\$" \
+            --parallel 4 --output-on-failure --no-tests=error --output-junit "$PWD/build/fast-results.xml"
       # The fast tier has just run: a single pass does not run it again; the three passes of the complete tier run everything.
       - name: Choose the cases of this run
         shell: bash
@@ -414,18 +426,21 @@ jobs:
             if [ "$WEBFRONT_CONFIGURATION" != true ]; then exclude="$exclude|configuration"; fi
             if [ "$RUNNER_OS" != Linux ]; then exclude="$exclude|repository"; fi
             if [ "$WEBFRONT_JOURNEYS" != true ]; then exclude="$exclude|one-system"; fi
+            if [ "$WEBFRONT_PART" = unit ]; then exclude="$exclude|web-programs"; fi
             exclude="^($exclude)\$"
           fi
           echo "Labels left out: $exclude"
           echo "WEBFRONT_LABEL_EXCLUDE=$exclude" >> "$GITHUB_ENV"
       - name: Test C++ and native browser integration
         id: desktop_suite
+        if: env.WEBFRONT_STANDARD != 'false'
         # Only Linux trusted fixtures need the sandbox opt-out on hosted runners.
         env: ${{ matrix.test_env }}
         run: >-
           cmake -DBUILD_DIR=build -DCONFIG=${{ matrix.build_type }}
           -DREPEAT=${{ (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests) && inputs.desktop_passes || ((github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master')) && '3' || '1') }}
           '-DLABEL_EXCLUDE=${{ env.WEBFRONT_LABEL_EXCLUDE }}'
+          '-DLABEL_INCLUDE=${{ env.WEBFRONT_PART == 'web' && '^web-programs$' || '' }}'
           -P test/cmake/RunTestSuite.cmake
       - name: Stop the test timer
         if: ${{ !cancelled() && env.WEBFRONT_TEST_START != '' }}
@@ -434,13 +449,13 @@ jobs:
       # The installer of the embedded Life example (docs/DISTRIBUTION.md), from the provider that the developer journey of the
       # tests above wrote with wf embed: built, installed, checked and removed on this runner.
       - name: Ensure NSIS
-        if: runner.os == 'Windows' && env.WEBFRONT_JOURNEYS == 'true'
+        if: runner.os == 'Windows' && env.WEBFRONT_JOURNEYS == 'true' && env.WEBFRONT_PART != 'unit'
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) { choco install nsis -y --no-progress }
           if (-not (Test-Path "${env:ProgramFiles(x86)}/NSIS/makensis.exe")) { throw 'NSIS is not available' }
       - name: Package the Life example, install it and remove it
-        if: env.WEBFRONT_JOURNEYS == 'true'
+        if: env.WEBFRONT_JOURNEYS == 'true' && env.WEBFRONT_PART != 'unit'
         shell: bash
         run: |
           set -euo pipefail
@@ -472,7 +487,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
       - name: Retain the Life installer
-        if: env.WEBFRONT_JOURNEYS == 'true'
+        if: env.WEBFRONT_JOURNEYS == 'true' && env.WEBFRONT_PART != 'unit'
         uses: actions/upload-artifact@v4
         with:
           name: life-installer-${{ runner.os }}
@@ -523,7 +538,7 @@ jobs:
         run: |
           python="$(command -v python3 || command -v python)"
           sccache --show-stats --stats-format=json > sccache-stats.json || true
-          "$python" test/tools/CiTimings.py --title "Desktop job on ${{ runner.os }}" --build-dir build \
+          "$python" test/tools/CiTimings.py --title "Desktop job on ${{ runner.os }} (${{ env.WEBFRONT_PART }})" --build-dir build \
             --junit 'build/fast-results.xml' 'build/test-results-*.xml' --sccache-stats sccache-stats.json \
             --phase "Build=${WEBFRONT_BUILD_SECONDS:-}" --phase "Test steps=${WEBFRONT_TEST_SECONDS:-}" \
             | tee -a "$GITHUB_STEP_SUMMARY"
@@ -535,7 +550,7 @@ jobs:
         run: |
           python="$(command -v python3 || command -v python)"
           "$python" test/tools/CiTimings.py --junit build/fast-results.xml build/test-results-1.xml \
-            --budget test/tools/case-budgets.json --platform "${{ runner.os }}"
+            --budget test/tools/case-budgets.json --platform "${{ runner.os }}${{ env.WEBFRONT_PART != 'all' && format('-{0}', env.WEBFRONT_PART) || '' }}"
       # What the engine's network did during the browser suite only helps to explain a failure.
       - name: Drop the network log of a suite that passed
         if: success() && runner.os == 'Windows'
@@ -547,7 +562,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-log-${{ runner.os }}
+          name: test-log-${{ runner.os }}${{ env.WEBFRONT_PART != 'all' && format('-{0}', env.WEBFRONT_PART) || '' }}
           path: |
             build/test-results-*.xml
             build/fast-results.xml
@@ -613,6 +628,15 @@ jobs:
       fail-fast: false
       matrix:
         platform: [windows-msvc-webview2, macos-clang-wkwebview]
+        # A pull request into develop compiles and tests Windows in two jobs, by directory of the tests: `unit` is test/unit and the
+        # checks of the root, `web` is test/web, whose programs open windows one at a time. They share no fixture, and with an empty
+        # compiler cache each has about half of the compiler time (#966, docs/BUILD_TIME_STUDY.md). Everything else is one job, `all`.
+        part: ${{ fromJSON(github.event_name == 'pull_request' && github.base_ref != 'master' && '["all", "unit", "web"]' || '["all"]') }}
+        exclude:
+          - platform: ${{ github.event_name == 'pull_request' && github.base_ref != 'master' && 'windows-msvc-webview2' || 'none' }}
+            part: all
+          - {platform: macos-clang-wkwebview, part: unit}
+          - {platform: macos-clang-wkwebview, part: web}
         include:
           - platform: windows-msvc-webview2
             os: windows-2025
@@ -627,7 +651,63 @@ jobs:
     # A Mac of the maintainer takes the macOS jobs when GitHub gives them no runner: it then names itself in this variable,
     # for one run (.github/macos-runner, .github/CONTRIBUTING.md). Without it, every job goes to the hosted runners.
     runs-on: ${{ matrix.os == 'macos-26' && fromJSON(vars.WEBFRONT_MACOS_RUNNER || '{}')[github.run_id] || matrix.os }}
+    env:
+      WEBFRONT_PART: ${{ matrix.part }}
     steps: *desktop-steps
+
+  # The MSVC code analysis (/analyze, about 22 % of a Windows build) belongs to the full tier, so a warning of the analyzer
+  # in Windows-only code went unseen in pull requests into develop until the release pull request (#628). A pull request into
+  # develop that changes Windows code (.github/scripts/msvc-analysis.cmake says which paths) has it too, on the units concerned
+  # alone. It took 15 minutes in the middle of the Windows job (#966): it has its own job, which reads what the units include in the
+  # sources and compiles nothing, in two parts. The full tier compiles with /analyze.
+  msvc-analysis:
+    needs: changes
+    if: needs.changes.outputs.analysis == 'true'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # A pull request is checked out as a merge commit: its first parent is the base, so the changed files are one diff away.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      # The caches of the Windows job, only read here: it writes them.
+      - uses: actions/cache/restore@v4
+        with:
+          path: .cache/CPM
+          key: cpm-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake', 'test/unit/CMakeLists.txt') }}
+          restore-keys: cpm-${{ runner.os }}-
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/bootstrap
+            build/registry-archives
+          key: inputs-desktop-${{ runner.os }}-${{ hashFiles('cmake/WebFrontBootstrap.cmake', 'test/web/registry-packages.json', 'test/web/reference-host-sources.json') }}
+      - name: Initialize MSVC environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      # The units and the options of the Windows job of a pull request, without its compiler cache.
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DWEBFRONT_EMBED_CEF=OFF -DWEBFRONT_ENABLE_TESTING=ON -DENABLE_CACHE=OFF
+          -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DWEBFRONT_TEST_UNITY_BATCH=4 -DWEBFRONT_BUILD_EXAMPLES=OFF
+          -DWEBFRONT_MSVC_ANALYZE=OFF "-DCMAKE_CXX_FLAGS_RELEASE=/Od /Ob0 /DNDEBUG /wd4702" -DWEBFRONT_WEBTEST_OPTIMIZE=ON
+          -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WebView2 -DWEBFRONT_VIDEO_NVENC=ON
+      - name: Analyze the units concerned
+        shell: bash
+        run: |
+          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-files.txt"
+          cmake -DBUILD_DIR=build -DCHANGED_FILES="$RUNNER_TEMP/changed-files.txt" -DSHARD=${{ matrix.part }} -DSHARDS=2 -P .github/scripts/msvc-analysis-units.cmake
 
   # iOS and iPadOS on the simulator (#1098, docs/IOS.md): the unit scenarios that need nothing of a desktop, and real applications
   # that load their page and bridge without any socket, lose their web content process and go to the background. Standard tier;

@@ -8,6 +8,7 @@
 // LLM: deterministic: the engine thread only moves when a step of the test lets a frame finish (SimulatedEngine in manual mode)
 
 #include "../../examples/native-rendering/Engine.hpp"
+#include "../../examples/native-rendering/FineTimer.hpp"
 #include "../../examples/native-rendering/FrameMarker.hpp"
 #include "../../examples/native-rendering/Presenter.hpp"
 #include "../../examples/native-rendering/RunTrace.hpp"
@@ -20,9 +21,12 @@
 #include <webfront/testing/Bdd.hpp>
 #include <webfront/WebFront.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
+#include <format>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -473,9 +477,13 @@ const Scenario engineThatBlocksDoesNotHoldTheClose{"Stopping interrupts a submis
                                                            require(container->present().has_value());
                                                            requireEventually([&] { return engine.inside() == 1; });
                                                            then("stop() returns well before the engine's own delay and the surface is released", [&] {
+                                                               checkEqual(presenter.telemetry().completed, 0U);
                                                                const auto started = std::chrono::steady_clock::now();
                                                                check(presenter.stop(5s));
                                                                check(std::chrono::steady_clock::now() - started < 10s);
+                                                               // A window counts its frames now, not before: the one that was in flight has finished.
+                                                               checkEqual(presenter.telemetry().submitted, 1U);
+                                                               checkEqual(presenter.telemetry().completed, 1U);
                                                                require(container->close());
                                                                loop.runUntilIdle();
                                                                check(session->awaitIdle(2s).value() == IdleStatus::idle);
@@ -528,37 +536,82 @@ const Scenario surfaceRevokedWhileFrameIsPrepared{"A surface revoked while the f
                                                   }};
 
 #if defined(_WIN32)
+namespace {
+
+/// Frames counted in `took`, brought to 300 ms.
+std::uint32_t framesIn300ms(std::uint64_t frames, std::chrono::steady_clock::duration took) {
+    return static_cast<std::uint32_t>(frames * 300ms / took);
+}
+
+/// Frames the engine thread of the example submits in 300 ms at 120 Hz.
+std::uint32_t paceOfThePresenter() {
+    TestLoop loop;
+    auto     container = TestContainer::make();
+    auto     session   = Session::attach(loop.executor(), container, options());
+    require(session.has_value());
+    SimulatedEngine engine{false, 1ms};
+    Controls        controls;
+    auto            settings = quickly();
+    settings.frameInterval   = std::chrono::microseconds{8333};
+    Presenter presenter{session->surface(), engine, controls, settings};
+    presenter.start();
+    require(container->present().has_value());
+    loop.runUntilIdle();
+    const auto from  = presenter.telemetry().submitted;
+    const auto began = std::chrono::steady_clock::now();
+    std::this_thread::sleep_for(300ms);
+    const auto pace = framesIn300ms(presenter.telemetry().submitted - from, std::chrono::steady_clock::now() - began);
+    check(presenter.stop(5s));
+    require(container->close());
+    loop.runUntilIdle();
+    return pace;
+}
+
+/// The same pace held by a bare loop: what this machine allows at this moment. It asks Windows for the fine timer itself, so that a
+/// FineTimer that no longer does is a defect of the engine, not a slow machine.
+std::uint32_t paceOfTheMachine() {
+    require(timeBeginPeriod(1) == TIMERR_NOERROR);
+    std::mutex              mutex;
+    std::condition_variable never;
+    std::uint64_t           frames = 0;
+    const auto              began  = std::chrono::steady_clock::now();
+    for (auto next = began; std::chrono::steady_clock::now() - began < 300ms; ++frames) {
+        next = std::max(next + std::chrono::microseconds{8333}, std::chrono::steady_clock::now());
+        std::unique_lock lock{mutex};
+        never.wait_until(lock, next, [] { return false; });
+    }
+    const auto pace = framesIn300ms(frames, std::chrono::steady_clock::now() - began);
+    timeEndPeriod(1);
+    return pace;
+}
+
+}  // namespace
+
 // Windows only: its default timer has steps of up to 15.6 ms, and a pace in real time is more than a loaded CI machine must hold.
+// 300 ms hold 36 frames, or 19 by steps of 15.6 ms. One round that holds is enough. A round counts against the engine only if
+// the bare loop held the pace just before and just after it, and three such rounds are a defect: otherwise the machine was too
+// busy to tell.
 const Scenario presenterHoldsItsPace{"The engine thread holds a pace of 120 frames a second, whatever the steps of the system's timer",
                                      {"native-rendering"},
                                      [] {
-                                         TestLoop loop;
-                                         auto     container = TestContainer::make();
-                                         auto     session   = Session::attach(loop.executor(), container, options());
-                                         require(session.has_value());
-                                         SimulatedEngine engine{false, 1ms};
-                                         Controls        controls;
-                                         auto            settings = quickly();
-                                         settings.frameInterval   = std::chrono::microseconds{8333};
-                                         Presenter presenter{session->surface(), engine, controls, settings};
-                                         presenter.start();
-                                         require(container->present().has_value());
-                                         loop.runUntilIdle();
-                                         // 300 ms hold 36 frames, or 19 by steps of 15.6 ms. A loaded machine gets several tries; one that holds is enough.
-                                         std::uint32_t best = 0;
-                                         for (int attempt = 0; attempt < 10 && best < 30; ++attempt) {
-                                             const auto from  = presenter.telemetry().submitted;
-                                             const auto began = std::chrono::steady_clock::now();
-                                             std::this_thread::sleep_for(300ms);
-                                             const auto frames = presenter.telemetry().submitted - from;
-                                             const auto took   = std::chrono::steady_clock::now() - began;
-                                             best              = std::max(best, static_cast<std::uint32_t>(frames * 300ms / took));
+                                         constexpr std::uint32_t held = 30;
+                                         std::uint32_t           best = 0, refuted = 0;
+                                         std::string             rounds;
+                                         auto                    before = paceOfTheMachine();
+                                         for (int round = 0; round < 10 && best < held; ++round) {
+                                             const auto pace  = paceOfThePresenter();
+                                             const auto after = paceOfTheMachine();
+                                             best             = std::max(best, pace);
+                                             if (pace < held && before >= held && after >= held)
+                                                 ++refuted;
+                                             rounds += std::format(" {}/{}/{}", before, pace, after);
+                                             before  = after;
                                          }
-                                         check(presenter.stop(5s));
-                                         require(best >= 30);
                                          require(best <= 40);
-                                         require(container->close());
-                                         loop.runUntilIdle();
+                                         if (best < held && refuted < 3)
+                                             skip("this machine did not hold the pace either (machine/engine/machine):", rounds);
+                                         if (best < held)
+                                             fail("the engine thread missed the pace that the machine held (machine/engine/machine):", rounds);
                                      }};
 #endif
 

@@ -309,6 +309,12 @@ if(UNIX)
     set_tests_properties(ReleasePathsClosedList PROPERTIES TIMEOUT 60 LABELS fast)
     find_program(WEBFRONT_TEST_BASH_EXECUTABLE bash)
     find_package(Git QUIET)
+    if(WEBFRONT_TEST_BASH_EXECUTABLE)
+        add_test(NAME ForgetClosedPullRequests
+            COMMAND "${WEBFRONT_TEST_BASH_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/.github/scripts/test-forget-closed-pull-requests.sh")
+        set_tests_properties(ForgetClosedPullRequests PROPERTIES TIMEOUT 60 LABELS repository)
+    endif()
     if(WEBFRONT_TEST_BASH_EXECUTABLE AND Git_FOUND)
         add_test(NAME NoAiAttributionRegression
             COMMAND "${WEBFRONT_TEST_BASH_EXECUTABLE}"

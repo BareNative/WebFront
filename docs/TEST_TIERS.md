@@ -92,6 +92,9 @@ touches (`ctest -R <name>`) are enough; the complete suite runs before the work 
 
 ## What the desktop jobs compile
 
+On Windows, a pull request into `develop` has two desktop jobs: `unit` for `test/unit` and the checks of the root, `web` for `test/web`
+(label `web-programs`). Together they run what one job runs elsewhere ([study](BUILD_TIME_STUDY.md#windows-a-pull-request-in-two-jobs-966)).
+
 A pull request into `develop` builds the library, the tests and the test applications, with the MSVC code analysis (`/analyze`)
 off and without the examples (`WEBFRONT_MSVC_ANALYZE=OFF`, `WEBFRONT_BUILD_EXAMPLES=OFF`): about 22 % and 190 s of compiler
 time on Windows (docs/BUILD_TIME_STUDY.md). The advanced checks below turn both on again, so a warning that only the analysis
@@ -99,7 +102,7 @@ reports, or an example that no longer compiles, is found by the weekly run, by t
 dispatch with `repeat_desktop_tests`, not by a pull request into `develop`. One exception, since a C6387 of the PTY reached
 the release pull request unseen (#628): a pull request into `develop` that changes Windows code (`components/pty/`, the
 WebView2 frontend, a file whose path contains `windows` or `win32`, the warning options or the workflow; never a document)
-runs the analysis too, after its build and on the units concerned alone (#1273): those that include a changed file of that
+runs the analysis too, in the job `msvc-analysis` and on the units concerned alone (#1273, #966): those that include a changed file of that
 Windows code, or, when what asked for it is not C++, every unit that includes Windows code.
 The compiler cache is not a cause: sccache replays the diagnostics of a cached object, so a cached build reports what a clean
 one does.
@@ -118,7 +121,7 @@ checks always run them. They are off by default: `-DWEBFRONT_TEST_REPRODUCIBILIT
 ## Time budgets
 
 `test/tools/case-budgets.json` gives the longest time a case may take: 45 s, except for the cases it lists with the reason
-that makes them long, and a total worker time per system. Each limit is about 1.5 times the longest duration seen in 84
+that makes them long, and a total worker time per system, and per job on Windows. Each limit is about 1.5 times the longest duration seen in 84
 desktop jobs of December 2026 (32 on Linux, 30 on Windows, 22 on macOS), so that a slow runner passes and a case that grew does
 not. A pull request into `develop` fails when it goes over (`CiTimings.py --budget`). Make the case shorter before raising its
 limit; a new exception says why it cannot be. The summary of each job lists its ten slowest cases.
@@ -168,6 +171,15 @@ Windows and macOS always keep the unit tests, the shared Jasmine suite in the na
 frontend, the first part of the developer journey and its terminal, the driver cases that end a window, and the runs of the
 consumers' Jasmine runner that an engine carries out: a passing suite, Unicode names, a window that closes or hangs, a capture,
 the file services and a native program.
+
+## A pull request of documents only
+
+A pull request into `develop` that changes only documents (`docs/`, the Markdown of the root and of `.github/`) compiles
+nothing new. Its Windows and macOS jobs build and run the fast tier, then stop: the cases that read the documents carry the
+label `repository` and run in the Linux job, which runs its whole standard tier as for any pull request. Twelve of the sixty
+pull requests merged before 2026-12-29 were of this kind, and each spent the whole chain of the window tests on both systems
+(285 s of the Windows job in run 52533787977). A Markdown file elsewhere counts as code: the guide of the starters
+(`js/developer/starters/agent-guide.md`) is an input of a build.
 
 ## Mobile jobs
 

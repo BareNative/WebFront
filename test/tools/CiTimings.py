@@ -107,6 +107,8 @@ def over_budget(executions, budget, platform):
         if seconds > limit:
             lines.append(f"{name}: {seconds:.1f} s, for a budget of {limit} s")
     total, limit = sum(seconds for _, seconds, _ in executions), budget["worker"].get(platform)
+    if platform and limit is None:
+        lines.append(f"No worker time budget for {platform}: {', '.join(sorted(budget['worker']))}")
     if limit and total > limit:
         lines.append(f"All the cases: {total:.0f} s of worker time, for a budget of {limit} s on {platform}")
     return lines
@@ -131,7 +133,7 @@ def main(arguments=None):
     parser.add_argument("--slowest", type=int, default=10)
     parser.add_argument("--title", default="Build and test timings")
     parser.add_argument("--budget", help="limits to check instead of writing the summary (case-budgets.json)")
-    parser.add_argument("--platform", default="", help="the system whose total worker time --budget checks: Linux, Windows or macOS")
+    parser.add_argument("--platform", default="", help="the system whose total worker time --budget checks: Linux, macOS, or a part of Windows, Windows-unit or Windows-web")
     options = parser.parse_args(arguments)
     paths = sorted({path for pattern in options.junit for path in glob.glob(pattern)})
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # also on Windows

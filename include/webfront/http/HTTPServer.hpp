@@ -1122,17 +1122,19 @@ public:
         return true;
     }
 
-    /// Asks the one provider loadWithoutWaiting() stopped at; true when the step is over, otherwise `next` moved on.
+    /// Asks the one provider loadWithoutWaiting() stopped at; `done` is set when the step is over, otherwise `next` moved on.
     /// May wait, and touches only that provider and `pending`: it runs on another thread than the server's.
-    bool loadWaiting(Pending& pending, std::size_t& next) {
+    /// It writes `done` itself: MSVC 14.44 inlines a provider that always throws, and reported what a caller did with a
+    /// result as unreachable (C4702).
+    void loadWaiting(Pending& pending, std::size_t& next, bool& done) {
         if constexpr (fs::isMulti<FS>) {
             auto file = fs.openWith(next, pending.path);
             if (!file && ++next < FS::providers)
-                return false;
+                return;
             pending.refused = readFile(pending, std::move(file), true);
         } else
             pending.refused = readFile(pending, fs.open(pending.path), true);
-        return true;
+        done = true;
     }
 
     /// Last step, on the server's thread: the coding, which uses the cache, and the headers.
@@ -2363,7 +2365,7 @@ private:
             bool        done     = pending.complete;
             while (!done && !(done = requestHandler.loadWithoutWaiting(pending, next)))
                 co_await networking::ex::continues_on(openWorker.run([this, &pending, &next, &done] {
-                    done = requestHandler.loadWaiting(pending, next);
+                    requestHandler.loadWaiting(pending, next, done);
                 }),
                                                       Net::Scheduler(socket));
             auto prepared = requestHandler.finishPreparing(std::move(pending));
