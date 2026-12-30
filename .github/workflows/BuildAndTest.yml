@@ -250,6 +250,21 @@ jobs:
           fi
           echo "Developer journeys: $journeys"
           echo "WEBFRONT_JOURNEYS=$journeys" >> "$GITHUB_ENV"
+      # A pull request that changes only documents (docs/, the Markdown of the root and of .github/) compiles nothing new. Windows
+      # and macOS build and run the fast tier, and leave the rest to Linux, which alone runs the checks that read the documents
+      # (label `repository`): one pull request in five is of this kind, and spent 285 s under the lock of the window tests on
+      # Windows (#966). A Markdown file elsewhere is an input of a build (the guide of the starters) and counts as code.
+      - name: Decide whether the standard tier runs on this system
+        shell: bash
+        run: |
+          standard=true
+          if [ "$FULL_TIER" != true ] && [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$RUNNER_OS" != Linux ]; then
+            if ! git diff --name-only HEAD^1 HEAD | grep -vE '^(docs/|[^/]+\.md$|\.github/[^/]+\.md$)' > /dev/null; then
+              standard=false
+            fi
+          fi
+          echo "Standard tier: $standard"
+          echo "WEBFRONT_STANDARD=$standard" >> "$GITHUB_ENV"
       # No step of a build or of its tests needs a JavaScript runtime or package manager: the runner has none from here on.
       - uses: ./.github/actions/remove-node
       - uses: ./.github/actions/setup-cmake
@@ -409,6 +424,7 @@ jobs:
           echo "WEBFRONT_LABEL_EXCLUDE=$exclude" >> "$GITHUB_ENV"
       - name: Test C++ and native browser integration
         id: desktop_suite
+        if: env.WEBFRONT_STANDARD != 'false'
         # Only Linux trusted fixtures need the sandbox opt-out on hosted runners.
         env: ${{ matrix.test_env }}
         run: >-

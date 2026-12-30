@@ -172,6 +172,15 @@ frontend, the first part of the developer journey and its terminal, the driver c
 consumers' Jasmine runner that an engine carries out: a passing suite, Unicode names, a window that closes or hangs, a capture,
 the file services and a native program.
 
+## A pull request of documents only
+
+A pull request into `develop` that changes only documents (`docs/`, the Markdown of the root and of `.github/`) compiles
+nothing new. Its Windows and macOS jobs build and run the fast tier, then stop: the cases that read the documents carry the
+label `repository` and run in the Linux job, which runs its whole standard tier as for any pull request. Twelve of the sixty
+pull requests merged before 2026-12-29 were of this kind, and each spent the whole chain of the window tests on both systems
+(285 s of the Windows job in run 52533787977). A Markdown file elsewhere counts as code: the guide of the starters
+(`js/developer/starters/agent-guide.md`) is an input of a build.
+
 ## Mobile jobs
 
 The five mobile jobs take 40 to 90 minutes of runner time, two of them on macOS runners that a run often waits for. A pull
