@@ -271,7 +271,7 @@ describe('Optional @webfront/regions package', () => {
 
     // A panel that slides over 300 ms, what is published meanwhile and, for a failure to say, what each place was read from. WKWebView
     // once published a place 250 ms ahead of the next one (#1295): the clocks tell a reading out of a frame from a late start of the slide.
-    const slide = async (extra, animate) => {
+    const slide = async (extra, animate, meanwhile) => {
         const published = [], record = [], host = {};
         let frames = 0, frame = null;
         host.requestAnimationFrame = callback => requestAnimationFrame(time => {
@@ -302,6 +302,7 @@ describe('Optional @webfront/regions package', () => {
             frames = 0;
             requestAnimationFrame(count);
             slider.style.transform = 'translateX(200px)';
+            await meanwhile?.();
             await ended;
             const during = frames;
             await until(() => published.at(-1) === 200);
@@ -332,6 +333,39 @@ describe('Optional @webfront/regions package', () => {
         // two readings may round apart. A millisecond of the slide is 200 / 300 pixels.
         const back = published.slice(1).map((left, index) => published[index] - left);
         expect(Math.max(...back)).withContext(record).toBeLessThan(200 / 300 + 0.01);
+    });
+
+    // Out of a frame, WebKit places an element near the start of a transition that is past its end and that no frame has ended.
+    it('publishes no place from before when the page is busy past the end of a slide', async () => {
+        const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+        const busy = ms => { for (const start = performance.now(); performance.now() - start < ms;); };
+        const {published, record} = await slide({follow: 'animations'}, undefined, async () => {
+            await pause(60);
+            busy(60);
+            await pause(1);
+            busy(320);
+        });
+        const back = published.slice(1).map((left, index) => published[index] - left);
+        expect(Math.max(...back)).withContext(record).toBeLessThan(200 / 300 + 0.01);
+    });
+
+    it('still publishes a page that draws no frame and never ends an animation', async () => {
+        root.innerHTML = '<div data-webfront-region style="width:50px;height:20px"></div>';
+        const {timeline} = document, target = root.firstElementChild, published = [];
+        const stuck = {playState: 'running', startTime: 0, playbackRate: 1, timeline, effect: {target, getComputedTiming: () => ({endTime: 1, fill: 'none'})}};
+        const page = new Proxy(document, {get: (object, key) => key === 'getAnimations' ? () => [stuck]
+            : typeof object[key] === 'function' ? object[key].bind(object) : object[key]});
+        const host = {document: page, requestAnimationFrame: () => 0};
+        const webFront = {ready: Promise.resolve(), cppFunction: name => async (...args) => {
+            if (name === 'graphics.regions.publish') published.push(args[8][2]);
+        }};
+        const publisher = publishRegions(webFront, {...options, target: hosted(host)});
+        try {
+            await publisher.ready;
+            host.webfrontRegions.epoch(1, 1);
+            await until(() => published.length === 1);
+            expect(published).toEqual([50]);
+        } finally { publisher.dispose(); }
     });
 
     it('follows an endless animation of a region, until it is cancelled', async () => {
