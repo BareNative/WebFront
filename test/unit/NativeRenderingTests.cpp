@@ -477,9 +477,13 @@ const Scenario engineThatBlocksDoesNotHoldTheClose{"Stopping interrupts a submis
                                                            require(container->present().has_value());
                                                            requireEventually([&] { return engine.inside() == 1; });
                                                            then("stop() returns well before the engine's own delay and the surface is released", [&] {
+                                                               checkEqual(presenter.telemetry().completed, 0U);
                                                                const auto started = std::chrono::steady_clock::now();
                                                                check(presenter.stop(5s));
                                                                check(std::chrono::steady_clock::now() - started < 10s);
+                                                               // A window counts its frames now, not before: the one that was in flight has finished.
+                                                               checkEqual(presenter.telemetry().submitted, 1U);
+                                                               checkEqual(presenter.telemetry().completed, 1U);
                                                                require(container->close());
                                                                loop.runUntilIdle();
                                                                check(session->awaitIdle(2s).value() == IdleStatus::idle);

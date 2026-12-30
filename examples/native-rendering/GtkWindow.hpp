@@ -474,13 +474,13 @@ inline int runGtkWindow(const gtkstage::Options& options, const gtkstage::Drive&
         while (!window->closed() && std::chrono::steady_clock::now() < limit)
             gtkstage::pumpFor(*window, 20ms);
     }
-    const auto done    = presenter.telemetry();
     const auto shown   = window->images()->shownFrames();
     const auto timings = window->frameTimings();
     const auto scene   = window->pictureSize();
     window->close();
     window->pump();
     const bool stopped = presenter.stop();
+    const auto done    = presenter.telemetry();  // after stop(), which waits for the frames still on the GPU: they count too
     // The server first: a command of the page that is running has finished, and none starts, before the session is let go.
     app.shutdown();
     {

@@ -487,13 +487,13 @@ inline int runWinWindow(double                                                  
     else
         while (!window->closed() && std::chrono::steady_clock::now() < limit)
             window->pumpFor(20ms);
-    const auto done        = presenter.telemetry();
     const auto dpi         = window->environment().dpi;
     const auto refreshHz   = window->publishedGeometry() ? window->publishedGeometry()->refreshHz : std::nullopt;
     const auto scenePixels = window->publishedGeometry() ? window->publishedGeometry()->pixels() : gfx::PixelRect{};
     window->close();
     window->pump();
     const bool stopped = presenter.stop();
+    const auto done    = presenter.telemetry();  // after stop(), which waits for the frames still on the GPU: they count too
     // The server first: a command of the page that is running has finished, and none starts, before the session is let go.
     app.shutdown();
     {
