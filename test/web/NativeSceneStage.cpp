@@ -8,6 +8,7 @@
 // LLM: modes frame, scene, scene-copy, hud, glass, command, fullscreen, satellite, loss, close, absent; exit 77 when the machine lacks what a mode proves
 
 #include "../../examples/native-rendering/SceneStage.hpp"
+#include "../driver/TestFrontend.hpp"
 #if defined(__linux__)
     #include "TransitionCost.hpp"
 #endif
@@ -47,6 +48,30 @@ bool differ(std::uint32_t found, std::uint32_t expected, int tolerance) {
         if (std::abs(static_cast<int>((found >> shift) & 0xFF) - static_cast<int>((expected >> shift) & 0xFF)) > tolerance)
             return true;
     return false;
+}
+
+/// The options of a mode that does not read what the window shows: on macOS its window is then discreet where the session asks for it. An
+/// ordinary one takes the keyboard of the person at the machine, and presents nothing once they cover it.
+StageOptions uncaptured() {
+    StageOptions options;
+    options.adapt = [](auto& native) {
+        if constexpr (requires { native.discreet; })
+            native.discreet = webfront::testdriver::discreetWindows();
+    };
+    return options;
+}
+
+/// Why the window would disturb the person at the machine although the session asks for discreet windows, empty when it does not.
+std::string disturbs([[maybe_unused]] SceneStage& stage) {
+#if defined(__APPLE__)
+    namespace cocoa = webfront::frontend::cocoasurface;
+    if (!webfront::testdriver::discreetWindows())
+        return {};
+    const auto window = stage.window.native().nativeWindow();
+    if (cocoa::msg<double>(window, "alphaValue") > 0.02 || !cocoa::msg<BOOL>(window, "ignoresMouseEvents"))
+        return "the window is an ordinary one in a session that asks for discreet windows";
+#endif
+    return {};
 }
 
 bool pumpUntil(scene::Window& window, const std::function<bool()>& done, std::chrono::milliseconds within = 20s) {
@@ -285,7 +310,9 @@ int glass() {
 
 /// The commands of the page reach the scene, and one that is out of range rejects its Promise and changes nothing.
 int command() {
-    return nativerender::runSceneStage({}, [](SceneStage& stage) -> std::string {
+    return nativerender::runSceneStage(uncaptured(), [](SceneStage& stage) -> std::string {
+        if (auto why = disturbs(stage); !why.empty())
+            return why;
         if (!waitFor(stage.window, telemetryArrived, "true"))
             return "the page never received the telemetry of the engine";
         const auto send = [&](const std::string& distance) {
@@ -327,7 +354,7 @@ int fullscreen() {
 /// The page of the scene asks the window service: its window, a satellite of its own, and the scene that goes on beside both.
 int satellite() {
     std::vector<std::string> closed;
-    const auto               status = nativerender::runSceneStage({}, [&](SceneStage& stage) -> std::string {
+    const auto               status = nativerender::runSceneStage(uncaptured(), [&](SceneStage& stage) -> std::string {
         const auto watching = stage.app.subscribeWindowClosed([&](const std::string& page) { closed.push_back(page); });
         if (!waitFor(stage.window, telemetryArrived, "true"))
             return "the page never received the telemetry of the engine";
@@ -367,7 +394,7 @@ int satellite() {
 
 /// The surface goes and another comes with frames in flight: the engine follows.
 int loss() {
-    return nativerender::runSceneStage({}, [](SceneStage& stage) -> std::string {
+    return nativerender::runSceneStage(uncaptured(), [](SceneStage& stage) -> std::string {
         const auto presented = [&](std::uint64_t more) {
             const auto from = stage.engine.statistics().presented;
             return pumpUntil(stage.window, [&] { return stage.engine.statistics().presented > from + more; });
@@ -387,7 +414,7 @@ int loss() {
 
 /// The window closes under an engine that draws: the stage says whether everything came back.
 int close() {
-    return nativerender::runSceneStage({}, [](SceneStage& stage) -> std::string {
+    return nativerender::runSceneStage(uncaptured(), [](SceneStage& stage) -> std::string {
         if (!pumpUntil(stage.window, [&] { return stage.engine.statistics().presented > 5; }))
             return "no frame was presented: " + stage.engine.lastFailure();
         stage.window.close();

@@ -84,7 +84,10 @@ drawn but transparent, and leave the keyboard, the mouse and the front alone ([W
 The local Mac of the maintainer sets it (`.github/macos-runner`); hosted runners do not, so they still run the windows as an
 application opens them. `WKWebViewLifecycle-agent-application`, `-load-reveal` and `-present-timeout` ignore it, because the
 Dock policy and the window becoming opaque are what they check: each shows a window for a moment. `-window-context` opens a
-native menu, which AppKit cannot make transparent, for less than a tenth of a second.
+native menu, which AppKit cannot make transparent, for less than a tenth of a second. The tests that read what the window
+shows also open an ordinary one, since the system composites nothing of a transparent window: `MetalPresenter-window`,
+`-window-buffer`, `NativeSceneStage-scene`, `-hud` and `-glass`. Each takes the keyboard for at most a few seconds, and may fail if
+it is covered meanwhile.
 
 The six developer integration parts (`DeveloperBrowserIntegration`, `-scripts`, `-typescript`, `-jasmine`, `-terminal`,
 `-workspace`) are six processes, each with its project, origin and visible window, which CTest runs side by side.
