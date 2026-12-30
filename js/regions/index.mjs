@@ -201,30 +201,29 @@ export function publishRegions(webFront, options = {}) {
     };
     // Whether a region has an animation past its end that the engine has not ended yet. WebKit then places the element near the start of
     // the animation, which it says running or finished: out of a frame, where `currentTime` stays that of the last one, and at times in
-    // one. A finished animation that keeps its last place stays listed: it is settled in a frame, or once it ended before the wait for one.
-    let armed = 0;
+    // one. A finished animation that keeps its last place stays listed: it is settled in a frame, and once one came since its end.
+    let frame = 0;
     const overrun = drawn => view.document.getAnimations().some(animation => {
         const {startTime, playbackRate: rate, timeline, playState} = animation;
         if (startTime === null || rate === 0 || timeline !== view.document.timeline) return false;
         const {endTime, fill} = animation.effect?.getComputedTiming() ?? {};
         const end = startTime + (rate > 0 ? endTime / rate : 0);
-        const settled = playState === 'finished' && (fill === 'forwards' || fill === 'both') && (drawn || end < armed);
+        const settled = playState === 'finished' && (fill === 'forwards' || fill === 'both') && (drawn || end < frame);
         return (drawn ? timeline.currentTime : view.performance.now()) >= end && !settled && moves(animation);
     });
 
-    let fallback = 0, waits = 0;
+    let fallback = 0, armed = 0;
     const send = drawn => {
+        if (drawn) frame = view.performance.now();
         if (!scheduled) return;
         const description = disposed || epoch === 0 ? null : collectRegions(view, options);
         // The next frame gives the right place. A page that draws none for a second publishes what it has.
-        if (description && waits < 10 && overrun(drawn)) {
-            ++waits;
+        if (description && view.performance.now() - armed < 1000 && overrun(drawn)) {
             view.clearTimeout(fallback);
             if (drawn) view.requestAnimationFrame(() => send(true));
             fallback = view.setTimeout(send, 100, false);
             return;
         }
-        waits = 0;
         scheduled = false;
         view.clearTimeout(fallback);
         if (!description) return;
