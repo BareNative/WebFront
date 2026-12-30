@@ -726,6 +726,24 @@ int scale() {
     return 0;
 }
 
+/// Notes in the page the pointer events it receives, those the test did not send included, and its size and scale at each end of a
+/// gesture. A drag of 100 pixels once turned the camera by 90.37, which no event of the test explains (#1295): what is noted is said
+/// when the drag fails. The first 40 events are kept, and the others counted.
+constexpr auto recordGestures = R"js((() => {
+    const kept = [], started = performance.now();
+    let more = 0;
+    const page = () => `page ${innerWidth}x${innerHeight} scale ${devicePixelRatio} zoom ${visualViewport.scale}`;
+    const before = page();
+    for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"])
+        addEventListener(type, (event) => {
+            if (kept.length === 40) { ++more; return; }
+            kept.push(`${(performance.now() - started).toFixed(1)} ms ${type} at ${event.clientX},${event.clientY} screen ${event.screenX},${event.screenY} `
+                + `id ${event.pointerId} buttons ${event.buttons} trusted ${event.isTrusted}`);
+        }, {capture: true, passive: true});
+    globalThis.gestureRecord = () => [`before: ${before}`, ...kept, `${more} more events`, `after: ${page()}`].join("\n");
+    return "recording";
+})())js";
+
 /// The page of the example, served by a real WebFront application to the web view that the window mounted, proves it is that view
 /// and gives a command to the scene that a real Metal engine presents; a refused value rejects the page's Promise. The page relays
 /// the gestures from its animation frames, which WebKit stops in a covered window: they are then said not to be verified, while a
@@ -808,12 +826,20 @@ int command(bool covering = false) {
             if (!waitFor("document.visibilityState", "hidden"))
                 return "the page of a covered window does not find itself hidden";
         }
+        if (window.evaluate(recordGestures, 2s) != "recording")
+            return "the page does not note the gestures";
         mouse(1UL, 100);
         mouse(6UL, 150);
         mouse(6UL, 200);
         mouse(2UL, 200);
-        if (!relayed([&] { return std::fabs(controls.snapshot().first.camera.azimuth - (0.6 - 1.0)) < 0.05; }))
-            return notVerified ? "" : "a drag over the scene did not orbit the camera: azimuth " + std::to_string(controls.snapshot().first.camera.azimuth);
+        const bool orbited  = relayed([&] { return std::fabs(controls.snapshot().first.camera.azimuth - (0.6 - 1.0)) < 0.05; });
+        const auto recorded = window.evaluate("gestureRecord()", 2s).value_or("the page did not say what it received");
+        if (!orbited && !notVerified)
+            return "a drag over the scene did not orbit the camera: azimuth " + std::to_string(controls.snapshot().first.camera.azimuth) + '\n' + recorded;
+        if (!orbited)
+            return "";
+        if (!recorded.contains("pointerdown at ") || !recorded.contains("pointermove at "))  // or a failure would say nothing
+            return "the page did not note the gesture that it followed:\n" + recorded;
         if (controls.snapshot().first.camera.distance != 6)
             return "a drag changed the distance, which the page holds at its own value";
         // A gesture interrupted before its frame is forgotten: the next command does not carry it.
