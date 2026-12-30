@@ -48,6 +48,7 @@ public:
         std::string   unavailable{};     ///< Why nothing was watched; empty when it was.
         std::uint64_t missedUpdates{0};  ///< Desktop updates that came and went between two looks: their frames have no time.
         unsigned      moves{0};          ///< Times the scene moved and was looked for again.
+        bool          watching{false};   ///< The desktop is read where the scene is: a frame first shown from now on has its own time.
     };
 
     DesktopCapture(HWND scene, Shown shown)
@@ -72,6 +73,7 @@ private:
     void fail(const char* why) {
         const std::scoped_lock lock{mutex};
         result.unavailable = why;
+        result.watching    = false;
     }
 
     static Turn turnOf(DXGI_MODE_ROTATION rotation) noexcept {
@@ -101,6 +103,7 @@ private:
                     moved = Clock::now();
                     const std::scoped_lock lock{mutex};
                     ++result.moves;
+                    result.watching = false;
                 }
                 continue;
             }
@@ -171,6 +174,10 @@ private:
         const auto       tail  = inDuplicatedImage({start.x + frameMarkerWidth - 1, start.y}, width, height, turn);
         const D3D11_BOX  box{std::min(first.x, tail.x), std::min(first.y, tail.y), 0, std::max(first.x, tail.x) + 1, std::max(first.y, tail.y) + 1, 1};
         watching = true;
+        {
+            const std::scoped_lock lock{mutex};
+            result.watching = true;
+        }
         while (!stop.stop_requested()) {
             POINT now{0, 0};
             ClientToScreen(scene, &now);

@@ -863,13 +863,17 @@ int displayTimes() {
                                              const std::scoped_lock lock{mutex};
                                              shown.try_emplace(sequence, at);
                                          }};
-    run.window->pumpFor(200ms);
+    // A frame shown before the capture reads the desktop would get the time of its first look, on a loaded machine a second later.
+    const auto watched = [&](unsigned moves) {
+        const auto report = capture.report();
+        return (report.watching && report.moves >= moves) || !report.unavailable.empty();
+    };
+    require(pumpUntil(*run.window, [&] { return watched(0); }), "the capture of the desktop did not start");
     const auto seen = [&](std::uint64_t sequence) {
         const std::scoped_lock lock{mutex};
         return shown.contains(sequence);
     };
-    bool          moved = false;
-    std::uint64_t sent  = 0;
+    std::uint64_t sent = 0;
     for (std::uint64_t sequence = 1; sequence <= 30; ++sequence) {
         auto lease = run.session.surface().borrow();
         require(lease.has_value(), "no borrow of a presentable surface");
@@ -880,7 +884,7 @@ int displayTimes() {
         submitLeased(*engine, *run.window, std::make_shared<gfx::Lease>(std::move(*lease)), sequence);
         sent = sequence;
         // A frame that is not seen ends the run: the reason is looked for below.
-        if (!pumpUntil(*run.window, [&] { return seen(sequence) || !capture.report().unavailable.empty(); }) || !seen(sequence))
+        if (!pumpUntil(*run.window, [&] { return seen(sequence) || !capture.report().unavailable.empty(); }))
             break;
         if (sequence == 15) {
             RECT frame{};
@@ -889,7 +893,8 @@ int displayTimes() {
             nativerender::winstage::bringSceneOnScreen(run.window->nativeWindow(), run.window->sceneWindow());
             RECT after{};
             GetWindowRect(run.window->nativeWindow(), &after);
-            moved = after.left != frame.left || after.top != frame.top;
+            if (after.left != frame.left || after.top != frame.top)
+                require(pumpUntil(*run.window, [&] { return watched(1); }), "the capture did not follow the window that moved");
         }
     }
     require(pumpUntil(*run.window, [&] { return engine->completedFrames() == sent; }), "the frames did not all complete: " + engine->lastFailure());
@@ -906,7 +911,6 @@ int displayTimes() {
         throw Skip{why};
     std::cout << shown.size() << " of 30 frames were seen on the desktop, " << capture.report().missedUpdates << " updates missed\n";
     require(shown.size() == 30, "frame " + std::to_string(sent) + " was not seen on the desktop, although no other frame followed it");
-    require(!moved || capture.report().moves >= 1, "the capture did not notice that the window moved");
     std::int64_t previous = 0;
     for (const auto& [sequence, at] : shown) {
         require(submitted.contains(sequence), "the capture read a frame that was never submitted");
