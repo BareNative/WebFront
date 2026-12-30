@@ -208,7 +208,8 @@ export function publishRegions(webFront, options = {}) {
         if (startTime === null || rate === 0 || timeline !== view.document.timeline) return false;
         const {endTime, fill} = animation.effect?.getComputedTiming() ?? {};
         const end = startTime + (rate > 0 ? endTime / rate : 0);
-        const settled = playState === 'finished' && (fill === 'forwards' || fill === 'both') && (drawn || end < frame);
+        const kept = fill === 'both' || fill === (rate > 0 ? 'forwards' : 'backwards');
+        const settled = playState === 'finished' && kept && (drawn || end < frame);
         return (drawn ? timeline.currentTime : view.performance.now()) >= end && !settled && moves(animation);
     });
 
