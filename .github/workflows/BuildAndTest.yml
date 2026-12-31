@@ -552,9 +552,10 @@ jobs:
             --phase "Build=${WEBFRONT_BUILD_SECONDS:-}" --phase "Test steps=${WEBFRONT_TEST_SECONDS:-}" \
             | tee -a "$GITHUB_STEP_SUMMARY"
       # A case that grows is seen in the pull request that makes it grow (test/tools/case-budgets.json, docs/TEST_TIERS.md). The
-      # full tier runs its cases three times under more load: it is not checked.
+      # full tier runs its cases three times under more load: it is not checked. Nor is the job of the native scenes when a pull
+      # request of documents leaves it no case to run.
       - name: Check the time budget of the cases
-        if: github.event_name == 'pull_request' && env.FULL_TIER != 'true'
+        if: github.event_name == 'pull_request' && env.FULL_TIER != 'true' && (env.WEBFRONT_PART != 'scenes' || env.WEBFRONT_STANDARD != 'false')
         shell: bash
         run: |
           python="$(command -v python3 || command -v python)"

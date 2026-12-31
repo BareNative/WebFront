@@ -93,5 +93,26 @@ class CiTimingsTests(unittest.TestCase):
         self.assertEqual(duration(3600), "60 min 00 s")
 
 
+
+class Workflow(unittest.TestCase):
+    def test_the_budget_is_checked_only_where_a_test_step_wrote_a_report(self):
+        # A pull request of documents runs no case of the native scenes: its job has nothing to check (#966).
+        workflow = (pathlib.Path(__file__).parents[2] / ".github/workflows/BuildAndTest.yml").read_text(encoding="utf-8")
+
+        def runs(step, part, standard):
+            body = re.search(rf"\n      - name: {re.escape(step)}\n(.*?)(?=\n      - |\Z)", workflow, re.DOTALL)
+            self.assertIsNotNone(body, step)
+            expression = re.search(r"^        if: (.+)$", body[1], re.MULTILINE)[1]
+            values = {"github.event_name": "pull_request", "env.FULL_TIER": "false", "env.WEBFRONT_PART": part, "env.WEBFRONT_STANDARD": standard}
+            expression = re.sub(r"(?:github|env)\.\w+", lambda name: repr(values[name[0]]), expression)
+            return eval(expression.replace("&&", " and ").replace("||", " or "), {"__builtins__": {}})
+
+        for part in ("all", "unit", "web", "scenes"):
+            for standard in ("true", "false"):
+                reported = runs("Fast tests", part, standard) or runs("Test C++ and native browser integration", part, standard)
+                with self.subTest(part=part, standard=standard):
+                    self.assertEqual(runs("Check the time budget of the cases", part, standard), reported)
+
+
 if __name__ == "__main__":
     unittest.main()
