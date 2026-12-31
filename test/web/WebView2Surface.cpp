@@ -842,11 +842,15 @@ int present(nativerender::VulkanEngine::Shading shading = nativerender::VulkanEn
 /// The GPU times every frame, and a duplication of the desktop reads in them which frame it shows: every frame is seen,
 /// after its submission and in their order, also once the window moved in the middle. Each frame stays on the desktop until the capture
 /// read it: the capture gives the latest image only, and on a loaded machine without a GPU one read lasts longer than several
-/// frames (#1295). Skipped where no window can be seen or the desktop cannot be duplicated.
+/// frames (#1295). The window stays above those that the tests beside it open: a frame under one of them reaches the desktop only once
+/// that window is gone. A failure says what happened to its frame. Skipped where no window can be seen or the desktop cannot be duplicated.
 int displayTimes() {
     needBackend();
     std::mutex                            mutex;
-    std::map<std::uint64_t, std::int64_t> shown, submitted;
+    std::map<std::uint64_t, std::int64_t> shown, read, submitted;
+    std::map<std::uint64_t, std::int64_t> returned;   // when the engine gave the thread back
+    std::map<std::uint64_t, std::string>  unseenFor;  // what kept the marker of the frame from being seen while it was waited for
+    std::map<std::uint64_t, unsigned>     restarts;   // of the capture, while the frame was waited for
     std::map<std::uint64_t, double>       gpu;
     nativerender::VulkanEngine::Options   options;
     options.marker = true;
@@ -859,9 +863,12 @@ int displayTimes() {
         throw Skip{why};
     auto run = start();
     nativerender::winstage::bringSceneOnScreen(run.window->nativeWindow(), run.window->sceneWindow());
+    require(SetWindowPos(run.window->nativeWindow(), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != 0,
+            "Windows refused to keep the window above the others");
     nativerender::DesktopCapture capture{run.window->sceneWindow(), [&](std::uint64_t sequence, std::int64_t at) {
                                              const std::scoped_lock lock{mutex};
-                                             shown.try_emplace(sequence, at);
+                                             if (shown.try_emplace(sequence, at).second)
+                                                 read[sequence] = nativerender::winstage::steadyNanoseconds();
                                          }};
     // A frame shown before the capture reads the desktop would get the time of its first look, on a loaded machine a second later.
     const auto watched = [&](unsigned moves) {
@@ -881,10 +888,18 @@ int displayTimes() {
             const std::scoped_lock lock{mutex};
             submitted[sequence] = nativerender::winstage::steadyNanoseconds();
         }
+        const auto movesBefore = capture.report().moves;
         submitLeased(*engine, *run.window, std::make_shared<gfx::Lease>(std::move(*lease)), sequence);
-        sent = sequence;
+        sent               = sequence;
+        returned[sequence] = nativerender::winstage::steadyNanoseconds();
+        const bool ended   = pumpUntil(*run.window, [&] {
+            if (auto why = nativerender::winstage::whyUnseenAt(run.window->nativeWindow(), run.window->sceneWindow(), {0, 0}); !why.empty())
+                unseenFor[sequence] = std::move(why);
+            return seen(sequence) || !capture.report().unavailable.empty();
+        });
+        restarts[sequence] = capture.report().moves - movesBefore;
         // A frame that is not seen ends the run: the reason is looked for below.
-        if (!pumpUntil(*run.window, [&] { return seen(sequence) || !capture.report().unavailable.empty(); }))
+        if (!ended)
             break;
         if (sequence == 15) {
             RECT frame{};
@@ -910,12 +925,22 @@ int displayTimes() {
     if (const auto why = capture.report().unavailable; !why.empty())
         throw Skip{why};
     std::cout << shown.size() << " of 30 frames were seen on the desktop, " << capture.report().missedUpdates << " updates missed\n";
-    require(shown.size() == 30, "frame " + std::to_string(sent) + " was not seen on the desktop, although no other frame followed it");
+    // What happened to a frame, for a failure: every time counts from its submission.
+    const auto story = [&](std::uint64_t sequence) {
+        const auto since = [&](std::int64_t at) { return std::to_string((at - submitted[sequence]) / 1'000'000) + " ms"; };
+        auto text = "the engine took it in " + since(returned[sequence]) + ", its GPU time is " + std::to_string(std::lround(gpu[sequence] * 1000)) + " ms";
+        if (shown.contains(sequence))
+            text += ", the desktop showed it after " + since(shown[sequence]) + ", the capture read it after " + since(read[sequence]);
+        text += ", the capture started again " + std::to_string(restarts[sequence]) + " times meanwhile";
+        return text + (unseenFor.contains(sequence) ? ", and while it was waited for: " + unseenFor[sequence] : ", and nothing was found over it");
+    };
+    require(shown.size() == 30, "frame " + std::to_string(sent) + " was not seen on the desktop, although no other frame followed it: " + story(sent));
     std::int64_t previous = 0;
     for (const auto& [sequence, at] : shown) {
         require(submitted.contains(sequence), "the capture read a frame that was never submitted");
         require(at >= submitted[sequence], "a frame was shown before it was submitted");
-        require(at - submitted[sequence] < 1'000'000'000, "a frame was shown more than a second after it was submitted");
+        require(at - submitted[sequence] < 1'000'000'000,
+                "frame " + std::to_string(sequence) + " was shown more than a second after it was submitted: " + story(sequence));
         require(at >= previous, "the frames were not shown in their order");
         previous = at;
     }
