@@ -65,10 +65,16 @@ for layout in over beside; do
     done
     case ";$report" in
         *";remounted=yes;"*) ;;
-        *)  # what WebKit did of the second page: its process, its navigation, its resources
-            echo "$layout: WebKit in the last minute"
+        *)  # what WebKit did of the second page: its process, its navigation, its resources; and what became of the launch of that process, from
+            # the request to the process and back. RunningBoard was seen to launch one process at a time (iOS 26.5): every launch is shown, since a long one holds the next.
+            echo "$layout: WebKit and the launches of the system in the last minute"
+            webkit='process == "webfront_uikit_scene" AND subsystem == "com.apple.WebKit" AND category IN {"Loading", "ResourceLoading", "Process"}'
+            asked='process IN {"webfront_uikit_scene", "runningboardd"} AND subsystem == "com.apple.extensionkit" AND category == "launch"'
+            launched='process == "runningboardd" AND (eventMessage BEGINSWITH "Executing launch request" OR eventMessage CONTAINS ": start ")'
+            spawned='process == "launchd_sim" AND subsystem CONTAINS "com.apple.WebKit." AND NOT eventMessage BEGINSWITH "internal event" AND NOT eventMessage BEGINSWITH "job state"'
+            answered='process == "webfront_uikit_scene" AND subsystem == "com.apple.runningboard" AND eventMessage CONTAINS "launch request"'
             xcrun simctl spawn "$device" log show --last 60s --style compact --info \
-                --predicate 'process == "webfront_uikit_scene" AND subsystem == "com.apple.WebKit" AND category IN {"Loading", "ResourceLoading", "Process"}' 2>&1 | cut -c1-300 | tail -n 200 || true ;;
+                --predicate "($webkit) OR ($asked) OR ($launched) OR ($spawned) OR ($answered)" 2>&1 | cut -c1-300 | tail -n 600 || true ;;
     esac
     if [ "$layout" = over ]; then
         case ";$report" in *";blockView=page,"*) ;; *) echo "over: the block of the page is not a view of WebKit"; status=1 ;; esac
