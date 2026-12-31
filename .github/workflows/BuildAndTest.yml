@@ -516,16 +516,21 @@ jobs:
           lcov --ignore-errors inconsistent,inconsistent --list coverage.info
       - name: Collect macOS browser crash diagnostics
         if: failure() && runner.os == 'macOS'
-        timeout-minutes: 1
+        timeout-minutes: 3
         shell: bash
         run: |
           mkdir -p build/diagnostics
           /usr/bin/log show --last 15m --style compact \
             --predicate 'process CONTAINS "WebKit" OR process == "developer_integration"' \
             > build/diagnostics/webkit.log 2>&1 || true
+          # When WebKit's GPU processes stop answering one after the other, the reason is outside of them (#1295).
+          /usr/bin/log show --last 15m --style compact \
+            --predicate '(process == "kernel" AND (eventMessage CONTAINS[c] "gpu" OR eventMessage CONTAINS "AGX" OR eventMessage CONTAINS "IOSurface" OR eventMessage CONTAINS[c] "memorystatus")) OR (process == "WindowServer" AND (messageType == error OR messageType == fault)) OR process CONTAINS "MTLCompilerService"' \
+            2>&1 | tail -n 20000 > build/diagnostics/system-gpu.log || true
+          { ps -Ao pid,ppid,stat,etime,time,rss,comm; vm_stat; sysctl vm.swapusage kern.num_files kern.num_vnodes; } > build/diagnostics/processes.txt 2>&1 || true
           shopt -s nullglob
           for directory in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
-            for report in "$directory"/*WebKit* "$directory"/*WebContent* "$directory"/*developer_integration*; do
+            for report in "$directory"/*WebKit* "$directory"/*WebContent* "$directory"/*developer_integration* "$directory"/*WindowServer*; do
               if [ -f "$report" ]; then cp "$report" build/diagnostics/; fi
             done
           done
