@@ -627,6 +627,7 @@ int main() {
   needs no other type.
 - `show()` and `start()` initialize the frontend first. If that throws, the server has not started, so `run()` can still
   serve on the same object. Calling `initializeFrontend()` apart tells this failure from one of the application.
+- **WebKitGTK** tries the display once per process, as GTK does: after a failure, only a new process can open the window.
 - **WebView2** finds its missing runtime, and **CEF** its missing display, when the window opens (the table above): `show()`
   throws after it started the server, and stops it for good. Destroy that application, construct another of the same type and
   call `run()` on it.

@@ -95,6 +95,7 @@ public:
     };
 
     int (*init)()                                                                 = symbol<decltype(init)>("gtk_init_check");
+    Object (*displayDefault)()                                                    = symbol<decltype(displayDefault)>("gdk_display_get_default");
     Object (*windowNew)()                                                         = symbol<decltype(windowNew)>("gtk_window_new");
     void (*windowTitle)(Object, const char*)                                      = symbol<decltype(windowTitle)>("gtk_window_set_title");
     const char* (*windowGetTitle)(Object)                                         = symbol<decltype(windowGetTitle)>("gtk_window_get_title");
@@ -322,7 +323,8 @@ inline void initialize(SandboxMode mode = SandboxMode::development) {
     };
     bool displayOpened = false;
     try {
-        displayOpened = api().init();
+        // GTK tries once: after a failure, gtk_init_check() answers that it is initialized, still without a display.
+        displayOpened = api().init() && api().displayDefault();
     } catch (...) {
         acceptSandbox();  // a refused sandbox is reported first, whatever else fails
         throw;

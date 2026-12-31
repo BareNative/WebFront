@@ -52,6 +52,7 @@ void noDisplay() {
     unsetenv("DISPLAY");
     unsetenv("WAYLAND_DISPLAY");
     expectFailure([] { Frontend::initialize(); }, "display");
+    expectFailure([] { Frontend::initialize(); }, "display");  // GTK answers the second time that it is initialized
     // One application type (#1359): constructed without a session, refused its window, and serving all the same.
     App app{
         webfront::WebFrontConfig{.port = "0", .deferFrontend = true}
