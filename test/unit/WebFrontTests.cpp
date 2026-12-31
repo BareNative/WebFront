@@ -294,10 +294,10 @@ const Scenario selectingFrontend{
         });
 #endif
 #if !defined(WEBFRONT_EMBED_WEBVIEW2) || !defined(_WIN32)
-        then("opening WebView2 explains which option to enable", [&] {
-            using App = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, frontend::WebView2Frontend>;
-            App app("9200");
-            requireThrows([&] { app.openWindow("index.html"); },
+        then("WebView2's initialization and opening name the enabling option", [&] {
+            requireThrows([&] { frontend::WebView2Frontend::initialize(); },
+                          equals("WebView2Frontend is unavailable. Configure on Windows with -DWEBFRONT_EMBED_WEBVIEW2=ON"));
+            requireThrows([&] { frontend::WebView2Frontend::open("9200", "index.html"); },
                           equals("WebView2Frontend is unavailable. Configure on Windows with -DWEBFRONT_EMBED_WEBVIEW2=ON"));
         });
 #endif

@@ -8,6 +8,7 @@
 // LLM: Windows only; each case expects a precise diagnostic
 
 #include "../driver/TestFrontend.hpp"
+#include <webfront/frontend/ServerOnly.hpp>
 #include <webfront/system/NativeFS.hpp>
 #include <webfront/utils/Json.hpp>
 #include <webfront/WebFront.hpp>
@@ -16,6 +17,7 @@
 #include <chrono>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <map>
 #include <regex>
@@ -946,6 +948,38 @@ int expectOpenFailure(std::string_view port, std::string_view diagnostic) {
     return 1;
 }
 
+/// A machine without the Evergreen runtime (#1359): found by initialize(), before the server starts.
+int missingRuntime() {
+    SetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", L"C:\\WebFront-runtime-does-not-exist");
+    using webfront::frontend::WebView2Frontend;
+    const auto refused = [](auto&& operation) {
+        try {
+            operation();
+        } catch (const std::exception& error) {
+            return std::string_view(error.what()).find("Evergreen Runtime") != std::string_view::npos;
+        }
+        return false;
+    };
+    require(refused([] { WebView2Frontend::initialize(); }), "initialize() does not report the missing runtime");
+    require(expectOpenFailure("0", "Evergreen Runtime") == 0, "open() does not report the missing runtime");
+
+    using Either = webfront::frontend::NativeOrBrowserFrontendFor<WebView2Frontend, webfront::frontend::ServerOnlyFrontend>;
+    Either::initialize();
+    require(!Either::usesNativeWindow(), "NativeOrBrowserFrontendFor does not fall back");
+
+    App app{
+        webfront::WebFrontConfig{.port = "0", .deferFrontend = true}
+    };
+    require(refused([&] { app.show("no-bridge.html"); }), "show() does not report the missing runtime");
+    std::promise<void> served;
+    std::jthread       server([&] { app.run(); });
+    const bool         posted  = app.post([&] { served.set_value(); });
+    const bool         serving = posted && served.get_future().wait_for(std::chrono::seconds(10)) == std::future_status::ready;
+    app.stop();
+    require(serving, "The application does not serve without its window");
+    return 0;
+}
+
 class EarlyNativeClose {
 public:
     bool closeSent = false;
@@ -1049,12 +1083,8 @@ int run(std::string_view mode) {
         {  "late-navigation-failure",                                                             lateNavigationFailure                          },
         {"secondary-startup-timeout",                                                           secondaryStartupTimeout},
         {                      "mta",                                                                         rejectMta                          },
-        {          "missing-runtime",
-         [] {
-         SetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", L"C:\\WebFront-runtime-does-not-exist");
-         return expectOpenFailure("0", "Evergreen Runtime");
-         }},
-        {            "refused-focus",                                                                      refusedFocus                                                                                                           },
+        {          "missing-runtime",                                                                    missingRuntime},
+        {            "refused-focus",                                                                      refusedFocus                          },
         {          "refused-opacity",                                                                    refusedOpacity},
         {             "refused-view",                                                                       refusedView                          },
         {    "refused-view-for-good",                                                                refusedViewForGood},

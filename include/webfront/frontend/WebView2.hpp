@@ -1411,6 +1411,16 @@ inline bool closeSecondary(const std::string& page) {
     return Windows::instance().close(page);
 }
 
+/// Throws when the Evergreen runtime is not installed. Needs no COM apartment, starts no process and opens nothing.
+inline void requireRuntime() {
+    LPWSTR                                                   rawVersion = nullptr;
+    const auto                                               available  = GetAvailableCoreWebView2BrowserVersionString(nullptr, &rawVersion);
+    const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> version(rawVersion, CoTaskMemFree);
+    if (FAILED(available) || !version)
+        throw std::runtime_error("WebView2 runtime not found. Install Microsoft Edge WebView2 Evergreen Runtime: "
+                                 "https://developer.microsoft.com/microsoft-edge/webview2/");
+}
+
 inline void open(std::string_view                     address,
                  std::string_view                     port,
                  std::string_view                     file,
@@ -1426,13 +1436,8 @@ inline void open(std::string_view                     address,
             closeTrace().note(CloseStage::released);
         }
     } released;
-    Apartment                                                apartment;
-    LPWSTR                                                   rawVersion = nullptr;
-    const auto                                               available  = GetAvailableCoreWebView2BrowserVersionString(nullptr, &rawVersion);
-    const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> version(rawVersion, CoTaskMemFree);
-    if (FAILED(available) || !version)
-        throw std::runtime_error("WebView2 runtime not found. Install Microsoft Edge WebView2 Evergreen Runtime: "
-                                 "https://developer.microsoft.com/microsoft-edge/webview2/");
+    Apartment apartment;
+    requireRuntime();  // open() may be called without initialize()
     auto session                = std::make_shared<Session>(options.startupTimeout);
     session->contentPolicy      = std::move(contentPolicy);
     session->viewLaunch         = options.launch;
@@ -1481,11 +1486,13 @@ struct WebView2Native {
     static constexpr std::string_view enable              = "Configure on Windows with -DWEBFRONT_EMBED_WEBVIEW2=ON";
     using Host    = WebView2Frontend;  // the hosts are those of WebView2Frontend whichever options provider configures it
     using Options = WebView2Options;
-    /// Nothing to initialize: the COM apartment belongs to each open(), so a build without the engine fails there.
-    static void initializeNative() { }
 #if defined(WEBFRONT_EMBED_WEBVIEW2) && defined(_WIN32)
     static constexpr bool compiled = true;
-    static void           openNative(std::string_view address, std::string_view port, std::string_view file, const Options& options) {
+    /// Only looks for the runtime: the COM apartment belongs to each open().
+    static void initializeNative() {
+        detail::webview2::requireRuntime();
+    }
+    static void openNative(std::string_view address, std::string_view port, std::string_view file, const Options& options) {
         detail::webview2::open(address, port, file, options);
     }
     static void closeNative(const NativeWindowHandle& window) {
