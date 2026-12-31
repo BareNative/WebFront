@@ -89,39 +89,6 @@ if(result EQUAL 0 OR EXISTS "${WORK}/build/test-results-2.xml" OR EXISTS "${WORK
     message(FATAL_ERROR "The runner must stop at the first failed suite: ${output}${error}")
 endif()
 
-# The graphics anomalies of the journal are kept pass by pass, for a repeated suite only; a journal that cannot be read fails nothing.
-if(NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
-    set(anomalies "${WORK}/build/diagnostics/gpu-anomalies.txt")
-    file(WRITE "${WORK}/source/mutate.cmake" "")
-    file(WRITE "${WORK}/log" [=[#!/bin/sh
-echo "Timestamp               Ty Process[PID:TID]"
-echo "2026-12-31 17:42:41.290 F  kernel[0:15d] (IOGPUFamily) GPU hang: AppleParavirtGPU HardwareDiagnosisReport (BEGIN); one [two"
-echo " name=Exec written=1 read=1"
-]=])
-    file(WRITE "${WORK}/unreadable" "#!/bin/sh\necho 'no journal; here' >&2\nexit 64\n")
-    file(CHMOD "${WORK}/log" "${WORK}/unreadable" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
-    run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DREPEAT=2 -DSYSTEM_LOG=${WORK}/log
-        -P "${ROOT}/test/cmake/RunTestSuite.cmake")
-    set(kept "")
-    if(EXISTS "${anomalies}")
-        file(READ "${anomalies}" kept)
-    endif()
-    if(NOT result EQUAL 0 OR NOT kept MATCHES "pass 1, [^\n]*: 1 graphics anomalies[^\n]*\n2026[^\n]*GPU hang[^\n]*\npass 2, [^\n]*: 1 graphics"
-        OR kept MATCHES "name=Exec")
-        message(FATAL_ERROR "The anomalies of each pass must be kept: ${kept}${output}${error}")
-    endif()
-    run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DREPEAT=2 -DSYSTEM_LOG=${WORK}/unreadable
-        -P "${ROOT}/test/cmake/RunTestSuite.cmake")
-    if(NOT result EQUAL 0 OR NOT output MATCHES "pass 2, [^\n]*incomplete")
-        message(FATAL_ERROR "A journal that cannot be read must be said, and fail nothing: ${output}${error}")
-    endif()
-    run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DREPEAT=1 -DSYSTEM_LOG=${WORK}/log
-        -P "${ROOT}/test/cmake/RunTestSuite.cmake")
-    if(NOT result EQUAL 0 OR EXISTS "${anomalies}")
-        message(FATAL_ERROR "A single pass must not read the journal: ${output}${error}")
-    endif()
-endif()
-
 # Worker bounds are checked before CTest can accidentally choose unbounded parallelism.
 foreach(parallel 0 -1 invalid)
     run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DPARALLEL=${parallel}
@@ -183,4 +150,37 @@ run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/labels/build -DCONFIG
     -P "${ROOT}/test/cmake/RunTestSuite.cmake")
 if(result EQUAL 0)
     message(FATAL_ERROR "Without an exclusion the portability test must run and fail: ${output}${error}")
+endif()
+
+# The graphics anomalies of the journal are kept pass by pass, for a repeated suite only; a journal that cannot be read fails nothing.
+if(NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
+    set(anomalies "${WORK}/build/diagnostics/gpu-anomalies.txt")
+    file(WRITE "${WORK}/source/mutate.cmake" "")
+    file(WRITE "${WORK}/log" [=[#!/bin/sh
+echo "Timestamp               Ty Process[PID:TID]"
+echo "2026-12-31 17:42:41.290 F  kernel[0:15d] (IOGPUFamily) GPU hang: AppleParavirtGPU HardwareDiagnosisReport (BEGIN); one [two"
+echo " name=Exec written=1 read=1"
+]=])
+    file(WRITE "${WORK}/unreadable" "#!/bin/sh\necho 'no journal; here' >&2\nexit 64\n")
+    file(CHMOD "${WORK}/log" "${WORK}/unreadable" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DREPEAT=2 -DSYSTEM_LOG=${WORK}/log
+        -P "${ROOT}/test/cmake/RunTestSuite.cmake")
+    set(kept "")
+    if(EXISTS "${anomalies}")
+        file(READ "${anomalies}" kept)
+    endif()
+    if(NOT result EQUAL 0 OR NOT kept MATCHES "pass 1, [^\n]*: 1 graphics anomalies[^\n]*\n2026[^\n]*GPU hang[^\n]*\npass 2, [^\n]*: 1 graphics"
+        OR kept MATCHES "name=Exec")
+        message(FATAL_ERROR "The anomalies of each pass must be kept: ${kept}${output}${error}")
+    endif()
+    run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DREPEAT=2 -DSYSTEM_LOG=${WORK}/unreadable
+        -P "${ROOT}/test/cmake/RunTestSuite.cmake")
+    if(NOT result EQUAL 0 OR NOT output MATCHES "pass 2, [^\n]*incomplete")
+        message(FATAL_ERROR "A journal that cannot be read must be said, and fail nothing: ${output}${error}")
+    endif()
+    run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DREPEAT=1 -DSYSTEM_LOG=${WORK}/log
+        -P "${ROOT}/test/cmake/RunTestSuite.cmake")
+    if(NOT result EQUAL 0 OR EXISTS "${anomalies}")
+        message(FATAL_ERROR "A single pass must not read the journal: ${output}${error}")
+    endif()
 endif()
