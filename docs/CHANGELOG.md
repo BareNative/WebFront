@@ -24,6 +24,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Changed
 
+- A debug build opens the cached developer environment about twice as fast (#1295)
 - A page that gives up on H.264 says in its console at which image, after how long, and what its decoder held ([video](VIDEO.md#showing-it-in-the-page), #1295)
 - A pull request into `develop` runs the iOS and Android CI jobs only when it changes what they compile or run; a push to `develop` runs them all ([test tiers](TEST_TIERS.md#mobile-jobs), #966)
 - A pull request into `develop` that changes the bridge or the CEF frontend runs the CEF browser integration by itself, and the sanitizers when it changes the bridge, the server or the network, with no manual dispatch ([test tiers](TEST_TIERS.md#advanced-checks), #966)
