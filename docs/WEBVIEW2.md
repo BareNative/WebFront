@@ -60,6 +60,14 @@ A literal `+` in the path is encoded as `%2B`: `show("a+b.html")` serves the fil
 
 The shared `path-encoding` lifecycle case opens `encoded path %23.html` under every frontend and checks the query and fragment (reaching the page proves the decoded filename); the Jasmine suite, which runs in a frame of the developer environment, serves `a+b.html` through the C++ URL builder. The unit tests also check this path at the system-browser launcher boundary and verifies shell quoting. On Windows the system browser is opened directly with `ShellExecute`, without a command shell; POSIX launches quote the URL as one argument.
 
+## A first connection that Windows refuses
+
+Rarely, `webFront.ready` rejects with "WebFront connection failed" although the server is listening. Chromium asks Windows for a random local port, and Windows refuses about one such connection in 16,000 (error 10055, `net::ERR_NO_BUFFER_SPACE`) before anything reaches the server. The defect is Chromium's ([crbug.com/572515601](https://crbug.com/572515601)): its sources try the connection again from version 161. It was measured with WebView2 158, and not in the system browser.
+
+WebFront does not try a first connection again: `webFront.reconnect` covers only a connection that was established ([reconnection](ASYNC_EXECUTION.md#reconnection)). Handle the rejection of `webFront.ready` in every page, as for any other failure, and tell the user that the page could not reach the application.
+
+WebFront's own CI turns the random port off (`TcpPortRandomizationWin`) in the browsers of its tests, so its results do not show this defect.
+
 ## Window visibility
 
 The per-opening options include `visible` (default `true`). Setting it to `false` creates the real native window and
