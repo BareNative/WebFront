@@ -354,9 +354,9 @@ name generated pages.
 What this does not check: a warning of the analyzer in a file that is not Windows code, as before, and in a Windows file
 that no unit of the pull request build compiles (the examples are not built), which the script names.
 
-## Windows: a pull request in two jobs (#966)
+## Windows: a pull request in three jobs (#966)
 
-A pull request into `develop` compiles and tests Windows in two jobs, by directory of the tests: `unit` builds `test/unit/all` and runs
+A pull request into `develop` compiles and tests Windows in three jobs. Two are the directories of the tests: `unit` builds `test/unit/all` and runs
 its cases and those of the root, `web` builds `test/web/all` and runs its cases (label `web-programs`). The compiler time of the
 `/Od` builds of 16 December 2026 (#978, three runs, empty cache, four compiles at a time) divides almost evenly, 143 units and
 48 units; the last two columns give what four workers need for each part when its units start in the same order:
@@ -370,6 +370,14 @@ its cases and those of the root, `web` builds `test/web/all` and runs its cases 
 No fixture crosses the two directories. Two programs of `test/unit` are started by cases of `test/web` and are built with them
 (`web_cases_other_programs`). The programs that open a window all are in `test/web`, so their chain stays in one job. It costs one more
 Windows runner, and a second configuration. A push, the weekly run and the full tier keep one job.
+
+The third job, `scenes`, takes from `web` the programs of the native scenes (`webview2_surface`, `scene_window`, `native_scene_stage`,
+`vulkan_presenter`: label `scene-programs`, target `scene_programs`). The programs that open a window run one at a time, because a
+window that another covers is not verified, and that chain was the length of the `web` job: 266 s of the 273 s of its test step on
+30 December 2026 (run 52771406806), of which 145 s for the scene programs. On a machine each, a window still has the screen to itself.
+The scene programs need no fixture and
+compile four units; `web` is configured without `WEBFRONT_ENABLE_NATIVE_RENDERING`, which is what registers them, so no unit is
+compiled twice. With the option, the cases of `test/web` are those of `scenes` and those of `web` without it, none in both.
 
 ## Who writes the shared compiler cache
 

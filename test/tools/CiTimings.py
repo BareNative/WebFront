@@ -133,7 +133,7 @@ def main(arguments=None):
     parser.add_argument("--slowest", type=int, default=10)
     parser.add_argument("--title", default="Build and test timings")
     parser.add_argument("--budget", help="limits to check instead of writing the summary (case-budgets.json)")
-    parser.add_argument("--platform", default="", help="the system whose total worker time --budget checks: Linux, macOS, or a part of Windows, Windows-unit or Windows-web")
+    parser.add_argument("--platform", default="", help="the system whose total worker time --budget checks: Linux, macOS, or a part of Windows: Windows-unit, Windows-web or Windows-scenes")
     options = parser.parse_args(arguments)
     paths = sorted({path for pattern in options.junit for path in glob.glob(pattern)})
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # also on Windows

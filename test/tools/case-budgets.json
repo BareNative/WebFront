@@ -4,6 +4,7 @@
   "worker": {
     "Linux": 3800,
     "Windows-unit": 900,
+    "Windows-scenes": 600,
     "Windows-web": 1800,
     "macOS": 3400
   },
