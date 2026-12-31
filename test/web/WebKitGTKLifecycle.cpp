@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <map>
@@ -51,6 +52,19 @@ void noDisplay() {
     unsetenv("DISPLAY");
     unsetenv("WAYLAND_DISPLAY");
     expectFailure([] { Frontend::initialize(); }, "display");
+    expectFailure([] { Frontend::initialize(); }, "display");  // GTK answers the second time that it is initialized
+    // One application type (#1359): constructed without a session, refused its window, and serving all the same.
+    App app{
+        webfront::WebFrontConfig{.port = "0", .deferFrontend = true}
+    };
+    expectFailure([&] { app.show("no-bridge.html"); }, "display");
+    std::promise<void> served;
+    std::jthread       server([&] { app.run(); });
+    const bool         posted  = app.post([&] { served.set_value(); });
+    const bool         serving = posted && served.get_future().wait_for(std::chrono::seconds(10)) == std::future_status::ready;
+    app.stop();
+    if (!serving)
+        throw std::runtime_error("The application does not serve without its window");
 }
 
 void sandboxEnvironment() {

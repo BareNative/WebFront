@@ -80,6 +80,8 @@ namespace webfront::frontend {
  * (NativeOrBrowserFrontend cannot once it fell back to the system browser); undeclared means it always can.
  * An optional static constexpr bool requiresMainThread tells that open() belongs to the process main thread
  * (frontend::requiresMainThread<Frontend>); webfront::UIThread refuses such a frontend at compile time.
+ * An optional static constexpr bool initializesFirst = true keeps initialize() in the constructor of the application whatever
+ * WebFrontConfig::deferFrontend says (frontend::initializesFirst<Frontend>).
  * An optional open(address, port, file) overload receives the configured address; build URLs with
  * detail::applicationUrl() so all frontends preserve the same URI-reference semantics.
  */
@@ -93,6 +95,12 @@ concept FrontendType = requires(std::string_view port, std::string_view file) {
 /// ViewLaunch::direct, instead of HTTP (ADR-017). It says so with `static constexpr bool directViews = true`.
 template <typename Frontend>
 inline constexpr bool supportsDirectViews = requires { requires Frontend::directViews; };
+
+/// Whether the application's constructor initializes the frontend even with WebFrontConfig::deferFrontend. CEF needs it: its
+/// child processes are this program started again, which must end in initialize() before they bind the application's port. A
+/// frontend says so with `static constexpr bool initializesFirst = true`.
+template <typename Frontend>
+inline constexpr bool initializesFirst = requires { requires Frontend::initializesFirst; };
 
 namespace detail {
 /// A frontend whose open() receives the ViewLaunch proof, which it may give to its view.
@@ -250,6 +258,7 @@ private:
 struct CEFNative {
     // CEF is initialized and run on the process main thread; another thread is not a qualified configuration.
     static constexpr bool             requiresMainThread = true;
+    static constexpr bool             initializesFirst   = true;         // a child process runs this program and ends in initialize()
     static constexpr bool             secondaryWindows   = false;        // (#616)
     static constexpr bool             compiled           = true;         // without CEF the functions of cef:: throw their own diagnostic
     static constexpr std::string_view name               = "CEFFrontend";
@@ -339,6 +348,7 @@ template <FrontendType Native, FrontendType Browser>
 struct NativeOrBrowserFrontendFor {
     static constexpr Action action{Native::action};
     static constexpr bool   requiresMainThread = frontend::requiresMainThread<Native> || frontend::requiresMainThread<Browser>;
+    static constexpr bool   initializesFirst   = frontend::initializesFirst<Native> || frontend::initializesFirst<Browser>;
     /// Whichever is used at run time must be closable on request: the plain system browser, which waits for Enter, is not.
     static constexpr bool endsOnRequest = frontend::endsOnRequest<Native> && frontend::endsOnRequest<Browser>;
 

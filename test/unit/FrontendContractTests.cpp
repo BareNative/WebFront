@@ -1723,3 +1723,105 @@ const Scenario windowCloseScenario{"A window close request is always released by
                                            });
                                        });
                                    }};
+
+namespace {
+/// An engine whose display comes and goes. `Tag` gives each case its own process-wide initialization.
+template <int Tag>
+struct DisplayFrontend {
+    static inline bool                 display         = false;
+    [[maybe_unused]] static inline int initializeCalls = 0;  // not read in every case
+    [[maybe_unused]] static inline int openCalls       = 0;
+    static constexpr frontend::Action  action{frontend::Action::closeServerAfterOpen};
+    static void                        initialize() {
+        ++initializeCalls;
+        if (!display)
+            throw std::runtime_error("no display");
+    }
+    static void open(std::string_view, std::string_view) {
+        ++openCalls;
+    }
+    static void launch(std::string_view, std::string_view, std::string_view) {
+        ++openCalls;
+    }
+};
+
+struct FirstFrontend : DisplayFrontend<4> {
+    static constexpr bool initializesFirst = true;
+};
+
+/// Whether run() serves until stop() on this application.
+template <typename App>
+bool servesWithoutWindow(App& app, const std::shared_ptr<LoopState>& state) {
+    std::jthread server([&] { app.run(); });
+    bool         running = false;
+    {
+        std::unique_lock lock(state->mutex);
+        running = state->changed.wait_for(lock, coordinationTimeout, [&] { return state->running; });
+    }
+    app.stop();
+    return running;
+}
+
+static_assert(frontend::initializesFirst<frontend::CEFFrontend>);
+static_assert(frontend::initializesFirst<frontend::NativeOrBrowserFrontendFor<frontend::CEFFrontend, frontend::DefaultBrowserFrontend>>);
+static_assert(!frontend::initializesFirst<frontend::NativeOrBrowserFrontend>);
+static_assert(!frontend::initializesFirst<frontend::WebKitGTKFrontend>);
+}  // namespace
+
+const Scenario deferredFrontend{"A deferred frontend lets one application type serve with or without its window (#1359)", [] {
+                                    const WebFrontConfig deferred{.deferFrontend = true};
+                                    given("an application that only serves", [&] {
+                                        using Engine = DisplayFrontend<1>;
+                                        HostApp<Engine> app{deferred};
+                                        const auto      state = ContractIoContext::current;
+                                        then("run() serves and the engine is never touched", [&] {
+                                            require(servesWithoutWindow(app, state));
+                                            requireEqual(Engine::initializeCalls, 0);
+                                            requireEqual(Engine::openCalls, 0);
+                                        });
+                                    });
+                                    given("no display, and an application that tries its window first", [&] {
+                                        using Engine            = DisplayFrontend<2>;
+                                        Engine::display         = false;
+                                        Engine::initializeCalls = 0;
+                                        Engine::openCalls       = 0;
+                                        HostApp<Engine> app{deferred};
+                                        const auto      state = ContractIoContext::current;
+                                        requireEqual(Engine::initializeCalls, 0);
+                                        when("show() cannot initialize the engine", [&] {
+                                            requireThrows([&] { app.show(); }, equals("no display"));
+                                            then("the server was neither started nor stopped, and run() serves on the same object", [&] {
+                                                {
+                                                    std::lock_guard lock(state->mutex);
+                                                    require(!state->running && !state->stopped);
+                                                }
+                                                require(servesWithoutWindow(app, state));
+                                                requireEqual(Engine::openCalls, 0);
+                                            });
+                                        });
+                                        when("initializeFrontend() reports it", [&] {
+                                            requireThrows([&] { app.initializeFrontend(); }, equals("no display"));
+                                            then("run() serves too", [&] { require(servesWithoutWindow(app, state)); });
+                                        });
+                                        when("start() cannot initialize the engine", [&] {
+                                            requireThrows([&] { app.start(); }, equals("no display"));
+                                            then("the application is not started, and run() serves", [&] { require(servesWithoutWindow(app, state)); });
+                                        });
+                                    });
+                                    given("a display that comes back", [&] {
+                                        using Engine    = DisplayFrontend<3>;
+                                        Engine::display = false;
+                                        HostApp<Engine> app{deferred};
+                                        requireThrows([&] { app.show(); }, equals("no display"));
+                                        Engine::display = true;
+                                        then("a later show() of the same application initializes the engine once and opens the window", [&] {
+                                            app.show();
+                                            requireEqual(Engine::openCalls, 1);
+                                            requireEqual(Engine::initializeCalls, 2);
+                                        });
+                                    });
+                                    given("a frontend whose child processes run this program", [&] {
+                                        then("the constructor initializes it all the same",
+                                             [&] { requireThrows([&] { HostApp<FirstFrontend>{deferred}; }, equals("no display")); });
+                                    });
+                                }};

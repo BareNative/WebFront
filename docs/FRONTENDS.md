@@ -10,7 +10,8 @@ A frontend is a type with:
 
 | Member | Meaning |
 | --- | --- |
-| `static void initialize()` | Called once successfully per frontend type, before the first `BasicWF` listener is created. A thrown exception aborts construction; the next construction retries. |
+| `static void initialize()` | Called once successfully per frontend type, before the first `BasicWF` listener is created. A thrown exception aborts construction; the next construction retries. With `WebFrontConfig::deferFrontend`, the first `show()`, `start()` or `initializeFrontend()` calls it instead ([one application type](#one-application-type-with-or-without-its-window)). |
+| `static constexpr bool initializesFirst` (optional) | `true` when the constructor must call `initialize()` whatever `deferFrontend` says: CEF, whose child processes are the program started again. |
 | `static void open(std::string_view port, std::string_view file)` | Called by `show()` / `openAndRun()` on the calling thread, while the HTTP server runs on its own thread. |
 | `static void open(address, port, page, const ContentPolicy&)` (optional) | Preferred overload receiving the per-application [content policy](CONTENT_POLICY.md). |
 | `static void open(address, port, page, const ContentPolicy&, const WindowOptions&, const ViewLaunch&)` (optional) | Richest overload: also receives the [view association](#view-association) proof of this launch. A frontend that offers it declares `static bool providesViewProof()`. |
@@ -599,6 +600,41 @@ A native window stops the server when it closes; the browser path leaves it runn
 `DefaultBrowserFrontend` does. Because `action` is `constexpr`, the frontend reports this through the
 optional `closeServerAfterOpen()` hook, which `show()` consults after `open()` returns.
 `NativeOrBrowserFrontendFor<Native, Browser>` composes any two frontends the same way.
+
+### One application type, with or without its window
+
+The function template above instantiates the whole application twice, once per type: its functions, services and routes are
+compiled for both, which [costs time and memory](BUILD_TIME_STUDY.md#one-application-type-instead-of-two-1359). With
+`WebFrontConfig::deferFrontend`, the constructor leaves the engine alone, and an application that has a window can serve
+without it:
+
+```cpp
+int main() {
+    webfront::EmbeddedWebFront app{webfront::WebFrontConfig{.deferFrontend = true}};
+    setUp(app);  // functions, services, routes: compiled for one type
+    try {
+        app.initializeFrontend();
+    } catch (const std::exception& error) {  // no engine in this build, no display
+        std::cerr << error.what() << "\nOpen http://127.0.0.1:" << app.port() << "/ in a browser\n";
+        app.run();  // serves until app.stop()
+        return 0;
+    }
+    app.show();
+}
+```
+
+- An application that calls `run()` alone never touches the engine: a server started without `DISPLAY` nor `WAYLAND_DISPLAY`
+  needs no other type.
+- `show()` and `start()` initialize the frontend first. If that throws, the server has not started, so `run()` can still
+  serve on the same object. Calling `initializeFrontend()` apart tells this failure from one of the application.
+- **WebKitGTK** tries the display once per process, as GTK does: after a failure, only a new process can open the window.
+- **WebView2** finds its missing runtime, and **CEF** its missing display, when the window opens (the table above): `show()`
+  throws after it started the server, and stops it for good. Destroy that application, construct another of the same type and
+  call `run()` on it.
+- CEF is initialized by the constructor all the same, because its child processes are the program started again; that opens no
+  display.
+- Nothing opens the page in this fallback. `NativeOrBrowserFrontend`, also a single type, opens the system browser itself;
+  with `deferFrontend` it decides at `show()`, and `run()` alone serves with neither.
 
 ## Direct engine access
 

@@ -200,6 +200,24 @@ replacing the stdexec senders of the server and of the bridge by plain coroutine
 or compiling the application once in a library (excluded by ADR-001). What #766 delivered is the light header of ADR-029: a
 secondary unit at 2.3 s with GCC and 4.2 s with MSVC, under the 5 s of the issue.
 
+## One application type instead of two (#1359)
+
+A program that opens a window when it can, and serves a browser otherwise, used to instantiate `EmbeddedWebFront` and
+`WebFront`, with its functions registered on both. With `WebFrontConfig::deferFrontend` it instantiates the first only
+([frontends](FRONTENDS.md#one-application-type-with-or-without-its-window)). Measured on 2026-12-31 on another Windows 11
+machine (Intel Core i5-8279U, 4 cores, 16 GB): MSVC 19.52, `-std:c++23 /O2 /MD`, a direct `cl /c` of the single unit of the
+program with the WebView2 frontend, no compiler cache, the two forms compiled in turn (four times with 10 functions, three with
+50). The functions take and return numbers, strings and numeric vectors, and some call JavaScript.
+
+| Functions registered | Two types | One type | Peak memory | Object |
+| --- | --- | --- | --- | --- |
+| 10 | 69.8 to 71.0 s | 65.6 to 66.4 s | 1103 then 1067 MiB | 39.3 then 33.0 MiB |
+| 50 | 83.3 to 85.0 s | 69.6 to 74.2 s | 1268 then 1170 MiB | 67.6 then 47.0 MiB |
+
+The headers and the server, which the two types share, are most of the time, so the second type is cheap by itself: what it
+costs is each function compiled again, and the gain grows with their number (about 5 s with 10, 9 to 15 s with 50). A unit that
+registers its functions through `webfront/Bridge.hpp` does not pay it in either form.
+
 ## What the HTTPS browser test compiles (#977)
 
 `webtest_tls` compiled the sources of `webtest` a second time, with `tls::Server` as the network: the application type
