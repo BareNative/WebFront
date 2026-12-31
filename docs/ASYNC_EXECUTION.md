@@ -297,6 +297,33 @@ handlers return, so no application lock can close it. Send states with `broadcas
 during that window reaches the browser after what its handlers sent. Keep `forEachUI` for calls
 that a browser may miss while it starts, or that `onUIStarted` already covers.
 
+## Work of a light unit that answers later
+
+A unit that includes only `webfront/Bridge.hpp` registers callbacks that answer at once
+([ADR-029](adr/ADR-029-en-tete-leger-du-bridge.md)). For a long computation, it offers a plain function, and the unit that
+instantiates the application registers the sender that runs it elsewhere. The registration names the types once; the
+computation stays in the light unit:
+
+```cpp
+// report.cpp, which does not include WebFront.hpp
+std::string makeReport(int year) { /* seconds of work */ }
+
+// main.cpp
+webfront::WebFront app;
+exec::static_thread_pool pool{2};  // of stdexec, or any scheduler of your threads; declared after the application
+app.cppFunction("makeReport", [worker = pool.get_scheduler()](int year) {
+    namespace ex = webfront::networking::ex;
+    return ex::starts_on(worker, ex::just(year) | ex::then(makeReport));
+});
+app.show();
+app.shutdown();  // waits for the reports in progress, then the pool ends, then the application
+```
+
+The threads that compute hand their answer to the server, so they must live until `shutdown()` returns and be joined before the
+application is destroyed: a thread may still be leaving the server's queue when its answer is already sent.
+
+The same call on a space registers it for the pages of that space.
+
 ## HTTP gzip CPU work
 
 Cold gzip identity fallback is a sender backed by one lazy, owned worker per HTTP server.

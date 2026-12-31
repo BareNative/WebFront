@@ -16,6 +16,7 @@
 #include <chrono>
 #include <future>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -50,5 +51,11 @@ bool registerLightPage(webfront::BridgeFunctions& functions) {
         }
     });
     added     &= functions.cppFunction("light.local", [] { return std::string("local only"); }, webfront::callers::localView);
+    return added;
+}
+
+bool registerLightSpace(webfront::BridgeFunctions& functions, std::string name) {
+    bool added = functions.cppFunction("light.space", [name = std::move(name)] { return name; });
+    added     &= functions.cppFunction("light.pending", [](const webfront::BridgeUI& browser) { return static_cast<double>(browser.pendingWrites()); });
     return added;
 }

@@ -106,22 +106,15 @@ public:
     template <typename R, typename... Args>
     bool
     cppFunction(std::string functionName, auto&& function, callers::Requirement requirement, std::source_location location = std::source_location::current()) {
-        if (inspect::isReservedName(functionName))
-            throw std::invalid_argument("webfront::BasicSpace::cppFunction(): names starting with 'webfront.inspector.' are reserved to WebFront");
+        refuseReservedName(functionName);
         // The inspectors list it with the path of this space, until the space releases it (ADR-027, section 7).
         const auto record = app.template recordFunction<R, Args...>(functionName, location, state->path);
         if (record)
             record->access = requirement.label();
-        auto handler = std::make_shared<typename App::CppHandler>(
-            app.guarded(functionName, std::move(requirement), app.template makeCppHandler<R, Args...>(std::forward<decltype(function)>(function), record)));
-        bool added = false;
-        {
-            std::scoped_lock lock{state->mutex};
-            added = state->functions.try_emplace(std::move(functionName), std::move(handler)).second;
-        }
-        if (added)
-            app.publishFunction(record);  // listed only once the space accepted it
-        return added;
+        auto handler = app.guarded(functionName,
+                                   std::move(requirement),
+                                   app.template makeCppHandler<R, Args...>(std::forward<decltype(function)>(function), record));
+        return addHandler(std::move(functionName), std::move(handler), record);
     }
 
     /// As BasicWF::cppFunction, deducing the signature from the callable.
@@ -232,6 +225,26 @@ public:
 private:
     template <typename>
     friend class Broadcast;
+    template <typename>
+    friend struct detail::BridgeHost;  // registers what a unit that includes only Bridge.hpp gives it
+
+    static void refuseReservedName(std::string_view functionName) {
+        if (inspect::isReservedName(functionName))
+            throw std::invalid_argument("webfront::BasicSpace::cppFunction(): names starting with 'webfront.inspector.' are reserved to WebFront");
+    }
+
+    /// Registers a handler already behind the requirement of its function.
+    bool addHandler(std::string functionName, typename App::CppHandler handler, const std::shared_ptr<inspect::FunctionRecord>& record) {
+        auto shared = std::make_shared<typename App::CppHandler>(std::move(handler));
+        bool added  = false;
+        {
+            std::scoped_lock lock{state->mutex};
+            added = state->functions.try_emplace(std::move(functionName), std::move(shared)).second;
+        }
+        if (added)
+            app.publishFunction(record);  // listed only once the space accepted it
+        return added;
+    }
 
     void sendToStartedLinks(const detail::BroadcastCall<Net>& call) {
         app.sendToStartedLinks(call, state.get());

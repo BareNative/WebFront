@@ -13,7 +13,8 @@
 
 void registerConsumerPage(webfront::BridgeFunctions& functions) {
     functions.cppFunction("greet", [](webfront::BridgeUI browser, const std::string& name) {
-        browser.jsFunction("print")("hello " + name);
+        if (browser.pendingWrites() <= 4)
+            browser.jsFunction("print")("hello " + name);
         return name.size();
     });
 }

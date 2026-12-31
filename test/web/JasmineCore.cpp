@@ -57,6 +57,9 @@ void BrowserIntegrationTest::registerSpaces(TestWF& app) {
         space->cppFunction("spaceName", [name = std::string(segment)] { return name; });
         // The path of the page's bridge within its space (#672): "/sub/" for a page of /s/alpha/sub/.
         space->cppFunction("bridgePath", [](TestWF::UI ui) { return ui.path(); });
+        auto lightFunctions = webfront::bridgeFunctions(*space);  // of a unit that includes only Bridge.hpp (#1358)
+        if (!registerLightSpace(lightFunctions, "light-" + std::string(segment)))
+            throw std::logic_error("a function of the light unit was already registered in this space");
         spaces.emplace(segment, std::move(space));
         return std::nullopt;
     });
