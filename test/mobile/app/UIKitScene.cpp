@@ -291,6 +291,10 @@ void run() {
 
     host->still = true;
     note("still", yes(draws(5)));
+    onMain([] {  // 0 active, 1 inactive, 2 in the background: what the application knows of its place on the screen
+        const id scene = objc::send(objc::send(objc::send(host->controller, "view"), "window"), "windowScene");
+        note("activation", std::to_string(objc::send<long>(scene, "activationState")));
+    });
     std::ofstream(directory + "/expected.txt") << expected();
     note("pixels", yes(ask("pixels")));
     host->still = false;
