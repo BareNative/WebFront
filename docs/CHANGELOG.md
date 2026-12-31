@@ -35,6 +35,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
+- `@webfront/regions` no longer publishes, for an instant, a panel near the start of a slide that just ended: WebKit places it there when the page was busy (#1295)
 - An application whose file provider always throws compiles again with Visual Studio 2022 when its warnings are errors: `HTTPServer.hpp` had unreachable code there (C4702, #1247)
 - On macOS, a discreet window (`ViewOptions::discreet`) stays drawn under a video that another application plays in full screen: its page was suspended there ([window visibility](WKWEBVIEW.md#window-visibility), #1295)
 - On macOS, the page of a hidden window (`visible = false`) no longer runs at the background priority of the system, where a busy machine could leave it unanswered for tens of seconds ([window visibility](WKWEBVIEW.md#window-visibility), #1295)

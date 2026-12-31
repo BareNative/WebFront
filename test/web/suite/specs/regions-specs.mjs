@@ -269,12 +269,23 @@ describe('Optional @webfront/regions package', () => {
         } finally { publisher.dispose(); }
     });
 
-    // A panel that slides over 300 ms, and what is published meanwhile.
-    const slide = async (extra, animate) => {
-        const published = [], host = {};
-        let frames = 0;
+    // A panel that slides over 300 ms, what is published meanwhile and, for a failure to say, what each place was read from. WKWebView
+    // once published a place 250 ms ahead of the next one (#1295): the clocks tell a reading out of a frame from a late start of the slide.
+    const slide = async (extra, animate, meanwhile) => {
+        const published = [], record = [], host = {};
+        let frames = 0, frame = null;
+        host.requestAnimationFrame = callback => requestAnimationFrame(time => {
+            frame = time;
+            try { callback(time); } finally { frame = null; }
+        });
+        const ms = time => time?.toFixed(1) ?? 'none';
         const webFront = {ready: Promise.resolve(), cppFunction: name => async (...args) => {
-            if (name === 'graphics.regions.publish') published.push(args[8][0]);
+            if (name !== 'graphics.regions.publish') return;
+            published.push(args[8][0]);
+            const [running] = root.querySelector('#slider').getAnimations();
+            record.push(`${args[8][0]} at ${ms(performance.now())}, ${frame === null ? 'from a timer' : `in the frame of ${ms(frame)}`}, `
+                + `timeline ${ms(document.timeline.currentTime)}, `
+                + (running ? `slide ${running.playState}${running.pending ? ' (pending)' : ''} from ${ms(running.startTime)} at ${ms(running.currentTime)}` : 'no slide'));
         }};
         root.innerHTML = `<style>@keyframes spin { to { transform: rotate(1turn) } } @keyframes drift { from { transform: translateX(0) } }</style>
             <div id="spinner" style="width:5px;height:5px;animation:spin 1s linear infinite"></div>
@@ -291,6 +302,7 @@ describe('Optional @webfront/regions package', () => {
             frames = 0;
             requestAnimationFrame(count);
             slider.style.transform = 'translateX(200px)';
+            await meanwhile?.();
             await ended;
             const during = frames;
             await until(() => published.at(-1) === 200);
@@ -298,7 +310,7 @@ describe('Optional @webfront/regions package', () => {
             const last = published.length;
             await new Promise(resolve => setTimeout(resolve, 150));
             expect(published.length).toBe(last);  // the spinner moves no region: nothing is measured for it
-            return {published: [...published], during};  // disposing publishes once more
+            return {published: [...published], during, record: record.join('\n')};  // disposing publishes once more
         } finally {
             frames = -Infinity;
             publisher.dispose();
@@ -312,7 +324,7 @@ describe('Optional @webfront/regions package', () => {
     });
 
     it('follows a sliding panel at each frame when asked, then stops', async () => {
-        const {published, during} = await slide({follow: 'animations'});
+        const {published, during, record} = await slide({follow: 'animations'});
         expect(published.at(-1)).toBe(200);
         // One a frame: more than at the end only, wherever the slide had the frames for it.
         expect(published.length).toBeGreaterThanOrEqual(Math.min(4, during));
@@ -320,7 +332,40 @@ describe('Optional @webfront/regions package', () => {
         // It only advances, but for the clock of the animations: WebKitGTK reads it live, in whole milliseconds, even twice in a frame, and
         // two readings may round apart. A millisecond of the slide is 200 / 300 pixels.
         const back = published.slice(1).map((left, index) => published[index] - left);
-        expect(Math.max(...back)).toBeLessThan(200 / 300 + 0.01);
+        expect(Math.max(...back)).withContext(record).toBeLessThan(200 / 300 + 0.01);
+    });
+
+    // Out of a frame, WebKit places an element near the start of a transition that is past its end and that no frame has ended.
+    it('publishes no place from before when the page is busy past the end of a slide', async () => {
+        const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+        const busy = ms => { for (const start = performance.now(); performance.now() - start < ms;); };
+        const {published, record} = await slide({follow: 'animations'}, undefined, async () => {
+            await pause(60);
+            busy(60);
+            await pause(1);
+            busy(320);
+        });
+        const back = published.slice(1).map((left, index) => published[index] - left);
+        expect(Math.max(...back)).withContext(record).toBeLessThan(200 / 300 + 0.01);
+    });
+
+    it('still publishes a page that draws no frame and never ends an animation', async () => {
+        root.innerHTML = '<div data-webfront-region style="width:50px;height:20px"></div>';
+        const {timeline} = document, target = root.firstElementChild, published = [];
+        const stuck = {playState: 'running', startTime: 0, playbackRate: 1, timeline, effect: {target, getComputedTiming: () => ({endTime: 1, fill: 'none'})}};
+        const page = new Proxy(document, {get: (object, key) => key === 'getAnimations' ? () => [stuck]
+            : typeof object[key] === 'function' ? object[key].bind(object) : object[key]});
+        const host = {document: page, requestAnimationFrame: () => 0};
+        const webFront = {ready: Promise.resolve(), cppFunction: name => async (...args) => {
+            if (name === 'graphics.regions.publish') published.push(args[8][2]);
+        }};
+        const publisher = publishRegions(webFront, {...options, target: hosted(host)});
+        try {
+            await publisher.ready;
+            host.webfrontRegions.epoch(1, 1);
+            await until(() => published.length === 1);
+            expect(published).toEqual([50]);
+        } finally { publisher.dispose(); }
     });
 
     it('follows an endless animation of a region, until it is cancelled', async () => {

@@ -194,13 +194,40 @@ export function publishRegions(webFront, options = {}) {
     const documentId = Math.floor(Math.random() * 0x7fffffff) + 1;
     let generation = 0, epoch = 0, sequence = 0, failures = 0, sent = '', scheduled = false, disposed = false;
 
-    let fallback = 0;
-    const send = () => {
+    const selector = options.selector ?? '[data-webfront-region]';
+    const moves = animation => {
+        const target = animation.effect?.target;
+        return !!target && (target.matches(selector) || !!target.querySelector(selector));
+    };
+    // Whether a region has an animation past its end that the engine has not ended yet. WebKit then places the element near the start of
+    // the animation, which it says running or finished: out of a frame, where `currentTime` stays that of the last one, and at times in
+    // one. A finished animation that keeps its last place stays listed: it is settled in a frame, and once one came since its end.
+    let frame = 0;
+    const overrun = drawn => view.document.getAnimations().some(animation => {
+        const {startTime, playbackRate: rate, timeline, playState} = animation;
+        if (startTime === null || rate === 0 || timeline !== view.document.timeline) return false;
+        const {endTime, fill} = animation.effect?.getComputedTiming() ?? {};
+        const end = startTime + (rate > 0 ? endTime / rate : 0);
+        const kept = fill === 'both' || fill === (rate > 0 ? 'forwards' : 'backwards');
+        const settled = playState === 'finished' && kept && (drawn || end < frame);
+        return (drawn ? timeline.currentTime : view.performance.now()) >= end && !settled && moves(animation);
+    });
+
+    let fallback = 0, armed = 0;
+    const send = drawn => {
+        if (drawn) frame = view.performance.now();
         if (!scheduled) return;
+        const description = disposed || epoch === 0 ? null : collectRegions(view, options);
+        // The next frame gives the right place. A page that draws none for a second publishes what it has.
+        if (description && view.performance.now() - armed < 1000 && overrun(drawn)) {
+            view.clearTimeout(fallback);
+            if (drawn) view.requestAnimationFrame(() => send(true));
+            fallback = view.setTimeout(send, 100, false);
+            return;
+        }
         scheduled = false;
         view.clearTimeout(fallback);
-        if (disposed || epoch === 0) return;
-        const description = collectRegions(view, options);
+        if (!description) return;
         const {modal, values, tags} = encode(description);
         const key = `${generation}|${epoch}|${description.viewportWidth}|${description.viewportHeight}|${modal}|${values}`
             + (tags ? JSON.stringify(tags) : '');
@@ -222,18 +249,15 @@ export function publishRegions(webFront, options = {}) {
     const schedule = () => {
         if (scheduled || disposed) return;
         scheduled = true;
-        view.requestAnimationFrame(send);
-        fallback = view.setTimeout(send, 100);  // a page that draws no frame still publishes
+        armed = view.performance.now();
+        view.requestAnimationFrame(() => send(true));
+        fallback = view.setTimeout(send, 100, false);  // a page that draws no frame still publishes
     };
 
     // What runs is asked of the document at each frame: an animation may end, be cancelled or go with its element. One without
     // an end counts only where it can move a region, not in a spinner.
-    const selector = options.selector ?? '[data-webfront-region]';
-    const moving = () => view.document.getAnimations().some(animation => {
-        if (animation.playState !== 'running') return false;
-        const target = animation.effect?.target;
-        return animation.effect?.getComputedTiming().endTime !== Infinity || !!target && (target.matches(selector) || !!target.querySelector(selector));
-    });
+    const moving = () => view.document.getAnimations().some(animation => animation.playState === 'running'
+        && (animation.effect?.getComputedTiming().endTime !== Infinity || moves(animation)));
     let following = false;
     const step = () => {
         following = !disposed && moving();
