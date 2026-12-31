@@ -552,9 +552,10 @@ jobs:
             --phase "Build=${WEBFRONT_BUILD_SECONDS:-}" --phase "Test steps=${WEBFRONT_TEST_SECONDS:-}" \
             | tee -a "$GITHUB_STEP_SUMMARY"
       # A case that grows is seen in the pull request that makes it grow (test/tools/case-budgets.json, docs/TEST_TIERS.md). The
-      # full tier runs its cases three times under more load: it is not checked.
+      # full tier runs its cases three times under more load: it is not checked. Nor is the job of the native scenes when a pull
+      # request of documents leaves it no case to run.
       - name: Check the time budget of the cases
-        if: github.event_name == 'pull_request' && env.FULL_TIER != 'true'
+        if: github.event_name == 'pull_request' && env.FULL_TIER != 'true' && (env.WEBFRONT_PART != 'scenes' || env.WEBFRONT_STANDARD != 'false')
         shell: bash
         run: |
           python="$(command -v python3 || command -v python)"
@@ -761,7 +762,17 @@ jobs:
       - name: Lost web process, background and foreground
         run: test/mobile/RunUIKitLifecycle.sh "$PWD/build-ios/webfront_uikit_lifecycle.app" "${{ steps.simulator.outputs.udid }}"
       - name: Native scene with the page over it and beside it
+        env:
+          WEBFRONT_TEST_CAPTURES: ${{ github.workspace }}/build-ios/captures
         run: test/mobile/RunUIKitScene.sh "$PWD/build-ios/webfront_uikit_scene.app" "${{ steps.simulator.outputs.udid }}"
+      - name: Keep the wrong captures of the scene
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-scene-captures
+          path: build-ios/captures
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Page in a SwiftUI application
         run: test/mobile/RunIosSwiftUI.sh "$PWD/build-ios" "${{ steps.simulator.outputs.udid }}"
 
