@@ -6,7 +6,8 @@ awaited as on the other frontends), or after one second if it has not; the timer
 the common run-loop modes, so it also fires while the system tracks a window move or resize. The startup deadline and
 the navigation diagnostics still apply. `WindowOptions::background` accepts `#rgb`, `#rrggbb` and `#rrggbbaa`: it is the
 colour of the window, shown through the view (which stops painting its own white behind a page that does not paint, through its `drawsBackground` key, which WebKit does not document) and, from macOS 12, of the area under the page when scrolling past its edge. A page that paints its own background covers it. A colour with an alpha below `ff` makes the window non-opaque, so that what is behind it shows through a transparent page. Hidden sessions (`visible = false`) skip the
-presentation. Set `WEBFRONT_STARTUP_TRACE=1` to log the milestones to stderr.
+presentation. Set `WEBFRONT_STARTUP_TRACE=1` to log the milestones to stderr, with those of the end: the request
+to close the window and the end of its loop.
 
 `WKWebViewFrontend` opens a native AppKit window with the WebKit engine supplied by macOS.
 It is optional and never changes `webfront::WebFront`'s system-browser default.

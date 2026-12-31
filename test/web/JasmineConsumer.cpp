@@ -8,8 +8,10 @@
 // LLM: test support; see Jasmine.hpp
 
 #include "../driver/WfDriver.hpp"
+#include <webfront/frontend/StartupTrace.hpp>
 #include <webfront/testing/Jasmine.hpp>
 
+#include <chrono>
 #include <exception>
 #include <iostream>
 
@@ -29,6 +31,13 @@ int main(int argc, char** argv) {
             webfront::WebFrontConfig{.port = "0", .documentRoot = argv[1]}
         };
         app.cppFunction("consumer.answer", [] { return 42; });
+        // close.spec.js, when its window has not closed in time: the milestones of the window are on the same clock.
+        app.cppFunction("consumer.stillRuns", [](double asked) {
+            const auto now  = webfront::frontend::detail::millisecondsSinceProcessStart();
+            const auto wall = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+            std::cerr << "jasmine_consumer: the page still runs at " << now << " ms, after window.close() at " << now - (wall - static_cast<long long>(asked))
+                      << " ms\n";
+        });
         webfront::testing::JasmineTest tests{app};
         app.show();
         app.shutdown();

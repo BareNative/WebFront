@@ -423,6 +423,7 @@ struct Session {
         if (secondary && closed)
             return;  // the primary window repeats its stop request: the loop may have started since the first call
         if (!closed) {
+            trace("close requested");
             keepPlacement();
             if (secondary && control)
                 secondaryWindowControlsOf<WKWebViewFrontend>().retract(page, *control);
@@ -721,6 +722,7 @@ struct Session {
             running = true;
             send<void>(app, "run");
             running = false;
+            trace("loop ended");
         }
         if (failure)
             std::rethrow_exception(failure);
