@@ -15,6 +15,7 @@ these entries stays in the GitHub releases and the Git history.
 ### Added
 
 - A unit that includes only `webfront/Bridge.hpp` registers the functions of a space (`webfront::bridgeFunctions(space)`) and reads `BridgeUI::pendingWrites()`, so that one compiled bridge serves the application and its spaces ([ADR-029](adr/ADR-029-en-tete-leger-du-bridge.md), #1358)
+- `frontend::HeadlessFrontend` serves without a window, for a device without a screen: `show()` prints the address and returns at `requestClose()`; as the fallback of `NativeOrBrowserFrontendFor`, one application takes a window where one can open ([frontends](FRONTENDS.md#serving-without-a-screen), #498)
 - `WebFrontConfig::deferFrontend` leaves the engine to the first `show()`: an application with a native window can serve without it, and without a graphical session, so a program that falls back to a browser compiles one application type ([frontends](FRONTENDS.md#one-application-type-with-or-without-its-window), #1359)
 - The CI job `footprint` fails when the smallest window grows over its recorded size or memory on Linux x86-64 ([footprint](PERFORMANCE.md), #498)
 - The scene window holds the regions of its page (`scene::Regions`, `Options::regions`), and `runUntilClosed()` takes a `std::stop_token`; `UIExecutor::scheduleAfter()` defers a work on the interface loop and `postToUIThread()` posts one without waiting ([one window](NATIVE_RENDERING.md#regions-work-on-the-loop-and-closing), #1244)

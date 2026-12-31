@@ -635,7 +635,39 @@ int main() {
 - CEF is initialized by the constructor all the same, because its child processes are the program started again; that opens no
   display.
 - Nothing opens the page in this fallback. `NativeOrBrowserFrontend`, also a single type, opens the system browser itself;
-  with `deferFrontend` it decides at `show()`, and `run()` alone serves with neither.
+  with `deferFrontend` it decides at `show()`, and `run()` alone serves with neither. With `HeadlessFrontend` as its second
+  frontend (below), `show()` serves without a window and nothing is caught.
+
+### Serving without a screen
+
+`frontend::HeadlessFrontend` (`<webfront/frontend/Headless.hpp>`) opens nothing, for a device without a screen, a service or a
+kiosk whose browser is started apart. `show()` prints the address of the page on `std::cerr` and serves until `requestClose()`,
+from any thread; `start()` prints it and returns. It waits for no key, unlike the system browser. One application then takes a
+window where one can open, and serves everywhere else:
+
+```cpp
+#include <webfront/frontend/Headless.hpp>
+#include <webfront/WebFront.hpp>
+
+using Frontend = webfront::frontend::NativeOrBrowserFrontendFor<webfront::frontend::NativeWebViewFrontend,
+                                                                webfront::frontend::HeadlessFrontend>;
+
+int main() {
+    webfront::WebFrontWithFrontend<Frontend> app;
+    app.show();  // without a display: "WebFront: serving http://127.0.0.1:9002/index.html"
+}
+```
+
+- It serves this machine only, as every application does by default. The address printed is the loopback one, for a wildcard
+  bind (`0.0.0.0`) too: the bridge refuses the pages of any other origin until
+  [`bridgeAllowedOrigins`](CONTENT_POLICY.md#defaults-and-migration) lists it, and WebFront authenticates no client.
+- A kiosk starts its browser on that address once the line is printed, for example `cog http://127.0.0.1:9002/` or
+  `chromium --kiosk http://127.0.0.1:9002/`; such a browser has no [view association](#view-association). These two commands
+  are not part of WebFront's tests.
+- `Ctrl+C` and `SIGTERM` end the process at once, as usual; an application that has something to finish calls `requestClose()`
+  from its own handling of them.
+- An application that mounts its own view, such as a [scene window](NATIVE_RENDERING.md), takes `ServerOnlyFrontend`, which
+  prints nothing and does not wait.
 
 ## Direct engine access
 

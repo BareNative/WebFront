@@ -28,6 +28,7 @@ The blocking of `show()` comes from the interface, never from the server: the se
 | `WKWebViewFrontend` | no | refused: AppKit belongs to the main thread | **yes** |
 | `WebKitGTKFrontend` | no | refused: GTK belongs to the main thread | **yes** |
 | `CEFFrontend` | no | refused: not a qualified configuration | **yes** |
+| `HeadlessFrontend` ([no window](FRONTENDS.md#serving-without-a-screen)) | yes | yes | yes; `requestClose()` ends the wait |
 | `NativeOrBrowserFrontend` | no | refused: its browser fallback waits for Enter and cannot be closed | yes for the native window; its browser fallback waits for Enter |
 
 "Refused" is a compile-time diagnostic that names this page: `start()` on a frontend without `launch()`, and
