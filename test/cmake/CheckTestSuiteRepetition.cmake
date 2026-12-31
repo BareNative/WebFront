@@ -13,6 +13,7 @@ ${out}${err}")
     set(output "${out}" PARENT_SCOPE)
     set(error "${err}" PARENT_SCOPE)
 endfunction()
+# SYSTEM_LOG is empty where the graphics anomalies are not the subject: reading the journal of macOS takes a second or more per pass.
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}/source")
 file(WRITE "${WORK}/source/CMakeLists.txt" [=[
@@ -43,7 +44,7 @@ run_bounded(COMMAND "${CTEST_EXECUTABLE}" --test-dir "${WORK}/build" -C Release 
 if(result EQUAL 0 OR NOT "${output}${error}" MATCHES "Fixture must be prepared")
     message(FATAL_ERROR "The fixture did not expose repetition of individual mutations: ${output}${error}")
 endif()
-run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DCONFIG=Release -DREPEAT=3 -P "${ROOT}/test/cmake/RunTestSuite.cmake")
+run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DCONFIG=Release -DREPEAT=3 -DSYSTEM_LOG= -P "${ROOT}/test/cmake/RunTestSuite.cmake")
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "Whole-suite repetition failed: ${output}${error}")
 endif()
@@ -62,7 +63,7 @@ if(NOT result EQUAL 0 OR EXISTS "${WORK}/build/test-results-2.xml" OR EXISTS "${
 endif()
 # A relative build directory (the container jobs of the CI pass "build") designates the same directory for the reports as for CTest.
 file(WRITE "${WORK}/build/test-results-3.xml" "stale")
-run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=build -DCONFIG=Release -DREPEAT=2 -P "${ROOT}/test/cmake/RunTestSuite.cmake"
+run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=build -DCONFIG=Release -DREPEAT=2 -DSYSTEM_LOG= -P "${ROOT}/test/cmake/RunTestSuite.cmake"
     WORKING_DIRECTORY "${WORK}")
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "Repetition with a relative build directory failed: ${output}${error}")
@@ -76,16 +77,49 @@ if(EXISTS "${WORK}/build/build" OR EXISTS "${WORK}/build/test-results-3.xml")
     message(FATAL_ERROR "A relative build directory must not nest its reports nor keep a stale numbered report")
 endif()
 # Recreate the successful reports to exercise cleanup when the next invocation fails early.
-run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DCONFIG=Release -DREPEAT=3 -P "${ROOT}/test/cmake/RunTestSuite.cmake")
+run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DCONFIG=Release -DREPEAT=3 -DSYSTEM_LOG= -P "${ROOT}/test/cmake/RunTestSuite.cmake")
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "Preparing reports for the failed rerun failed: ${output}${error}")
 endif()
 # Failures must stop the loop and propagate a nonzero process status.
 file(WRITE "${WORK}/source/mutate.cmake" "message(FATAL_ERROR \"Deliberate suite failure\")\n")
-run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DCONFIG=Release -DREPEAT=3 -P "${ROOT}/test/cmake/RunTestSuite.cmake")
+run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DCONFIG=Release -DREPEAT=3 -DSYSTEM_LOG= -P "${ROOT}/test/cmake/RunTestSuite.cmake")
 if(result EQUAL 0 OR EXISTS "${WORK}/build/test-results-2.xml" OR EXISTS "${WORK}/build/test-results-3.xml"
     OR NOT "${output}${error}" MATCHES "Deliberate suite failure")
     message(FATAL_ERROR "The runner must stop at the first failed suite: ${output}${error}")
+endif()
+
+# The graphics anomalies of the journal are kept pass by pass, for a repeated suite only; a journal that cannot be read fails nothing.
+if(NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
+    set(anomalies "${WORK}/build/diagnostics/gpu-anomalies.txt")
+    file(WRITE "${WORK}/source/mutate.cmake" "")
+    file(WRITE "${WORK}/log" [=[#!/bin/sh
+echo "Timestamp               Ty Process[PID:TID]"
+echo "2026-12-31 17:42:41.290 F  kernel[0:15d] (IOGPUFamily) GPU hang: AppleParavirtGPU HardwareDiagnosisReport (BEGIN); one [two"
+echo " name=Exec written=1 read=1"
+]=])
+    file(WRITE "${WORK}/unreadable" "#!/bin/sh\necho 'no journal; here' >&2\nexit 64\n")
+    file(CHMOD "${WORK}/log" "${WORK}/unreadable" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DREPEAT=2 -DSYSTEM_LOG=${WORK}/log
+        -P "${ROOT}/test/cmake/RunTestSuite.cmake")
+    set(kept "")
+    if(EXISTS "${anomalies}")
+        file(READ "${anomalies}" kept)
+    endif()
+    if(NOT result EQUAL 0 OR NOT kept MATCHES "pass 1, [^\n]*: 1 graphics anomalies[^\n]*\n2026[^\n]*GPU hang[^\n]*\npass 2, [^\n]*: 1 graphics"
+        OR kept MATCHES "name=Exec")
+        message(FATAL_ERROR "The anomalies of each pass must be kept: ${kept}${output}${error}")
+    endif()
+    run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DREPEAT=2 -DSYSTEM_LOG=${WORK}/unreadable
+        -P "${ROOT}/test/cmake/RunTestSuite.cmake")
+    if(NOT result EQUAL 0 OR NOT output MATCHES "pass 2, [^\n]*incomplete")
+        message(FATAL_ERROR "A journal that cannot be read must be said, and fail nothing: ${output}${error}")
+    endif()
+    run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DREPEAT=1 -DSYSTEM_LOG=${WORK}/log
+        -P "${ROOT}/test/cmake/RunTestSuite.cmake")
+    if(NOT result EQUAL 0 OR EXISTS "${anomalies}")
+        message(FATAL_ERROR "A single pass must not read the journal: ${output}${error}")
+    endif()
 endif()
 
 # Worker bounds are checked before CTest can accidentally choose unbounded parallelism.
