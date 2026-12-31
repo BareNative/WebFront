@@ -11,6 +11,10 @@ raise them only after measuring peak process-family RSS on the actual machine. N
 CTest processors. On Linux this runner owns one dedicated Xvfb display for the entire invocation. Direct `ctest` commands
 still get a private display per browser process. Neither mode opens windows on the user's Linux desktop.
 
+On macOS, a repeated suite reads the journal of the system after each pass and keeps the hangs of the graphics in
+`build/diagnostics/gpu-anomalies.txt`, with the number of the pass and their dates (#1295). It takes 3 to 4 seconds per pass
+on a hosted machine. A single pass reads nothing, and a journal that cannot be read does not change the result.
+
 ## One process per wf command
 
 Every `WfDriver*`, `Journey*`, `SelfBuild*`, `WebSuite*`, `ReactAdapter*` and publication case runs `webfront-wf` once:
