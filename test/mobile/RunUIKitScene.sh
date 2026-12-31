@@ -32,6 +32,25 @@ sys.exit(1 if wrong or len(points) < 6 else 0)
 PYTHON
 }
 
+# After a wrong capture, which stays a failure: keeps it in WEBFRONT_TEST_CAPTURES (a job may stop before its end), then says what the
+# application knew, when the scene came to the screen, and when the system opened and showed the application.
+explain() {
+    if [ -n "${WEBFRONT_TEST_CAPTURES:-}" ]; then
+        mkdir -p "$WEBFRONT_TEST_CAPTURES"
+        sips -s format png "$out/screen.bmp" --out "$WEBFRONT_TEST_CAPTURES/uikit-scene-$layout.png" >/dev/null || true
+    fi
+    echo "$layout, the application so far, at $(date +%T): $(tr -d '\n' < "$out/partial.txt")"
+    local since=$SECONDS later="not in 20 s"
+    while [ $((SECONDS - since)) -lt 20 ]; do
+        xcrun simctl io "$device" screenshot --type=bmp "$out/later.bmp" >/dev/null 2>&1 || true
+        if compare "$out/later.bmp" "$out/expected.txt" >/dev/null 2>&1; then later="$((SECONDS - since)) s later"; break; fi
+        sleep 0.5
+    done
+    echo "$layout, the scene on the screen: $later"
+    xcrun simctl spawn "$device" log show --last 180s --style compact --info \
+        --predicate 'process == "SpringBoard" AND eventMessage CONTAINS "uikit-scene" AND (category == "SceneDeactivation" OR eventMessage BEGINSWITH "Executing request" OR eventMessage CONTAINS "lifecycle state did change")' 2>&1 | cut -c1-300 | tail -n 60 || true
+}
+
 for layout in over beside; do
     out=$(mktemp -d)
     xcrun simctl terminate "$device" "$id" 2>/dev/null || true
@@ -43,7 +62,7 @@ for layout in over beside; do
             sleep 1  # the last frames of the still scene reach the screen
             xcrun simctl io "$device" screenshot --type=bmp "$out/screen.bmp" >/dev/null 2>&1
             echo "$layout: the scene on the screen"
-            compare "$out/screen.bmp" "$out/expected.txt" || { echo "the screen does not show the scene"; status=1; }
+            compare "$out/screen.bmp" "$out/expected.txt" || { echo "the screen does not show the scene"; status=1; explain; }
             touch "$out/done-pixels"
         fi
         if [ -f "$out/ask-leave" ] && [ ! -f "$out/left" ]; then
