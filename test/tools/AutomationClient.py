@@ -5,6 +5,7 @@ private mcp.json, and drives its window through its Streamable HTTP URL only."""
 import argparse
 import base64
 import contextlib
+import errno
 import hashlib
 import http.client
 import io
@@ -251,14 +252,26 @@ class Host:
         self.profiles.__exit__(None, None, None)
 
 
+def listening(port):
+    """Whether something listens on a loopback port. Windows tries a refused connection again for two seconds, and a port that
+    is held refuses to be bound at once; elsewhere a port may refuse it after its listener closed (TIME_WAIT)."""
+    with socket.socket() as probe:
+        if sys.platform == "win32":
+            try:
+                probe.bind(("127.0.0.1", port))
+                return False
+            except OSError:
+                return True
+        probe.settimeout(5)
+        return probe.connect_ex(("127.0.0.1", port)) != errno.ECONNREFUSED
+
+
 def check_withdrawn(record, port, sessions):
     """After the application ended: no record in `sessions` (the host's --sessions), no private directory, no listener."""
     sessions = pathlib.Path(sessions)
     assert not pathlib.Path(record["endpoint"]).exists(), "The private directory outlived the application"
     assert not (sessions / (record["session"] + ".json")).exists(), "The record outlived the application"
-    with contextlib.suppress(ConnectionRefusedError):
-        raw_request(port, "POST /mcp HTTP/1.1\r\n\r\n")
-        raise AssertionError("The MCP listener outlived the application")
+    assert not listening(port), "The MCP listener outlived the application"
 
 
 def install(args, project):

@@ -1,5 +1,6 @@
 """Port-collision status can arrive just after discovery fails; each launch has its own profiles and names itself on failure."""
 import pathlib
+import socket
 import subprocess
 import sys
 import unittest
@@ -45,6 +46,18 @@ class LaunchIsolation(unittest.TestCase):
         self.assertIn("stable-0-1: launch 2 of 2 on the fixed MCP port 4242 failed: ConnectionResetError", report)
         self.assertIn("host exit status: 1", report)
         self.assertIn("--- stable.log ---\n--- stable-0-1 ---\nautomation_host: listening", report)
+
+
+class ListenerWithdrawn(unittest.TestCase):
+    def test_a_listener_is_seen_until_it_closes(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+            listener.listen()
+            # A client came and went, as in every scenario: it must not hold the port once the listener is gone.
+            with socket.create_connection(("127.0.0.1", port)), listener.accept()[0]:
+                self.assertTrue(AutomationClient.listening(port))
+        self.assertFalse(AutomationClient.listening(port))
 
 
 if __name__ == "__main__":
