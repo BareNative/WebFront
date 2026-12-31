@@ -308,12 +308,19 @@ computation stays in the light unit:
 // report.cpp, which does not include WebFront.hpp
 std::string makeReport(int year) { /* seconds of work */ }
 
-// main.cpp, which owns a scheduler of its own threads (an exec::static_thread_pool, for instance)
+// main.cpp
+webfront::WebFront app;
+exec::static_thread_pool pool{2};  // of stdexec, or any scheduler of your threads; declared after the application
 app.cppFunction("makeReport", [worker = pool.get_scheduler()](int year) {
     namespace ex = webfront::networking::ex;
     return ex::starts_on(worker, ex::just(year) | ex::then(makeReport));
 });
+app.show();
+app.shutdown();  // waits for the reports in progress, then the pool ends, then the application
 ```
+
+The threads that compute hand their answer to the server, so they must live until `shutdown()` returns and be joined before the
+application is destroyed: a thread may still be leaving the server's queue when its answer is already sent.
 
 The same call on a space registers it for the pages of that space.
 
