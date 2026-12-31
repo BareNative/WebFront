@@ -390,6 +390,11 @@ if(_browser_tests_available)
         if(NOT mode STREQUAL "pass")
             set_tests_properties(ConsumerJasmine-${mode} PROPERTIES PASS_REGULAR_EXPRESSION "${_reason_${mode}}")
         endif()
+        # A window that closes late fails the case like one that never does; the trace says when the engine asked for it (#1295).
+        if(mode STREQUAL "close")
+            set_tests_properties(ConsumerJasmine-close PROPERTIES FAIL_REGULAR_EXPRESSION "the page still runs at")
+            set_property(TEST ConsumerJasmine-close APPEND PROPERTY ENVIRONMENT "WEBFRONT_STARTUP_TRACE=1")
+        endif()
         # The shape of a report is the runner's own, the same on every system: these three have a check of their own (#966).
         if(mode MATCHES "^(pending|broken|report-bounds)$")
             set_tests_properties(ConsumerJasmine-${mode} PROPERTIES FIXTURES_SETUP ConsumerJasmineShapes)
