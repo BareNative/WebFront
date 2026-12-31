@@ -14,6 +14,8 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- A debug application opens the developer environment from its cache about twice as fast: the SHA-256 of its files no longer
+  goes through calls that only an optimizing compiler removes (#1295).
 - The CI job `footprint` fails when the smallest window grows over its recorded size or memory on Linux x86-64 ([footprint](PERFORMANCE.md), #498)
 - The scene window holds the regions of its page (`scene::Regions`, `Options::regions`), and `runUntilClosed()` takes a `std::stop_token`; `UIExecutor::scheduleAfter()` defers a work on the interface loop and `postToUIThread()` posts one without waiting ([one window](NATIVE_RENDERING.md#regions-work-on-the-loop-and-closing), #1244)
 - The native rendering example measures its four modes on Windows (`--report --mode`), also on a monitor turned upright; at 120 Hz it displayed 120 frames a second in each ([campaign](NATIVE_RENDERING_WINDOWS.md#campaign-at-120-hz), #932)
