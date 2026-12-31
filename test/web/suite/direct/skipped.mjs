@@ -38,7 +38,7 @@ const everywhere = new Map([
             `Fallback readiness diagnostics loads the fallback and lays out its C++ root below the welcome text at ${path}`),
         'C++ DOM document API',
         'C++ forms writes the object from real controls, marks refused values and shows C++ changes',
-        'Application spaces connects a page of a subdirectory of a space to that space, and only to it',
+        'Application spaces',
     ]],
     [developer, [
         "The inspectors' registry",
