@@ -817,17 +817,17 @@ describe('The inspectors', () => {
         it('closes itself on an answer that comes after the wait, which the host gave once it showed the panel again', async () => {
             const status = document.createElement('p');
             const closed = [];
+            const closing = Promise.withResolvers(), asked = Promise.withResolvers();
             const view = {BroadcastChannel, setTimeout: (run, delay) => setTimeout(run, delay), clearTimeout: id => clearTimeout(id), opener: {},
-                close: () => closed.push(true)};
+                close: () => { closed.push(true); closing.resolve(); }};
             const host = new BroadcastChannel(inspectorChannel);
-            host.addEventListener('message', ({data}) => {
-                if (data?.type === 'attach') setTimeout(() => host.postMessage({type: 'attached', id: data.id, closer: 'self'}), 80);
-            });
+            host.addEventListener('message', ({data}) => { if (data?.type === 'attach') asked.resolve(data.id); });
             try {
                 expect(await attachAgain(view, null, 'cpp.watches', status, {host: 'host-a', wait: 20})).toBeFalse();
                 expect(status.textContent).toContain('did not answer');
                 expect(closed).toEqual([]);
-                await new Promise(resolve => setTimeout(resolve, 150));
+                host.postMessage({type: 'attached', id: await asked.promise, closer: 'self'});
+                await closing.promise;
                 expect(closed).toEqual([true]);  // the late answer closed it
                 expect(status.textContent).toBe('');
             } finally { host.close(); }
