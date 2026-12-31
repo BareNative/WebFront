@@ -85,9 +85,9 @@ struct Disturbance {
     std::optional<double> refreshHz{};            ///< Of the other monitor, as the published geometry gave it there.
 };
 
-/// Why the scene window cannot be seen at its centre: empty when it is, else the desktop takes no input (locked, secure desktop),
-/// the window is minimized, or what lies over it, by its window class.
-inline std::string whyUnseen(HWND top, HWND scene) {
+/// Why the scene window cannot be seen at `place`, in its own pixels: empty when it is, else the desktop takes no input (locked,
+/// secure desktop), the window is minimized, or what lies over it, by its window class.
+inline std::string whyUnseenAt(HWND top, HWND scene, POINT place) {
     const auto desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
     if (!desktop)
         return "the session is locked or on a secure desktop";
@@ -96,17 +96,21 @@ inline std::string whyUnseen(HWND top, HWND scene) {
         return "the window is hidden";
     if (IsIconic(top))
         return "the window is minimized";
-    RECT area{};
-    GetClientRect(scene, &area);
-    POINT centre{(area.right - area.left) / 2, (area.bottom - area.top) / 2};
-    ClientToScreen(scene, &centre);
-    const auto at = WindowFromPoint(centre);
+    ClientToScreen(scene, &place);
+    const auto at = WindowFromPoint(place);
     if (at && GetAncestor(at, GA_ROOT) == top)
         return {};
     char name[128]{};
     if (at)
         GetClassNameA(GetAncestor(at, GA_ROOT), name, sizeof(name));
-    return at ? "a window of class " + std::string(name) + " lies over it" : std::string("its centre is off the screen");
+    return at ? "a window of class " + std::string(name) + " lies over it" : std::string("it is off the screen there");
+}
+
+/// The same at the centre of the scene.
+inline std::string whyUnseen(HWND top, HWND scene) {
+    RECT area{};
+    GetClientRect(scene, &area);
+    return whyUnseenAt(top, scene, {(area.right - area.left) / 2, (area.bottom - area.top) / 2});
 }
 
 /// The window with no page, for `engine-only`: a session on it mounts a view that is nothing.
