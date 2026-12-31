@@ -1728,11 +1728,11 @@ namespace {
 /// An engine whose display comes and goes. `Tag` gives each case its own process-wide initialization.
 template <int Tag>
 struct DisplayFrontend {
-    static inline bool                display         = false;
-    static inline int                 initializeCalls = 0;
-    static inline int                 openCalls       = 0;
-    static constexpr frontend::Action action{frontend::Action::closeServerAfterOpen};
-    static void                       initialize() {
+    static inline bool                 display         = false;
+    [[maybe_unused]] static inline int initializeCalls = 0;  // not read in every case
+    [[maybe_unused]] static inline int openCalls       = 0;
+    static constexpr frontend::Action  action{frontend::Action::closeServerAfterOpen};
+    static void                        initialize() {
         ++initializeCalls;
         if (!display)
             throw std::runtime_error("no display");
