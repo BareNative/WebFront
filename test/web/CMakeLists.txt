@@ -870,7 +870,8 @@ if(_browser_tests_available)
         # while independent unit tests may run.
         webfront_add_test_program(life_journey LifeEmbeddedTest.cpp EXCLUDE_FROM_ALL DEFINITIONS
             WEBFRONT_LIFE_ASSETS_HEADER="${_journey}/generated/LifeUI.hpp")
-        webfront_add_web_step(JourneyEmbeddedBuild TIMEOUT 180 REQUIRES JourneyEmbedded PROVIDES JourneyEmbeddedBuild LOCK webfront_build_tree
+        # Without the compiler cache it takes about 105 s on Windows, and 1.9 times more on a slow runner: the limit of the consumers.
+        webfront_add_web_step(JourneyEmbeddedBuild TIMEOUT 600 REQUIRES JourneyEmbedded PROVIDES JourneyEmbeddedBuild LOCK webfront_build_tree
             PROPERTIES PROCESSORS 2 COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}" --config $<CONFIG> --target life_journey --parallel 2)
         add_test(NAME JourneyEmbeddedRun COMMAND ${_developer_xvfb_prefix} $<TARGET_FILE:life_journey>)
         webfront_set_browser_test_properties(JourneyEmbeddedRun "${CMAKE_CURRENT_SOURCE_DIR}" 60)
