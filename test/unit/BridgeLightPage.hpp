@@ -11,5 +11,10 @@
 
 #include <webfront/Bridge.hpp>
 
+#include <string>
+
 /// Registers the `light.*` functions. A second registration reports false for each name.
 bool registerLightPage(webfront::BridgeFunctions& functions);
+
+/// Registers `light.space`, which answers `name`, and `light.pending`, the frames that await the caller's network.
+bool registerLightSpace(webfront::BridgeFunctions& functions, std::string name);

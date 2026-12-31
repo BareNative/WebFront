@@ -671,7 +671,7 @@ target_link_libraries(MyApp PRIVATE WebFront::WebFront)
 
 As a subproject, examples and tests are off by default and compiler settings do not leak into your targets. `WEBFRONT_BUILD_EXAMPLES=OFF` disables examples in a standalone build too.
 
-`WebFront.hpp` is slow to compile. A unit that only registers C++ functions or calls JavaScript can include the light `webfront/Bridge.hpp` instead, and receives `webfront::bridgeFunctions(app)` or `webfront::bridgeUI(ui)` from the unit that creates the application ([ADR-029](docs/adr/ADR-029-en-tete-leger-du-bridge.md), [measurements](docs/BUILD_TIME_STUDY.md)):
+`WebFront.hpp` is slow to compile. A unit that only registers C++ functions or calls JavaScript can include the light `webfront/Bridge.hpp` instead, and receives `webfront::bridgeFunctions(app)`, `webfront::bridgeFunctions(space)` for [one space](docs/SPACES.md), or `webfront::bridgeUI(ui)` from the unit that creates the application ([ADR-029](docs/adr/ADR-029-en-tete-leger-du-bridge.md), [measurements](docs/BUILD_TIME_STUDY.md)):
 
 ```cpp
 #include <webfront/Bridge.hpp>
@@ -683,7 +683,7 @@ void registerFunctions(webfront::BridgeFunctions& functions) {
 }
 ```
 
-Its callbacks answer at once: register senders, coroutines and streams on the application.
+Its callbacks answer at once: [work that answers later](docs/ASYNC_EXECUTION.md#work-of-a-light-unit-that-answers-later) is registered by the unit that creates the application.
 
 The unit that creates the application stays slow to compile, and most of that is the optimization of code that only connects things. With GCC, compiling it at `-O1` in release builds saves about a third of its time; keep in it the application and its registrations, and nothing that must be fast ([what it costs](docs/BUILD_TIME_STUDY.md#a-lower-optimization-level-for-the-application-unit-1228)):
 

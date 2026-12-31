@@ -207,6 +207,22 @@ struct Bridge {
     }
 };
 
+/// Runs what is scheduled on it, on a thread of its own.
+struct WorkerThread {
+    networking::ex::run_loop loop;
+    std::thread              thread{[this] { loop.run(); }};
+    ~WorkerThread() {
+        loop.finish();
+        thread.join();
+    }
+};
+
+/// The plain function a unit that includes only Bridge.hpp would offer: the thread it ran on is what the test reads.
+std::string reportOf(int year, std::thread::id& ranOn) {
+    ranOn = std::this_thread::get_id();
+    return "report-" + std::to_string(year);
+}
+
 Task destroyLater(std::unique_ptr<SpaceApp::Space>& space, std::atomic<bool>& destroyed) {
     space.reset();
     destroyed = true;
@@ -1065,3 +1081,22 @@ const Scenario plusInPath{"A '+' of a path is literal for a file as for the path
                                   }
                               });
                           }};
+
+// The form documented in docs/ASYNC_EXECUTION.md, "Work of a light unit that answers later" (#1358).
+const Scenario laterOnAnotherThread{"A function of a space runs a plain function on another thread and answers later", {"spaces"}, [] {
+                                        WorkerThread    worker;
+                                        std::thread::id ranOn;
+                                        SpaceApp        app{WebFrontConfig{.port = "0"}};
+                                        app.spaces("/s/", [](std::string_view) -> std::optional<http::RouteReply> { return std::nullopt; });
+                                        SpaceApp::Space space{app, "/s/", "alpha"};
+                                        space.cppFunction("report", [scheduler = worker.loop.get_scheduler(), &ranOn] {
+                                            namespace ex = webfront::networking::ex;
+                                            return ex::starts_on(scheduler, ex::just(2026) | ex::then([&ranOn](int year) { return reportOf(year, ranOn); }));
+                                        });
+                                        Running running{app};
+                                        Page    page{app.port(), "/s/alpha/"};
+                                        require(page.upgraded);
+                                        page.call("report", 1);
+                                        require(page.receiveUntil("report-2026"));
+                                        require(ranOn == worker.thread.get_id());
+                                    }};

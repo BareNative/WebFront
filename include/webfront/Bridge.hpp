@@ -64,6 +64,7 @@ public:
     [[nodiscard]] virtual bool                      isEmbeddedView() const                                = 0;
     [[nodiscard]] virtual bool                      isLocalClient() const                                 = 0;
     [[nodiscard]] virtual std::string               spacePath() const                                     = 0;
+    [[nodiscard]] virtual std::size_t               pendingWrites() const                                 = 0;
 };
 
 /// A bridge message being encoded. As with a websocket frame, the encoder lends its buffers, some before it has written
@@ -167,6 +168,10 @@ public:
     [[nodiscard]] std::string spacePath() const {
         return target->spacePath();
     }
+    /// UI::pendingWrites()
+    [[nodiscard]] std::size_t pendingWrites() const {
+        return target->pendingWrites();
+    }
 
 private:
     std::shared_ptr<const detail::BridgeTarget> target;
@@ -237,9 +242,13 @@ private:
 /**
  * @brief Where a unit that includes only this header registers the C++ functions the page calls.
  *
- * Made by the unit that instantiates the application, with `webfront::bridgeFunctions(app)`. The functions are the
- * application's own, as if registered with `app.cppFunction`. A callback answers at once: one that returns a sender, a
- * coroutine or a webfront::Stream is registered on the application. It must not outlive its application.
+ * Made by the unit that instantiates the application, with `webfront::bridgeFunctions(app)` or, for the functions of one
+ * space (BasicWF::spaces), `webfront::bridgeFunctions(space)`. The functions are those of the application or of the space, as
+ * if registered with its `cppFunction`. It must not outlive that application or that space.
+ *
+ * A callback answers at once. One that answers later (a sender, a coroutine, a webfront::Stream) is registered with
+ * `cppFunction` in the unit that instantiates the application, where it may run a plain function of the light unit: see "Work
+ * of a light unit that answers later" in docs/ASYNC_EXECUTION.md (ADR-029).
  */
 template <typename Policy = http::DefaultBuffersPolicy>
 class BasicBridgeFunctions {
@@ -272,7 +281,7 @@ public:
     }
 
     /// As BasicWF::cppFunction with an mcp::expose: the function is also a tool of the application's MCP, and takes only
-    /// business arguments.
+    /// business arguments. That MCP exposes no function of a space: for one, throws std::logic_error.
     template <typename Function>
     bool cppFunction(std::string          functionName,
                      Function&&           function,
@@ -325,7 +334,7 @@ private:
     add(std::string name, auto&& function, const std::source_location& location, callers::Requirement requirement, std::optional<mcp::detail::Tool> tool = {}) {
         static_assert(!detail::answers_later<std::remove_cvref_t<R>>,
                       "webfront::BridgeFunctions registers callbacks that answer at once: register a sender, a coroutine or a stream "
-                      "with app.cppFunction in a unit that includes WebFront.hpp");
+                      "with cppFunction, on the application or the space, in a unit that includes WebFront.hpp");
         detail::BridgeRegistration registration{.name = std::move(name), .location = location, .requirement = std::move(requirement)};
         registration.tool = std::move(tool);
         if constexpr (detail::takes_caller<UI, Args...>::value) {

@@ -84,7 +84,9 @@ keep their routing, and a single root route can exist at a time. Only the applic
 
 A space has the members of the application that concern its pages, with the same signatures, and its `UI` type is the
 application's: code templated on the application type (`template <typename App> class Bridge`) attaches to a space
-unchanged.
+unchanged. A template is compiled again for each application type and for its space: a unit that includes only
+`webfront/Bridge.hpp` is compiled once, and registers its functions in any of them through the `webfront::BridgeFunctions`
+that `webfront::bridgeFunctions(app)` or `webfront::bridgeFunctions(space)` returns.
 
 | Member | Scope |
 |---|---|

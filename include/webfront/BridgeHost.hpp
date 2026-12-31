@@ -14,6 +14,11 @@
 #include "weblink/WebLink.hpp"
 
 #include <cstring>
+#include <memory>
+#include <span>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
 
 namespace webfront {
 
@@ -101,6 +106,10 @@ struct BridgeHost {
         [[nodiscard]] std::string spacePath() const override {
             return app.spacePathOf(link, generation);
         }
+        [[nodiscard]] std::size_t pendingWrites() const override {
+            const auto connection = app.findLink(link, generation);
+            return connection ? connection->pendingWrites() : 0;
+        }
 
     private:
         App&              app;
@@ -113,41 +122,13 @@ struct BridgeHost {
         explicit Registrar(App& application) : app(application) { }
 
         bool add(BridgeRegistration registration) override {
-            using Browser = typename App::UI;  // not "UI": MSVC C4459, webfront::UI
             App::refuseReservedName(registration.name);
             if (app.cppFunctions.contains(registration.name))
                 return false;
             if (registration.tool)
                 app.mcpTools.check(registration.name, registration.tool->exposed);
-            std::shared_ptr<inspect::FunctionRecord> record;
-            if constexpr (inspect::introspection) {
-                record                 = app.functionRegistry->prepare(registration.name,
-                                                                       inspect::typescriptSignature(registration.parameters, registration.result),
-                                                                       registration.takesCaller,
-                                                                       false,
-                                                                       registration.location,
-                                                                       {});
-                record->wholeSignature = inspect::typescriptWholeSignature(registration.declaredParameters, registration.declaredResult);
-                record->structures     = std::move(registration.structures);
-                record->access         = registration.requirement.label();
-                if (registration.tool)
-                    record->audiences = mcp::detail::audiences(registration.tool->exposed);
-            }
-            auto       handler = app.guarded(registration.name,
-                                             std::move(registration.requirement),
-                                             [invoke = std::move(registration.invoke), record, application = &app](std::span<const std::byte> data,
-                                                                                                                   WebLink<Net, Policy>&      connection,
-                                                                                                                   msg::CallId                callId,
-                                                                                                                   Browser                    caller) mutable {
-                                           const inspect::CallMeasure measure{record.get()};  // the handler owns the record while it runs
-                                           auto answer = invoke(data, std::make_shared<const Target>(*application, caller.id(), caller.generation));
-                                           if (answer.failure)
-                                               measure.failed(*answer.failure);
-                                           if (callId == 0)
-                                               return;
-                                           setCallId<msg::Command::functionReturn>(answer.message, callId);
-                                           connection.sendFrame(owned(answer.message));
-                                             });
+            const auto record  = recordOf(app, registration);
+            auto       handler = handlerOf(app, registration, record);
             const bool added   = app.cppFunctions.try_emplace(std::move(registration.name), std::move(handler)).second;
             if (added) {
                 app.publishFunction(record);
@@ -160,6 +141,66 @@ struct BridgeHost {
     private:
         App& app;
     };
+
+    /// The functions of one space, as BasicSpace::cppFunction registers them.
+    class SpaceRegistrar final : public BridgeRegistrar {
+    public:
+        explicit SpaceRegistrar(BasicSpace<App>& owner) : space(owner) { }
+
+        bool add(BridgeRegistration registration) override {
+            BasicSpace<App>::refuseReservedName(registration.name);
+            if (registration.tool)
+                throw std::logic_error("webfront::BridgeFunctions: the MCP of the application exposes no function of a space; register '" + registration.name
+                                       + "' on the application, or without mcp::expose");
+            auto&      app     = space.application();
+            const auto record  = recordOf(app, registration, space.path());
+            auto       handler = handlerOf(app, registration, record);
+            return space.addHandler(std::move(registration.name), std::move(handler), record);
+        }
+
+    private:
+        BasicSpace<App>& space;
+    };
+
+    /// What the inspectors keep of the function, as BasicWF::recordFunction does; `scope` is the path of its space. Null in a
+    /// distribution build.
+    static std::shared_ptr<inspect::FunctionRecord>
+    recordOf([[maybe_unused]] App& app, [[maybe_unused]] BridgeRegistration& registration, [[maybe_unused]] std::string_view scope = {}) {
+        if constexpr (inspect::introspection) {
+            auto record            = app.functionRegistry->prepare(registration.name,
+                                                                   inspect::typescriptSignature(registration.parameters, registration.result),
+                                                                   registration.takesCaller,
+                                                                   false,
+                                                                   registration.location,
+                                                                   scope);
+            record->wholeSignature = inspect::typescriptWholeSignature(registration.declaredParameters, registration.declaredResult);
+            record->structures     = std::move(registration.structures);
+            record->access         = registration.requirement.label();
+            if (registration.tool)
+                record->audiences = mcp::detail::audiences(registration.tool->exposed);
+            return record;
+        } else
+            return nullptr;
+    }
+
+    /// The function behind the requirement of its registration.
+    static typename App::CppHandler handlerOf(App& app, BridgeRegistration& registration, std::shared_ptr<inspect::FunctionRecord> record) {
+        using Browser = typename App::UI;  // not "UI": MSVC C4459, webfront::UI
+        return app.guarded(registration.name,
+                           std::move(registration.requirement),
+                           [invoke      = std::move(registration.invoke),
+                            record      = std::move(record),
+                            application = &app](std::span<const std::byte> data, WebLink<Net, Policy>& connection, msg::CallId callId, Browser caller) mutable {
+                               const inspect::CallMeasure measure{record.get()};  // the handler owns the record while it runs
+                               auto                       answer = invoke(data, std::make_shared<const Target>(*application, caller.id(), caller.generation));
+                               if (answer.failure)
+                                   measure.failed(*answer.failure);
+                               if (callId == 0)
+                                   return;
+                               setCallId<msg::Command::functionReturn>(answer.message, callId);
+                               connection.sendFrame(owned(answer.message));
+                           });
+    }
 
     template <msg::Command Cmd>
     static void setCallId(std::vector<std::byte>& message, msg::CallId id) {
@@ -180,6 +221,9 @@ struct BridgeHost {
     static auto functions(App& app) {
         return BasicBridgeFunctions<Policy>{std::make_shared<Registrar>(app)};
     }
+    static auto functions(BasicSpace<App>& space) {
+        return BasicBridgeFunctions<Policy>{std::make_shared<SpaceRegistrar>(space)};
+    }
 };
 
 }  // namespace detail
@@ -194,6 +238,12 @@ template <typename App>
 template <typename App>
 [[nodiscard]] auto bridgeFunctions(App& app) {
     return detail::BridgeHost<App>::functions(app);
+}
+
+/// The same for the functions of one space, which only its pages reach. The result must not outlive the space.
+template <typename App>
+[[nodiscard]] auto bridgeFunctions(BasicSpace<App>& space) {
+    return detail::BridgeHost<App>::functions(space);
 }
 
 }  // namespace webfront

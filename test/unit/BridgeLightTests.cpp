@@ -13,6 +13,7 @@
 #include <webfront/testing/Bdd.hpp>
 #include <webfront/WebFront.hpp>
 
+#include <algorithm>
 #include <future>
 #include <optional>
 #include <span>
@@ -48,9 +49,10 @@ struct LightBrowser {
     } fresh;
     LightApp app{WebFrontConfig{.port = "0"}};
 
-    void connect() {
-        const std::string upgrade = "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+    void connect(const std::string& path = "/") {
+        const std::string upgrade = "GET " + path
+                                    + " HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
         LightSocket::receive(std::as_bytes(std::span(upgrade)));
         msg::Handshake handshake;
         LightSocket::receive(
@@ -164,4 +166,86 @@ const Scenario lightGone{"A typed call of the light unit fails as disconnected w
                              require(code(after) == bridge_code::disconnected);
                              page->jsFunction("dropped")(1);
                              require(!LightSocket::wrote("dropped"));
+                             requireEqual(page->pendingWrites(), std::size_t{0});
                          }};
+
+const Scenario lightPending{"The light unit reads the frames that await the browser's network", {"bridge-light"}, [] {
+                                LightBrowser                browser;
+                                std::optional<LightApp::UI> ui;
+                                browser.app.onUIStarted([&](LightApp::UI started) { ui = started; });
+                                browser.connect();
+                                require(ui.has_value());
+                                const BridgeUI page = bridgeUI(*ui);
+                                requireEqual(page.pendingWrites(), std::size_t{0});
+                                LightSocket::deferWrites();
+                                for (int frame = 0; frame < 3; ++frame)
+                                    page.jsFunction("draw")(frame);
+                                const auto pending = page.pendingWrites();
+                                requireEqual(pending, ui->pendingWrites());
+                                require(pending >= 2);  // the frame being written may already have left the queue
+                                LightSocket::deferWrites(false);
+                                LightSocket::completeDeferredWrites();
+                                requireEqual(page.pendingWrites(), std::size_t{0});
+                            }};
+
+const Scenario lightSpace{
+    "The light unit registers the functions of a space, which only its pages reach",
+    {"bridge-light", "spaces"},
+    [] {
+        LightBrowser browser;
+        auto&        app = browser.app;
+        app.spaces("/s/", [](std::string_view) -> std::optional<http::RouteReply> { return std::nullopt; });
+        std::optional<LightApp::Space> space;
+        space.emplace(app, "/s/", "alpha");
+        auto functions = bridgeFunctions(*space);
+        require(registerLightPage(functions));
+        require(registerLightSpace(functions, "space-alpha"));
+
+        then("a name is taken in that space only, and the names of the inspectors are refused", [&] {
+            require(!registerLightPage(functions));
+            require(!space->cppFunction("light.add", [] { }));
+            require(space->hasCppFunction("light.add"));
+            require(!app.hasCppFunction("light.add"));
+            requireThrows<std::invalid_argument>([&] { functions.cppFunction("webfront.inspector.x", [] { }); });
+        });
+        then("a function cannot also be a tool of the application's MCP, and nothing is registered", [&] {
+            requireThrows<std::logic_error>([&] {
+                functions.cppFunction("light.tool", [] { return std::string("tool"); }, callers::anyone, mcp::expose{.model = true, .description = "A tool"});
+            });
+            require(!space->hasCppFunction("light.tool"));
+        });
+        if constexpr (inspect::introspection)
+            then("the inspectors list it with the path of the space, until the space is destroyed", [&] {
+                const auto listed = [&] {
+                    const auto all   = app.registeredFunctions();
+                    const auto found = std::ranges::find(all, "light.add", &inspect::FunctionInfo::name);
+                    return found == all.end() ? std::string{} : found->scope + ' ' + found->signature;
+                };
+                requireEqual(listed(), std::string{"/s/alpha/ (a: number, b: number) => Promise<number>"});
+                space.reset();
+                requireEqual(listed(), std::string{});
+            });
+        when("a page of the space calls them", [&] {
+            browser.connect("/s/alpha/");
+            LightBrowser::call("light.space", 2);
+            LightBrowser::call("light.fail", 3, true);
+            LightBrowser::call("light.local", 4);
+            LightBrowser::call("light.notify", 0, std::string("printed text"));
+            then("they answer, fail, refuse a caller and call JavaScript as those of the application", [&] {
+                require(LightSocket::wrote("space-alpha"));
+                require(LightSocket::wrote("light:refused"));
+                require(LightSocket::wrote(std::string(bridge_code::denied)));
+                require(!LightSocket::wrote("local only"));
+                require(LightSocket::wrote("printed text"));
+            });
+        });
+        when("a page outside the space calls one", [&] {
+            browser.connect();
+            LightBrowser::call("light.space", 2);
+            then("it is not found", [&] {
+                require(LightSocket::wrote("was not found"));
+                require(!LightSocket::wrote("space-alpha"));
+            });
+        });
+      }
+};

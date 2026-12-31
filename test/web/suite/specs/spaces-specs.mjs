@@ -26,6 +26,19 @@ describe('Application spaces', () => {
             beta.remove();
         }
     });
+    it('reaches the functions that a unit including only Bridge.hpp registered in its space (#1358)', async () => {
+        const alpha = await spaceFrame('/s/alpha/sub/space.html');
+        const beta = await spaceFrame('/s/beta/sub/space.html');
+        try {
+            expect(await alpha.contentWindow.webFront.cppFunction('light.space')()).toBe('light-alpha');
+            expect(await beta.contentWindow.webFront.cppFunction('light.space')()).toBe('light-beta');
+            expect(await alpha.contentWindow.webFront.cppFunction('light.pending')()).toBeGreaterThanOrEqual(0);
+            await expectAsync(webFront.cppFunction('light.space')()).toBeRejectedWith(jasmine.objectContaining({code: 'webfront.notFound'}));
+        } finally {
+            alpha.remove();
+            beta.remove();
+        }
+    });
 });
 
 // The address of the bridge (#672): the directory of the page, so that the server, or a reverse proxy, tells which part of

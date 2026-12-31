@@ -24,6 +24,9 @@
 #include <webfront/testing/Jasmine.hpp>
 #include <webfront/WebFront.hpp>
 
+#include <optional>
+#include <string_view>
+
 #if defined(WEBFRONT_CONSUMER_EXPECT_NATIVE) && !defined(WEBFRONT_NATIVE_WINDOW)
     #error The native consumer must compile the native frontend branch
 #endif
@@ -41,6 +44,10 @@ int main(int argc, char**) {
         webfront::testing::JasmineTest tests{app};
         auto                           functions = webfront::bridgeFunctions(app);
         registerConsumerPage(functions);
+        app.spaces("/s/", [](std::string_view) -> std::optional<webfront::http::RouteReply> { return std::nullopt; });
+        ConsumerApp::Space space{app, "/s/", "demo"};
+        auto               spaceFunctions = webfront::bridgeFunctions(space);
+        registerConsumerPage(spaceFunctions);
         app.show();
     }
     return 0;
