@@ -190,7 +190,8 @@ offered: a browser cannot connect to one, so it would need a proxy in front, whi
   no `future.get()` of a typed `jsFunction` call, no `shutdown()`, no `UIThread::stop()` inside them.
 - `app`, a `UI` and a broadcast function may be used from host threads while the application lives; every such call
   must have returned before `shutdown()` or destruction starts.
-- Start-up errors reach the host as exceptions: from the constructor (frontend initialization, listening socket),
+- Start-up errors reach the host as exceptions: from the constructor (listening socket, and frontend initialization unless
+  [`deferFrontend`](FRONTENDS.md#one-application-type-with-or-without-its-window) leaves it to `start()` / `show()`),
   from `start()` / `show()` (the opening), or from `UIThread`'s constructor and `stop()`.
 - `stop()` requests the server to stop; `shutdown()` and the destructor stop and join it and drain its tasks
   ([ADR-006](adr/ADR-006-taches-structurees-et-arret.md)). `requestClose()` ends the interface, after which `show()`

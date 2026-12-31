@@ -28,11 +28,12 @@
 | 1.21 | 2026-12-20 | Proposée | Ambroise Leclerc | Comportements web Android (#1086) : dialogues de script décidés par la session native (cadres de l'application seulement, `ViewOptions::answerScriptDialog` comme ailleurs) et montrés par l'hôte, sélecteur de fichiers, téléchargements des ressources de l'application, retour (`WebFrontView.goBack()`), marges des barres système et du clavier ; caméra, micro et position refusés ; `AndroidWebViewFrontend::windowControl()` répond `unsupported` (le service de fenêtre, ADR-020, est absent d'un téléphone). |
 | 1.22 | 2026-12-20 | Proposée | Ambroise Leclerc | Exemples et guide Android (#1089) : `examples/android/` (Hello World, et le Game of Life embarqué quand `wf embed` a généré son interface) construit depuis l'AAR seul, `RunAndroidExamples.sh` ; le MCP de l'application (ADR-030) et le mode code (ADR-032) ne sont pas offerts sur Android : le premier demande un écouteur en boucle locale que le mode direct n'ouvre pas, le second une vue Worker isolée non qualifiée sur le WebView Android. |
 | 1.23 | 2026-12-20 | Proposée | Ambroise Leclerc | Messages `ArrayBuffer` d'Android (#1079) : `DirectBridge::postedBinary` et `channelScriptOverBinaryPort` portent les octets du pont tels quels (trame : opération, numéro de connexion sur 4 octets, charge), le WebView qui a `WEB_MESSAGE_ARRAY_BUFFER` les utilise, les autres gardent les chaînes ; la session répond sous la forme reçue. WebKitGTK et iOS gardent le protocole texte, inchangé. |
+| 1.24 | 2026-12-31 | Proposée | Ambroise Leclerc | `WebFrontConfig::deferFrontend` : l'initialisation du frontend attend le premier `show()` ou `start()`, avant le démarrage du serveur ; une application avec fenêtre sert sans elle avec `run()`, sur le même type. Contrat facultatif `initializesFirst` pour CEF, dont les processus enfants relancent le programme (#1359). | Branche `1359-serve-without-window` |
 
 ## État et chronologie
 
 **Acceptée jusqu’à 1.16** (révisions 1.13 à 1.16 acceptées le 2026-12-06). Décision initiale : **2026-05-31** (version 1.0).
-Révisions 1.17 à 1.23 **proposées** les **2026-12-18**, **2026-12-19** et **2026-12-20**.
+Révisions 1.17 à 1.24 **proposées** les **2026-12-18**, **2026-12-19**, **2026-12-20** et **2026-12-31**.
 Le présent texte expose la décision en vigueur ; le tableau retrace ses états antérieurs.
 
 ## Contexte
@@ -59,6 +60,13 @@ du toolkit (notamment COM compatible STA pour WebView2). `open()` s’exécute c
 avec le serveur sur un thread distinct. `Action::closeServerAfterOpen` entraîne l’arrêt et la
 jonction après fermeture ; `keepServerRunning` laisse le serveur actif au retour. Si l’ouverture
 lève, `show()`/`openAndRun()` arrêtent et joignent avant de relancer l’exception d’origine.
+
+Le constructeur de l'application initialise le frontend, et rapporte ainsi un moteur ou un affichage
+inutilisable. `WebFrontConfig::deferFrontend` reporte cette initialisation au premier `show()` ou `start()`,
+avant le démarrage du serveur : l'application peut servir avec `run()` sans session graphique, et le peut
+encore après un échec de l'initialisation (#1359). Ce n'est pas le défaut, car le repli par `try`/`catch` autour
+de la construction en dépend. CEF reste initialisé par le constructeur (`initializesFirst`) : ses processus
+enfants relancent le programme et doivent s'arrêter là, avant d'ouvrir le port.
 
 Pour WebKitGTK, le mode de compilation est explicite et indépendant de Debug/Release.
 Le développement, mode par défaut, désactive le sandbox WebKit pour permettre fenêtres

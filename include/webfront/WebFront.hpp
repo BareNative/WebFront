@@ -643,6 +643,13 @@ struct WebFrontConfig {
     /// False: no socket listens, on any address. The application is then reached by its direct view only: `directView` is
     /// required, `port` is ignored and port() is empty. The system browser and the developer environment need a listener.
     bool listen = true;
+    /// False, the default: the constructor initializes the frontend, and throws when its engine or its display cannot be used.
+    /// True: the constructor leaves the frontend alone and the first show(), start() or initializeFrontend() initializes it,
+    /// before the server starts. An application that only calls run() then serves without a window nor a graphical session,
+    /// and one whose initialization failed can still call run(): one application type covers both (docs/FRONTENDS.md, "One
+    /// application type, with or without its window"). CEF is initialized by the constructor all the same
+    /// (frontend::initializesFirst), which opens no display.
+    bool deferFrontend = false;
 };
 
 namespace detail {
@@ -828,7 +835,7 @@ private:
     struct CheckedConfig { };
     BasicWF(WebFrontConfig config, CheckedConfig)
         : readBinding(detail::makeReadBinding(config, networking::secureTransport<Net>)),
-          httpServer((detail::ensureFrontendInitialized<Frontend>(), detail::makeHttpServer<http::Server<Net, Filesystem, Policy>>(config))),
+          httpServer((initializeUnlessDeferred(config), detail::makeHttpServer<http::Server<Net, Filesystem, Policy>>(config))),
           httpAddress(config.address),
           httpPort(httpServer.port()),
           httpDocRoot(config.documentRoot),
@@ -867,6 +874,11 @@ private:
         readBinding->useNamespace(httpPort);
         bindRoute = httpServer.addRoute(std::string(ReadBinding::bindPath), readBinding->exchangeHandler(), true);
         frontend::detail::traceStartup("application constructed");
+    }
+
+    static void initializeUnlessDeferred(const WebFrontConfig& config) {
+        if (!config.deferFrontend || frontend::initializesFirst<Frontend>)
+            initializeFrontend();
     }
 
     /// What the adapter of the view receives with its launch: the proof, the origin and, for a direct view, the way in.
@@ -1233,6 +1245,15 @@ public:
                 handle.requestStop();
             });
         }
+    }
+
+    /** @brief Initializes the frontend unless it is already, once per process and frontend type. Needed only with
+     * WebFrontConfig::deferFrontend, to learn before show() whether the engine and the display can be used: throws what the
+     * frontend's initialize() throws, the server being untouched, so run() can then serve without the window. show() and
+     * start() begin with it. Call it on the thread of show().
+     */
+    static void initializeFrontend() {
+        detail::ensureFrontendInitialized<Frontend>();
     }
 
     void run() {
@@ -2190,6 +2211,7 @@ public:
     #pragma warning(disable : 4702)
 #endif
     WindowAction openWindow(std::string_view htmlFilename) {
+        initializeFrontend();
         // The thread of this application's show(): requestClose() recognizes the session that is its own by it.
         // Only the show() that takes the frontend's session ownership can be asked to close; one that finds it taken (another
         // application's window, or its own interface thread calling show() again) is refused below, before the frontend.
@@ -2260,6 +2282,7 @@ public:
                 running = false;
             }
         } showDone{showRunning};
+        initializeFrontend();  // a failure leaves the server as it was: not started, and run() can still serve
         shown = true;
         startServerThread();
         WindowAction action;
@@ -2282,7 +2305,9 @@ public:
 #endif
 
     // Starts the server and opens the page on the calling thread. Embedded frontends return after
-    // window closure and server shutdown; the system browser waits for Enter and leaves the server running.
+    // window closure and server shutdown; the system browser waits for Enter and leaves the server running. With
+    // WebFrontConfig::deferFrontend, the frontend is initialized first: if that throws, the server was not started and run()
+    // can still serve. An exception of the opening itself has stopped the server for good.
     void show(std::string_view page = "index.html") {
         // Once per process, and never for an application whose document root is the project of its developer environment.
         if (!httpDocRoot.empty() && !developerEnvironment)
@@ -2318,6 +2343,7 @@ public:
                           "application in a webfront::UIThread when the frontend allows a secondary thread "
                           "(docs/HOST_INTEGRATION.md).");
         if constexpr (canLaunch) {
+            initializeFrontend();  // before anything starts: a failure leaves the application as it was
             if (shown || serverThread.joinable() || launched.exchange(true))
                 throw std::logic_error("webfront::BasicWF::start(): the application is already started; call start() once, instead of show()");
             if (!httpDocRoot.empty() && !developerEnvironment)
@@ -2399,7 +2425,8 @@ public:
 
     /** @brief Whether openSecondaryWindow() can open a window with the frontend chosen at run time, once show() runs: false
      * when the frontend type cannot (supportsSecondaryWindow), and for NativeOrBrowserFrontend once it fell back to the system
-     * browser (the frontend is initialized when the first application is constructed). Use it to offer the action or not.
+     * browser (the frontend is initialized when the first application is constructed, or by show() with
+     * WebFrontConfig::deferFrontend). Use it to offer the action or not.
      */
     [[nodiscard]] static bool canShowSecondaryWindow() {
         if constexpr (!supportsSecondaryWindow)
@@ -3452,7 +3479,9 @@ using EmbeddedFrontendType = std::conditional_t<frontend::nativeWebViewAvailable
 
 /**
  * @brief The application type with the embedded web view window. Always defined: without an engine in the build, constructing it
- * throws std::runtime_error, so falling back to the system browser is an ordinary try/catch.
+ * throws std::runtime_error, so falling back to the system browser is an ordinary try/catch. With
+ * WebFrontConfig::deferFrontend, initializeFrontend() or show() throws instead, and the same object can serve with run(): the
+ * program instantiates this application type only.
  */
 using EmbeddedWebFront = WebFrontWithFrontend<detail::EmbeddedFrontendType>;
 
