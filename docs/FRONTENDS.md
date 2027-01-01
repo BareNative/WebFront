@@ -547,7 +547,7 @@ What the constructor reports at run time depends on the engine, because each run
 | --- | --- |
 | no engine compiled in | the constructor (`std::runtime_error`) |
 | WebKitGTK, WKWebView | the constructor (`initialize()`: no display, missing runtime) |
-| WebView2 | `show()`: `initialize()` is empty, a missing Evergreen runtime fails when the window opens |
+| WebView2 | the constructor (`initialize()`: missing Evergreen runtime); an engine that fails to start is reported by `show()` |
 | CEF | `show()`: `CefInitialize` runs in `open()` |
 
 The constructor also builds the HTTP server, so a `catch` around it receives a bind or configuration error as well as a frontend
@@ -575,9 +575,10 @@ int main() {
 }
 ```
 
-This does not cover WebView2 and CEF failures, which surface from `show()` inside `serve`. An application that wants a fallback for them
+This does not cover CEF failures, nor a WebView2 runtime that is installed but does not start: they surface from `show()` inside
+`serve`. An application that wants a fallback for them
 catches around its own `show()` call and then serves with `WebFront`; it decides which errors count as a frontend failure.
-For WebKitGTK and WKWebView, `frontend::NativeOrBrowserFrontend` below is the more precise tool: it intercepts only the failure
+For the native engines, `frontend::NativeOrBrowserFrontend` below is the more precise tool: it intercepts only the failure
 of the frontend's `initialize()`, which runs before the server is built, so no second server is constructed.
 
 The selection is a function template on a `bool` because the condition of an `if constexpr` outside a template does not
@@ -628,9 +629,9 @@ int main() {
 - `show()` and `start()` initialize the frontend first. If that throws, the server has not started, so `run()` can still
   serve on the same object. Calling `initializeFrontend()` apart tells this failure from one of the application.
 - **WebKitGTK** tries the display once per process, as GTK does: after a failure, only a new process can open the window.
-- **WebView2** finds its missing runtime, and **CEF** its missing display, when the window opens (the table above): `show()`
-  throws after it started the server, and stops it for good. Destroy that application, construct another of the same type and
-  call `run()` on it.
+- **CEF** finds its missing display, and **WebView2** a runtime that does not start, when the window opens (the table above):
+  `show()` throws after it started the server, and stops it for good. Destroy that application, construct another of the same
+  type and call `run()` on it. A WebView2 runtime that is not installed is found before, like a missing display.
 - CEF is initialized by the constructor all the same, because its child processes are the program started again; that opens no
   display.
 - Nothing opens the page in this fallback. `NativeOrBrowserFrontend`, also a single type, opens the system browser itself;
