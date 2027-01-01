@@ -161,6 +161,9 @@ public:
                                                         .integrity   = std::string(developer::release::integrity)}) {
         if (store)
             throw std::logic_error("Developer bootstrap is already configured");
+        if (this->isExposed())
+            throw std::logic_error("The developer environment writes the project and starts processes: it is refused to an application that "
+                                   "declares WebFrontConfig::exposure");
         developer::validateBootstrap(mode, project, options);
         store = std::make_shared<developer::Store>(project);
         this->useDeveloperEnvironment();

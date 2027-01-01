@@ -75,6 +75,8 @@ struct ViewLaunch {
     std::string origin;
     /// Set when the view is direct: the adapter registers the scheme of the direct origin and serves it from here.
     std::shared_ptr<const DirectAccess> direct{};
+    /// Where browsers of other machines find the application (NetworkExposure::publicOrigins): for a frontend that announces it.
+    std::vector<std::string> publicOrigins{};
 };
 
 namespace detail {

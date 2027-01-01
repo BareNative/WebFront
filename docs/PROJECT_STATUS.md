@@ -328,7 +328,8 @@ WebFront enforces, on the side of C++.
   installation scripts and native add-ons do not run. The [content policy](CONTENT_POLICY.md)
   restricts browser origins and navigation. The optional [TLS listener](TLS.md) adds HTTPS and WSS
   with TLS 1.3 and ChaCha20-Poly1305. Each listener admits 16 concurrent handshakes on the I/O thread.
-  Client authentication remains an application responsibility.
+  An application that other machines reach [declares it](NETWORK_EXPOSURE.md); WebFront authenticates no client, which remains
+  the responsibility of the application or of its proxy.
 - The state inspectors and their reserved `webfront.inspector.*` functions exist only in the developer environment; a
   distribution build compiles none of them, and `app.watch` returns an empty handle there. They answer only an admitted
   page (`ui.isLocalClient()`): the view of an embedded frontend, which proves itself, and, only when the application sets

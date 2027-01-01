@@ -12,6 +12,11 @@ these entries stays in the GitHub releases and the Git history.
 
 `webfront-wf` provides every page-side package of WebFront by default.
 
+### Breaking
+
+- An application that listens beyond the loopback declares it with `WebFrontConfig::exposure` (public origins, clients, transport), and is refused at construction otherwise ([network exposure](NETWORK_EXPOSURE.md), #498, [ADR-035](adr/ADR-035-exposition-au-reseau.md))
+- A server answers only its own names: list a local name of yours in `contentPolicy.bridgeAllowedOrigins`, or the public one of a reverse proxy in `exposure.publicOrigins`; any other `Host` gets 421, which stops DNS rebinding ([network exposure](NETWORK_EXPOSURE.md#the-host-of-a-request), #498)
+
 ### Added
 
 - A unit that includes only `webfront/Bridge.hpp` registers the functions of a space (`webfront::bridgeFunctions(space)`) and reads `BridgeUI::pendingWrites()`, so that one compiled bridge serves the application and its spaces ([ADR-029](adr/ADR-029-en-tete-leger-du-bridge.md), #1358)
@@ -27,6 +32,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Changed
 
+- The constructor `WebFront(port, documentRoot)`, which listens on every interface, is deprecated: pass a `WebFrontConfig` ([network exposure](NETWORK_EXPOSURE.md#the-former-constructor), #498)
 - A debug build opens the cached developer environment about twice as fast (#1295)
 - A page that gives up on H.264 says in its console at which image, after how long, and what its decoder held ([video](VIDEO.md#showing-it-in-the-page), #1295)
 - A pull request into `develop` runs the iOS and Android CI jobs only when it changes what they compile or run; a push to `develop` runs them all ([test tiers](TEST_TIERS.md#mobile-jobs), #966)

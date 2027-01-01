@@ -658,9 +658,8 @@ int main() {
 }
 ```
 
-- It serves this machine only, as every application does by default. The address printed is the loopback one, for a wildcard
-  bind (`0.0.0.0`) too: the bridge refuses the pages of any other origin until
-  [`bridgeAllowedOrigins`](CONTENT_POLICY.md#defaults-and-migration) lists it, and WebFront authenticates no client.
+- It serves this machine only, as every application does by default. To be reached from another machine, an application
+  [declares its exposure](NETWORK_EXPOSURE.md): its public origins are then the addresses printed. WebFront authenticates no client.
 - A kiosk starts its browser on that address once the line is printed, for example `cog http://127.0.0.1:9002/` or
   `chromium --kiosk http://127.0.0.1:9002/`; such a browser has no [view association](#view-association). These two commands
   are not part of WebFront's tests.

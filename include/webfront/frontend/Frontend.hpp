@@ -519,7 +519,7 @@ struct NativeOrBrowserFrontendFor {
         if (usesNativeWindow())
             detail::openWith<Native>(address, port, file, policy, window, launch);
         else
-            detail::openWith<Browser>(address, port, file, policy, window, ViewLaunch{"", launch.origin});
+            detail::openWith<Browser>(address, port, file, policy, window, ViewLaunch{"", launch.origin, {}, launch.publicOrigins});
     }
 
 private:

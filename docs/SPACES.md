@@ -7,11 +7,13 @@ functions, handlers, broadcasts and routes, under a path prefix.
 ```cpp
 #include <webfront/WebFront.hpp>
 
-// Remote browsers: a wildcard bind lets only loopback origins open the bridge, so name the origin the pages come from.
+// Remote browsers: a listener beyond the loopback declares where they find it, who may connect and how it is protected.
 webfront::WebFront app{webfront::WebFrontConfig{
-    .address       = "0.0.0.0",
-    .port          = "8080",
-    .contentPolicy = {.bridgeAllowedOrigins = {"http://emulator.example:8080"}, .allowMissingOrigin = false}}};
+    .address  = "0.0.0.0",
+    .port     = "8080",
+    .exposure = webfront::NetworkExposure{.publicOrigins = {"http://emulator.example:8080"},
+                                          .clients       = webfront::ClientAdmission::anyone,
+                                          .transport     = webfront::RemoteFileTransport::plaintextAccepted}}};
 std::map<std::string, std::unique_ptr<webfront::WebFront::Space>, std::less<>> sessions;  // used on the server thread
 
 app.spaces("/s/", [&](std::string_view id) -> std::optional<webfront::http::RouteReply> {
@@ -28,7 +30,7 @@ app.spaces("/s/", [&](std::string_view id) -> std::optional<webfront::http::Rout
 ```
 
 This server answers every machine of the network. The `Origin` check stops the pages of other sites, not a program that writes
-the header itself: WebFront authenticates no client, so put such a server behind a proxy or a VPN that does, and give each
+the header itself: WebFront authenticates no client ([network exposure](NETWORK_EXPOSURE.md)), so put such a server behind a proxy or a VPN that does, and give each
 sensitive function its own [requirement](CONTENT_POLICY.md#callback-requirements).
 
 ## Where a page belongs

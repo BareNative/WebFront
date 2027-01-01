@@ -45,7 +45,8 @@ default ports are normalized. IPv6 uses bracketed addresses, in any spelling: `[
 and `[::1]` are the same origin, in the allow-lists as in `WebFrontConfig::address`. Different hostnames (including `localhost` versus `127.0.0.1`), ports and schemes
 are different origins, even when they reach the same machine. Wildcard binds (`0.0.0.0`, `::`)
 use their matching loopback origin; explicitly list any additional origin used to access the app.
-The request's `Host` header never grants bridge permission.
+The request's `Host` header never grants bridge permission; a server
+answers only its own names ([the `Host` of a request](NETWORK_EXPOSURE.md#the-host-of-a-request)).
 
 Every WebSocket upgrade is checked before the server sends `101` or creates a `WebLink`.
 Disallowed, malformed, opaque (`null`) and duplicate `Origin` headers receive `403 Forbidden`.

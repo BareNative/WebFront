@@ -50,7 +50,8 @@ or open the URL yourself.
 The browser verifies the certificate chain and server name. WebFront applies
 the usual bridge origin policy. The file-service binding cookie carries `Secure`.
 File reads for non-associated clients require an explicit `remoteFileTransport`
-declaration, typically `httpsByDeployment`. The default `refused` applies to
+declaration, typically `httpsByDeployment`. A listener beyond the loopback also [declares its
+exposure](NETWORK_EXPOSURE.md), with its `https://` origins. The default `refused` applies to
 TLS listeners as well. Client authentication and authorization belong to the
 application. A non-browser client can supply its own `Origin` header. The
 example requires the header so requests without one are refused.

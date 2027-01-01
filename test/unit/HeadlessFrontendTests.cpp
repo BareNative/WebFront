@@ -103,6 +103,22 @@ const Scenario headlessFrontend{"HeadlessFrontend serves without a window until 
                                             checkEqual(printed, std::string("WebFront: serving http://127.0.0.1:9002/index.html\n"));
                                         });
                                     });
+                                    given("an application that declares public origins", [&] {
+                                        WebFrontWithFrontend<HeadlessFrontend> app{
+                                            WebFrontConfig{.port     = "0",
+                                                           .exposure = NetworkExposure{.publicOrigins = {"https://Panel.example", "https://10.0.0.5:8443"},
+                                                                                       .clients       = ClientAdmission::byDeployment,
+                                                                                       .transport     = RemoteFileTransport::httpsByDeployment}}
+                                        };
+                                        std::atomic<bool> served{false};
+                                        const std::string lines = "WebFront: serving https://panel.example/folder/a%20b.html\n"
+                                                                  "WebFront: serving https://10.0.0.5:8443/folder/a%20b.html\n";
+                                        then("show() prints them, not the address it listens on", [&] { checkEqual(showUntilServed(app, served), lines); });
+                                        then("start() too", [&] {
+                                            checkEqual(errorsOf([&] { app.start("folder/a b.html"); }), lines);
+                                            app.shutdown();
+                                        });
+                                    });
                                     given("an HTTPS server", [&] {
                                         then("the address is the HTTPS one", [&] {
                                             const auto printed = errorsOf([] { HeadlessFrontend::launchHttps("127.0.0.1", "9002", "index.html"); });
