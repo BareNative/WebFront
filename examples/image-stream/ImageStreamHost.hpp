@@ -95,6 +95,29 @@ public:
         std::vector<std::uint8_t> pixels;
     };
 
+    /// The left edge of the bar of an image; 24 pixels wide, cut at the edge of the image.
+    static constexpr int barAt(std::uint32_t sequence) {
+        return static_cast<int>(sequence * 8 % width);
+    }
+    static constexpr int barWidth   = 24;
+    static constexpr int cornerSize = 32;
+
+    static Image paint(std::uint32_t sequence) {
+        Image       image{sequence, std::vector<std::uint8_t>(static_cast<std::size_t>(width) * height * 4)};
+        const int   bar = barAt(sequence);
+        std::size_t at  = 0;
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x, at += 4) {
+                const bool corner    = x < cornerSize && y < cornerSize;
+                const bool swept     = x >= bar && x < bar + barWidth;
+                image.pixels[at]     = static_cast<std::uint8_t>(corner || swept ? 255 : x * 255 / width);
+                image.pixels[at + 1] = static_cast<std::uint8_t>(corner ? 0 : swept ? 255 : y * 255 / height);
+                image.pixels[at + 2] = static_cast<std::uint8_t>(corner ? 0 : swept ? 255 : 96);
+                image.pixels[at + 3] = 255;
+            }
+        return image;
+    }
+
     Source()
         : worker([this](std::stop_token stopping) {
               run(stopping);
@@ -113,20 +136,7 @@ private:
     void run(std::stop_token stopping) {
         auto tick = std::chrono::steady_clock::now();
         for (std::uint32_t sequence = 1; !stopping.stop_requested(); ++sequence) {
-            auto next      = std::make_shared<Image>();
-            next->sequence = sequence;
-            next->pixels.resize(static_cast<std::size_t>(width) * height * 4);
-            const int   bar = static_cast<int>(sequence * 8 % width);
-            std::size_t at  = 0;
-            for (int y = 0; y < height; ++y)
-                for (int x = 0; x < width; ++x, at += 4) {
-                    const bool corner    = x < 32 && y < 32;
-                    const bool swept     = x >= bar && x < bar + 24;
-                    next->pixels[at]     = static_cast<std::uint8_t>(corner || swept ? 255 : x * 255 / width);
-                    next->pixels[at + 1] = static_cast<std::uint8_t>(corner ? 0 : swept ? 255 : y * 255 / height);
-                    next->pixels[at + 2] = static_cast<std::uint8_t>(corner ? 0 : swept ? 255 : 96);
-                    next->pixels[at + 3] = 255;
-                }
+            auto next = std::make_shared<const Image>(paint(sequence));
             {
                 std::scoped_lock lock(mutex);
                 image = std::move(next);
@@ -137,13 +147,30 @@ private:
     }
 };
 
+/// What the pages that show an image share: globalThis.drawImageOfHost(canvas, compressed, width, height, bytes).
+inline constexpr std::string_view drawing = R"js(
+globalThis.drawImageOfHost = async (canvas, compressed, width, height, bytes) => {
+    if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+    }
+    const context = canvas.getContext("2d");
+    if (compressed) {
+        const bitmap = await createImageBitmap(new Blob([bytes], {type: "image/jpeg"}));
+        context.drawImage(bitmap, 0, 0);
+        bitmap.close();
+    } else
+        context.putImageData(new ImageData(new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength), width, height), 0, 0);
+    return context;
+};
+)js";
+
 inline constexpr std::string_view page = R"js(
 (async () => {
     const call = (name, ...args) => webFront.cppFunction(name)(...args);
     const status = document.body.appendChild(document.createElement("p"));
     const canvas = document.body.appendChild(document.createElement("canvas"));
     canvas.style.maxWidth = "100%";
-    const context = canvas.getContext("2d");
     const [hostEncodes, forceRaw] = await call("image.options");
     let jpeg = hostEncodes && !forceRaw && typeof createImageBitmap === "function";
     let last = 0, drawn = 0;
@@ -151,22 +178,16 @@ inline constexpr std::string_view page = R"js(
     for (;;) {
         const [sequence, compressed, width, height, bytes] = await call("image.next", last, jpeg);
         last = sequence;
-        if (canvas.width !== width || canvas.height !== height) {
-            canvas.width = width;
-            canvas.height = height;
+        let context;
+        try {
+            context = await drawImageOfHost(canvas, compressed, width, height, bytes);
+        } catch (error) {
+            if (!compressed)
+                throw error;
+            console.warn("JPEG decoding failed, asking for pixels", error);
+            jpeg = false;
+            continue;
         }
-        if (compressed) {
-            try {
-                const bitmap = await createImageBitmap(new Blob([bytes], {type: "image/jpeg"}));
-                context.drawImage(bitmap, 0, 0);
-                bitmap.close();
-            } catch (error) {
-                console.warn("JPEG decoding failed, asking for pixels", error);
-                jpeg = false;
-                continue;
-            }
-        } else
-            context.putImageData(new ImageData(new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength), width, height), 0, 0);
         const [r, g, b] = context.getImageData(4, 4, 1, 1).data;
         await call("image.shown", sequence, compressed, (r << 16) | (g << 8) | b);
         status.textContent = `${compressed ? "JPEG" : "pixels"}, image ${sequence}, ` +
@@ -198,6 +219,7 @@ void serve(App& app, const Source& source, bool forceRaw, std::function<void(std
             shown(sequence, jpeg, colour);
     });
     app.onUIStarted([](typename App::UI ui) {
+        ui.addScript(drawing);
         ui.addScript(page);
     });
 }

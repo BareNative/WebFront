@@ -33,7 +33,8 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   and the system browser refuse it with `std::logic_error` (`app.canShowSecondaryWindow()` tells it beforehand, also after `NativeOrBrowserFrontend` fell back to the browser), and the position of the window is left to the toolkit. The call waits
   for the interface thread: a `cppFunction` callback runs it on `app.uiExecutor()` rather than hold the server's thread.
 - **Images from the host.** [The image stream example](IMAGE_STREAMS.md) sends JPEG frames (libjpeg, searched on Linux by
-  default) or typed-array pixels over the bridge; it is checked in the browser tests' engine. On the Jetson Orin Nano
+  default) or typed-array pixels over the bridge; with `--vision` it draws [the results of a
+  detector](IMAGE_STREAMS.md#results-of-a-detector-over-the-image) over the image they come from, without a real model; it is checked in the browser tests' engine. On the Jetson Orin Nano
   runner neither portable track holds 30 images a second at 960 x 720; its figures are in that guide.
 - **Native rendering surfaces.** The Windows window displayed 120 frames a second in its four modes, by the times of the composed desktop, on one Intel
   machine ([campaign](NATIVE_RENDERING_WINDOWS.md#campaign-at-120-hz)); no other system was measured above 60 Hz. The
