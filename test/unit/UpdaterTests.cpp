@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <thread>
+#include <tuple>
 
 using namespace webfront::bdd;
 using namespace webfront::update;
@@ -286,7 +287,7 @@ const Scenario running{"A running executable is replaced and rolled back", [] {
 #if defined(_WIN32)
                                command = "\"" + command + "\"";  // cmd /c removes the outer pair
 #endif
-                               (void)std::system(command.c_str());
+                               std::ignore = std::system(command.c_str());  // a program that did not start leaves no `started`
                            }};
                            struct Stop {
                                std::filesystem::path file;

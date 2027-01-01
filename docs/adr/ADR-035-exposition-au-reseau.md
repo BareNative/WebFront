@@ -6,12 +6,13 @@
 | --- | --- | --- | --- | --- | --- |
 | 1.0 | 2027-01-01 | Proposée | Ambroise Leclerc | Proposition initiale (#498) : ce que l'application déclare pour être jointe depuis une autre machine, qui peut se connecter, ce que le serveur refuse et l'adresse qu'il annonce. | Branche `498-adr-network-exposure` |
 | 1.1 | 2027-01-01 | Acceptée | Ambroise Leclerc | Les quatre choix suivent les recommandations. Étape 1 réalisée (#498) : déclaration `WebFrontConfig::exposure`, refus à la construction, `Origin` exigée, contrôle de `Host`, adresse annoncée, constructeur hérité déprécié. L'appairage reste à faire. | Branche `498-network-exposure` |
+| 1.2 | 2027-01-01 | Acceptée | Ambroise Leclerc | Étape 2 réalisée (#498) : l'appairage est un composant, `webfront::Pairing`, derrière une interface du cœur (`ClientGate`). Son périmètre et ses limites sont précisés. | Branche `498-pairing` |
 
 ## État et chronologie
 
 **Proposée** puis **acceptée** le **2027-01-01** : le mainteneur a retenu l'option recommandée pour chacune des quatre
-[questions](#décisions-du-mainteneur). L'étape 1 est réalisée ([guide](../NETWORK_EXPOSURE.md)) ; l'appairage et la
-qualification sur un appareil ne le sont pas.
+[questions](#décisions-du-mainteneur). Les étapes 1 et 2 sont réalisées ([guide](../NETWORK_EXPOSURE.md)) ; la
+qualification sur un appareil ne l'est pas.
 
 ## Contexte
 
@@ -68,6 +69,13 @@ Deux conséquences :
    `SameSite=Strict`, et `Secure` en HTTPS. Le secret expire, les essais sont limités, et l'application peut en tirer un
    nouveau ou révoquer les clients. Le mécanisme reprend le secret à usage unique et le cookie de l'ADR-020 (règle 4), sous un
    autre nom et sans leur donner d'autorité nouvelle. Ce n'est pas un système de comptes : il ne distingue pas les personnes.
+   - **Périmètre.** Tout navigateur s'appaire, même celui que l'application ouvre sur sa machine : l'adresse du client ne prouve
+     rien. Seule une vue directe (ADR-017), qui ne traverse aucun réseau, en est dispensée.
+   - **Livraison.** Le cœur ne connaît qu'une interface, `ClientGate`, interrogée avant les montages, les routes, les fichiers et le
+     pont. Le secret, la page et les clients sont dans un composant (ADR-010) : le budget de l'ADR-016 ne change pas.
+   - **Échange.** Il exige une `Origin` admise : un autre site ne peut ni appairer un visiteur ni épuiser les essais. `Secure` suit
+     le schéma de cette origine, car un mandataire peut cacher le HTTPS que voit le navigateur.
+   - **Révocation.** Elle refuse les demandes suivantes et ferme les ponts du client ; une réponse en cours d'envoi se termine.
 5. **Une application exposée refuse davantage :**
    - une connexion au pont sans `Origin` ;
    - une requête, ressource ou pont, dont `Host` n'est ni une origine publique ni l'adresse locale de l'écoute ;
@@ -116,8 +124,11 @@ Deux conséquences :
   `Host` ; seul l'avertissement du compilateur le signale.
 - **Coût accepté :** rupture pour les applications déjà exposées, dont l'exemple de [SPACES](../SPACES.md). L'étape 1 doit
   paraître dans une version qui l'annonce comme telle.
-- **Coût accepté :** la page et l'échange d'appairage sont du code sensible. Ils ne sont livrés qu'aux applications qui les
-  demandent ; la page compte dans le budget de l'ADR-016 si elle rejoint le cœur, sinon elle est un composant (ADR-010).
+- **Coût accepté :** la page et l'échange d'appairage sont du code sensible. Ils forment un composant (ADR-010), livré aux
+  seules applications qui le demandent.
+- **Coût accepté :** l'adresse annoncée porte un secret. Elle figure dans le journal d'un service, et dans la liste des
+  processus si elle est donnée au navigateur du système. L'usage unique et l'expiration bornent ce risque sans le supprimer.
+- **Coût accepté :** épuiser les essais retire les adresses en attente ; une machine du réseau peut ainsi gêner l'appairage.
 - **Limite :** ni isolation d'une page de confiance (ADR-008), ni protection contre un déni de service, ni aptitude à une
   exposition directe à Internet.
 
@@ -125,7 +136,7 @@ Deux conséquences :
 
 1. *Réalisée.* Déclaration, refus à la construction, `Origin` exigée, contrôle de `Host`, adresse annoncée, dépréciation du
    constructeur hérité.
-2. Appairage.
+2. *Réalisée.* Appairage, éprouvé dans les navigateurs réels de la suite, sur la boucle locale.
 3. Qualification sur un appareil joint depuis une autre machine, en HTTP accepté en clair et derrière un mandataire HTTPS.
 
 ## Critères d'acceptation
@@ -154,4 +165,5 @@ Deux conséquences :
 - [Politique de contenu](../CONTENT_POLICY.md), [TLS](../TLS.md), [espaces](../SPACES.md),
   [servir sans écran](../FRONTENDS.md#serving-without-a-screen).
 - Code : [WebFront.hpp](../../include/webfront/WebFront.hpp), [ContentPolicy.hpp](../../include/webfront/ContentPolicy.hpp),
-  [ReadBinding.hpp](../../include/webfront/ReadBinding.hpp), [Callers.hpp](../../include/webfront/Callers.hpp).
+  [ReadBinding.hpp](../../include/webfront/ReadBinding.hpp), [Callers.hpp](../../include/webfront/Callers.hpp),
+  [NetworkExposure.hpp](../../include/webfront/NetworkExposure.hpp), [Pairing.hpp](../../include/webfront/components/pairing/Pairing.hpp).

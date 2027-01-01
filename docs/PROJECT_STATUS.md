@@ -33,7 +33,8 @@ WebFront is a header-only C++23 HTTP/WebSocket core plus a standalone developer 
   and the system browser refuse it with `std::logic_error` (`app.canShowSecondaryWindow()` tells it beforehand, also after `NativeOrBrowserFrontend` fell back to the browser), and the position of the window is left to the toolkit. The call waits
   for the interface thread: a `cppFunction` callback runs it on `app.uiExecutor()` rather than hold the server's thread.
 - **Images from the host.** [The image stream example](IMAGE_STREAMS.md) sends JPEG frames (libjpeg, searched on Linux by
-  default) or typed-array pixels over the bridge; it is checked in the browser tests' engine. On the Jetson Orin Nano
+  default) or typed-array pixels over the bridge; with `--vision` it draws [the results of a
+  detector](IMAGE_STREAMS.md#results-of-a-detector-over-the-image) over the image they come from, without a real model; it is checked in the browser tests' engine. On the Jetson Orin Nano
   runner neither portable track holds 30 images a second at 960 x 720; its figures are in that guide.
 - **Native rendering surfaces.** The Windows window displayed 120 frames a second in its four modes, by the times of the composed desktop, on one Intel
   machine ([campaign](NATIVE_RENDERING_WINDOWS.md#campaign-at-120-hz)); no other system was measured above 60 Hz. The
@@ -328,8 +329,9 @@ WebFront enforces, on the side of C++.
   installation scripts and native add-ons do not run. The [content policy](CONTENT_POLICY.md)
   restricts browser origins and navigation. The optional [TLS listener](TLS.md) adds HTTPS and WSS
   with TLS 1.3 and ChaCha20-Poly1305. Each listener admits 16 concurrent handshakes on the I/O thread.
-  An application that other machines reach [declares it](NETWORK_EXPOSURE.md); WebFront authenticates no client, which remains
-  the responsibility of the application or of its proxy.
+  An application that other machines reach [declares it](NETWORK_EXPOSURE.md), and may admit only the browsers it paired.
+  WebFront has no accounts: telling people apart remains the responsibility of the application or of its proxy. The pairing is
+  tested in real browsers on the loopback, not yet from another machine.
 - The state inspectors and their reserved `webfront.inspector.*` functions exist only in the developer environment; a
   distribution build compiles none of them, and `app.watch` returns an empty handle there. They answer only an admitted
   page (`ui.isLocalClient()`): the view of an embedded frontend, which proves itself, and, only when the application sets

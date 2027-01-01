@@ -9,6 +9,7 @@
 
 #include "Mocks.hpp"
 #include "TemporaryDirectory.hpp"
+#include <webfront/frontend/Headless.hpp>
 #include <webfront/networking/NetworkingMock.hpp>
 #include <webfront/testing/Bdd.hpp>
 #include <webfront/UIThread.hpp>
@@ -124,9 +125,43 @@ struct ContractFrontend {
     }
 };
 
-template <frontend::Action onReturn, Failure failure = Failure::none>
+// The sessions of the library's own HeadlessFrontend, observed as those of the simulated windows: what it serves is its "window".
+struct ObservedHeadless {
+    static constexpr frontend::Action action = frontend::HeadlessFrontend::action;
+    static void                       initialize() {
+        frontend::HeadlessFrontend::initialize();
+    }
+    static void open(std::string_view port, std::string_view file) {
+        {
+            const auto      state = ContractIoContext::current;
+            std::lock_guard lock(state->mutex);
+            state->openThread      = std::this_thread::get_id();
+            state->frontendEntered = true;
+            state->windowCreated   = true;
+            state->changed.notify_all();
+        }
+        frontend::HeadlessFrontend::open(port, file);
+    }
+    static bool requestClose() {
+        return frontend::HeadlessFrontend::requestClose();
+    }
+};
+struct ContractNoWindow {
+    static constexpr frontend::Action action = frontend::Action::closeServerAfterOpen;
+    static void                       initialize() {
+        throw std::runtime_error("no window here");
+    }
+    static void open(std::string_view, std::string_view) {
+        initialize();
+    }
+    static bool requestClose() {
+        return false;
+    }
+};
+
+template <frontend::Action onReturn, Failure failure = Failure::none, typename Shown = ContractFrontend<onReturn, failure>>
 void checkSession() {
-    using ContractApp = BasicWFWithFrontend<ContractNet, MockFileSystem<>, ContractFrontend<onReturn, failure>>;
+    using ContractApp = BasicWFWithFrontend<ContractNet, MockFileSystem<>, Shown>;
     ContractApp        app;
     const auto         state = ContractIoContext::current;
     std::exception_ptr error;
@@ -151,6 +186,8 @@ void checkSession() {
         state->closeWindow = true;
         state->changed.notify_all();
     }
+    if constexpr (frontend::CanRequestClose<Shown>)
+        check(waitUntil([&] { return app.requestClose(); }));
     caller.join();
     {
         std::lock_guard lock(state->mutex);
@@ -212,6 +249,20 @@ const Scenario launchingFrontend{"A launching frontend leaves the server loop ru
                                          });
                                      });
                                  }};
+
+const Scenario headlessContract{"HeadlessFrontend keeps the contract of a launching frontend, alone and as a fallback (#498)", [] {
+                                    given("the frontend that opens nothing", [&] {
+                                        then("show() blocks its thread until the close request, and the server remains active until stopped",
+                                             [&] { checkSession<frontend::Action::keepServerRunning, Failure::none, ObservedHeadless>(); });
+                                        then("a second session is like the first",
+                                             [&] { checkSession<frontend::Action::keepServerRunning, Failure::none, ObservedHeadless>(); });
+                                    });
+                                    given("a native frontend that cannot initialize, which would have stopped the server", [&] {
+                                        using Either = frontend::NativeOrBrowserFrontendFor<ContractNoWindow, ObservedHeadless>;
+                                        then("the contract is that of the frontend it falls back to",
+                                             [&] { checkSession<frontend::Action::keepServerRunning, Failure::none, Either>(); });
+                                    });
+                                }};
 
 const Scenario frontendExceptions{
     "Frontend exceptions propagate only after the server loop completes",

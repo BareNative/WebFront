@@ -19,6 +19,8 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- An application reached from other machines can admit only the browsers that opened an address it drew, good for one use, and revoke them: `webfront::Pairing` with `ClientAdmission::pairing` ([network exposure](NETWORK_EXPOSURE.md#pairing-the-browsers), #498, [ADR-035](adr/ADR-035-exposition-au-reseau.md))
+- The image stream example with `--vision` draws the results of a detector, sent as a typed array, over the image they were computed from ([images](IMAGE_STREAMS.md#results-of-a-detector-over-the-image), #498)
 - A unit that includes only `webfront/Bridge.hpp` registers the functions of a space (`webfront::bridgeFunctions(space)`) and reads `BridgeUI::pendingWrites()`, so that one compiled bridge serves the application and its spaces ([ADR-029](adr/ADR-029-en-tete-leger-du-bridge.md), #1358)
 - `frontend::HeadlessFrontend` serves without a window, for a device without a screen: `show()` prints the address and returns at `requestClose()`; as the fallback of `NativeOrBrowserFrontendFor`, one application takes a window where one can open ([frontends](FRONTENDS.md#serving-without-a-screen), #498)
 - `WebFrontConfig::deferFrontend` leaves the engine to the first `show()`: an application with a native window can serve without it, and without a graphical session, so a program that falls back to a browser compiles one application type ([frontends](FRONTENDS.md#one-application-type-with-or-without-its-window), #1359)
@@ -46,6 +48,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
+- WebKitGTK no longer waits for the sandbox probe it abandons, on a system where `posix_spawn` returns before the new process has its group, as under QEMU (#498)
 - On Windows, `NativeOrBrowserFrontend` opens the system browser when the WebView2 runtime is not installed or not compiled in: `initialize()` reports it, before the server starts, and constructing the application then throws as on Linux and macOS ([frontends](FRONTENDS.md#native-window-with-browser-fallback), #1359)
 - WebKitGTK reports a missing display each time: GTK answers a second initialization in the same process as if it had one, and the window then crashed (#1359)
 - `@webfront/regions` no longer publishes, for an instant, a panel near the start of a slide that just ended: WebKit places it there when the page was busy (#1295)

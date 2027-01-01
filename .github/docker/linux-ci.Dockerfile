@@ -15,6 +15,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # libssl-dev: the signature verification of the updater tests (OpenSSL libcrypto).
 # file: CPackDeb needs it to list the dependencies of the package ApplicationPackageConfiguration builds.
 # libjson-xs-perl: a recommendation of lcov, which falls back to a pure-Perl parser about eight times slower without it.
+# libjpeg-dev: the JPEG frames of the image stream and vision examples (docs/IMAGE_STREAMS.md).
 # libva-dev: the headers of the optional VA-API video encoder (docs/VIDEO.md).
 # libvulkan-dev, mesa-vulkan-drivers: the engine of the native rendering example, on lavapipe (the runners have no GPU).
 # gnome-shell, dbus-daemon, libglib2.0-bin (gdbus): the headless GNOME Shell of the WebKitGTKSurfaceShell-* tests, the
@@ -23,7 +24,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends -o Acquire::Retries=3 \
         ca-certificates curl git sudo tar xz-utils build-essential \
         ninja-build pkg-config python3 \
-        gcc-16 g++-16 libwebkitgtk-6.0-dev libssl-dev lcov libjson-xs-perl libva-dev \
+        gcc-16 g++-16 libwebkitgtk-6.0-dev libssl-dev lcov libjson-xs-perl libva-dev libjpeg-dev \
         xvfb xauth weston time file libvulkan-dev mesa-vulkan-drivers \
         gnome-shell dbus-daemon libglib2.0-bin at-spi2-core \
     && rm -rf /var/lib/apt/lists/*

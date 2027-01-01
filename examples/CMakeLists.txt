@@ -40,7 +40,8 @@ if(WEBFRONT_ENABLE_TESTING)
     set_tests_properties(HostLoopCaptureModes PROPERTIES TIMEOUT 15 LABELS fast)
 endif()
 
-# Images of the host shown in the page (docs/IMAGE_STREAMS.md): JPEG frames when a JPEG library is found, raw pixels otherwise.
+# Images of the host shown in the page (docs/IMAGE_STREAMS.md): JPEG frames when a JPEG library is found, raw pixels otherwise;
+# with --vision, under the results of a detector.
 add_executable(WebFrontImageStream image-stream/ImageStream.cpp)
 target_link_libraries(WebFrontImageStream PRIVATE WebFront WebFront_warnings WebFront_options)
 webfront_setup_frontends_for_target(WebFrontImageStream)

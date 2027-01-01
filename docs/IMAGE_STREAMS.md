@@ -25,6 +25,32 @@ build/examples/WebFrontImageStream --raw    # the typed-array fallback
 The example asks for one image at a time. The benchmark keeps two in flight, so its throughput figures are higher than
 the example's would be; its latencies at 30 images a second are the relevant comparison.
 
+## Results of a detector over the image
+
+A program that analyses images (a camera and a model, on a Jetson for example) has two things to show: the image, and what the
+model found in it. The example does
+it with `--vision`. It sends both in one message, so a box is never drawn on another image than its own:
+
+```bash
+build/examples/WebFrontImageStream --vision          # also with --raw
+```
+
+- `vision.next(after, jpeg)` returns the image, and its results as a `Float32Array` of six numbers for each object: the box in
+  pixels, the score and the index of the label. The labels are sent once. The page draws the boxes over the image.
+- The source, the detector and the page each take the newest image and skip the others. A model slower than the camera, or a
+  page slower than the model, lowers the rate, not the freshness.
+- **There is no model in the example.** `detect()` in `examples/image-stream/Detector.hpp` finds two objects by their colour, in one pass over the
+  pixels, so that the example builds everywhere and its test knows the exact answer. Put your engine there, and keep the form
+  of its results.
+- **Bounds.** One message holds the image and its results, and the buffers policy limits it to 64 MiB by default
+  (`maxMessageSize`, and `maxMessageBytes` in the page; [ADR-003](adr/ADR-003-protocole-binaire-et-bornes.md)). Pixels in RGBA
+  fit up to 3840 x 2160 (33 MB); 7680 x 4320 (133 MB) needs JPEG or a larger limit. Six floats take 24 bytes: a thousand
+  objects add 24 KB.
+
+The `VisionExample-jpeg` and `VisionExample-raw` cases run the page in a real engine. They compute the results of each image
+again from its number, compare them with those the page drew, and read the colour of the boxes on the canvas. The `-jpeg` cases
+are skipped when the build found no JPEG library: the Linux desktop job has one, the Windows and macOS jobs do not.
+
 ## What was measured
 
 > **Pacing of the source.** The source ticks every 1/30 s. When preparing a frame takes longer than the period, the ticks

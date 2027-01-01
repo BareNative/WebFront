@@ -18,6 +18,7 @@
 | 1.11 | 2026-12-06 | Proposée, partiellement livrée | Ambroise Leclerc | Premier service livré (#764) : **fenêtre** (`include/webfront/services/window/`, fonctions `webfront.services.window.*`, `windowService()` de `@webfront/services`), natif seulement et réservé à la vue du frontend intégré (`window.notEmbedded` sinon). Position, taille, états, premier plan, taille minimale, menus d'application et contextuels avec raccourcis, icône de notification ; `window.unsupported` là où la boîte à outils ne peut pas (position et premier plan sous Wayland, icône sous GTK 4 et CEF, barre de menus sous CEF). La page ne désigne aucun fichier : l'icône d'une barre système vient de C++ seulement. La persistance de la géométrie (`WindowOptions::rememberAs`) relève de l'ADR-007 1.15. Raccourcis globaux non livrés. | Branche `764-window-services` |
 | 1.12 | 2026-12-06 | Acceptée | Ambroise Leclerc | Service de fenêtre complété (#764) : `activate("context", id)` sous WebView2 et WKWebView (dans la boucle modale du menu), contrôle C++ et mémorisation des fenêtres secondaires, raccourcis globaux (`RegisterHotKey`, Carbon, saisies X11 ; `unsupported` sous Wayland), zone de notification Linux par StatusNotifierItem et barre de menus sous CEF. La décision est acceptée. | Branches `764-*` |
 | 1.13 | 2026-12-24 | Acceptée | Ambroise Leclerc | Le service de fenêtre répond aussi à la page d'une vue montée par un hôte (#1221) : le conteneur (ADR-031) dit dans quelle fenêtre la vue se trouve par un `frontend::HostedWindow`, gardé à côté de la preuve de la vue. Les trois fenêtres de scène en donnent un, et tiennent les fenêtres secondaires de leurs pages, sans scène ni surface. Une vue dont le conteneur ne dit rien garde `window.unsupported`. Le contrat des fonctions ne change pas. | Branche `1221-surface-window-services` |
+| 1.14 | 2027-01-01 | Acceptée | Ambroise Leclerc | Application jointe depuis une autre machine ([ADR-035](ADR-035-exposition-au-reseau.md), #498) : sa déclaration reprend le vocabulaire de `remoteFileTransport` sans ouvrir aucune lecture, ne peut pas le contredire et exclut `loopbackAttested` et `trustLoopbackClients`. Le chiffrement, le contexte sécurisé et le cookie de liaison sont précisés (règle 4). Aucun service ne change. | Branche `498-exposure-follow-up` |
 
 ## État et chronologie
 
@@ -307,6 +308,14 @@ lève).
 
   Hors la part vérifiée de `loopbackAttested`, ces déclarations sont des attestations de l'intégrateur, que WebFront ne
   vérifie pas ; la documentation le dit.
+- **Application exposée au réseau** ([ADR-035](ADR-035-exposition-au-reseau.md)). Elle déclare son transport pour
+  l'ensemble de ses échanges (`exposure.transport`). Cette déclaration n'ouvre aucune lecture : `remoteFileTransport` en décide
+  toujours. Si les deux sont déclarés, ils doivent être égaux ; `loopbackAttested` est refusé, puisque d'autres machines
+  l'atteignent. Un client distant n'est jamais local : les services réservés à la vue d'un frontend intégré lui restent fermés.
+- **Effet du chiffrement.** En `https://`, intégré ou par mandataire, la page est un contexte sécurisé. Le cookie de liaison
+  porte `Secure` si WebFront termine TLS ou si `remoteFileTransport` vaut `httpsByDeployment`. Avec `encryptedByDeployment` ou
+  `plaintextAccepted`, la page d'une autre machine reste en `http://` : ni contexte sécurisé, ni cookie `Secure`. Dans le dernier
+  cas, qui observe le réseau peut reprendre le cookie et lire les mêmes fichiers.
 - Listage : paginé, par un type filaire « liste » de chaînes et de tuples à ajouter à l'ADR-003 ; le codage d'une
   liste en JSON dans une chaîne est écarté.
 

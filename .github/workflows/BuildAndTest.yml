@@ -34,7 +34,7 @@ on:
         type: boolean
         default: false
       riscv64:
-        description: 'Also run the unit scenarios built for riscv64 under QEMU'
+        description: 'Also run the fast tier built for riscv64 under QEMU'
         type: boolean
         default: false
       jetson_orin_measure_only:
@@ -196,7 +196,9 @@ jobs:
             options: -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WebKitGTK -DWEBFRONT_ENABLE_COVERAGE=ON -DWEBFRONT_REQUIRE_REFLECTION_TESTS=ON -DWEBFRONT_REQUIRE_UPDATER_TESTS=ON -DWEBFRONT_VIDEO_NVENC=ON -DWEBFRONT_VIDEO_VAAPI=ON
     runs-on: ${{ matrix.os }}
     # Only the Linux job runs in the prebuilt toolchain image; an empty value means no container.
-    container: ${{ matrix.use_image && fromJSON(format('{{"image":"{0}","credentials":{{"username":"{1}","password":"{2}"}},"options":"--shm-size=1g"}}', needs.linux-image.outputs.image, github.actor, github.token)) || '' }}
+    # No core image: a WebKitWebProcess that crashes while it exits, in Mesa's software renderer, kept the output of a test that had passed open for
+    # the 20 to 70 s that the machine takes to write 6 GB nobody reads (#1295).
+    container: ${{ matrix.use_image && fromJSON(format('{{"image":"{0}","credentials":{{"username":"{1}","password":"{2}"}},"options":"--shm-size=1g --ulimit core=0"}}', needs.linux-image.outputs.image, github.actor, github.token)) || '' }}
     env:
       WEBFRONT_PART: all
     steps: &desktop-steps
@@ -936,37 +938,52 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-  # The unit scenarios of test/mobile/, cross-compiled for riscv64 and run under QEMU (#498, docs/CROSS_COMPILING.md): a
-  # strict-alignment target that no other job builds for. A portability check: weekly, into master, or on dispatch.
+  # The fast tier, cross-compiled for riscv64 and run under QEMU (#498, docs/CROSS_COMPILING.md): a strict-alignment target that
+  # no other job builds for. A portability check: weekly, into master, or on dispatch.
   riscv64-qemu:
     if: >-
       github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master') ||
       (github.event_name == 'workflow_dispatch' && inputs.riscv64)
     runs-on: ubuntu-24.04
-    container: ubuntu:26.04
-    timeout-minutes: 60
+    container:
+      image: ubuntu:26.04
+      # To tell the kernel which program runs the riscv64 executables: the tests start some of their own.
+      options: --privileged
+    timeout-minutes: 90
     steps:
       # Before the checkout: without git in the container it would download an archive instead of the repository.
-      - name: Install the cross compiler and the emulator
+      - name: Install the cross compiler, the emulator and the riscv64 libraries
         run: |
+          sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources
+          dpkg --add-architecture riscv64
+          . /etc/os-release
+          printf 'Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: %s %s-updates\nComponents: main universe\nArchitectures: riscv64\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+            "$VERSION_CODENAME" "$VERSION_CODENAME" > /etc/apt/sources.list.d/riscv64.sources
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            g++-riscv64-linux-gnu qemu-user cmake ninja-build git ca-certificates
+            g++-riscv64-linux-gnu qemu-user cmake ninja-build make python3 git ca-certificates \
+            libstdc++6:riscv64 libglib2.0-0t64:riscv64 libssl-dev:riscv64
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Build the unit scenarios for riscv64
-        shell: bash
-        run: |
-          cmake -S test/mobile -B build-riscv64 -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/linux-riscv64.cmake" \
-            -DCMAKE_BUILD_TYPE=Release -DENABLE_CACHE=OFF -DWEBFRONT_MOBILE_SOURCE_DIR="$PWD"
-          cmake --build build-riscv64 --parallel 4
-      - name: Run each scenario under QEMU
+      - name: Let the kernel run riscv64 programs with QEMU
+        run: test/tools/RegisterRiscv64.sh
+      - name: Build the unit tests for riscv64
         shell: bash
         env:
-          JOBS: '4'
           WEBFRONT_TEST_TIMEOUT_FACTOR: '5'
-        run: test/mobile/RunEmulatedUnitScenarios.sh build-riscv64/webfront_mobile_tests qemu-riscv64 -L /usr/riscv64-linux-gnu
+        run: |
+          cmake -S . -B build-riscv64 -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/linux-riscv64.cmake" \
+            -DCMAKE_BUILD_TYPE=Release -DENABLE_CACHE=OFF -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DWEBFRONT_ENABLE_TESTING=ON \
+            -DWEBFRONT_BUILD_EXAMPLES=OFF -DWEBFRONT_AUTODETECT_NATIVE=OFF -DWEBFRONT_TEST_UNIT_SHARDS=4 -DWEBFRONT_REQUIRE_UPDATER_TESTS=ON
+          cmake --build build-riscv64 --target test/unit/all --parallel 4
+      # Not as the superuser, for whom the storage scenarios mean nothing.
+      - name: Run the fast tier under QEMU
+        shell: bash
+        run: |
+          mkdir -p /tmp/home && chown -R 1000:1000 build-riscv64 /tmp/home
+          HOME=/tmp/home setpriv --reuid 1000 --regid 1000 --clear-groups \
+            ctest --test-dir build-riscv64 -L '^fast$' --parallel 4 --output-on-failure --no-tests=error
 
   # Portability tier: the library consumed from another project, across generators and compilers, with a cold compiler cache.
   # It runs weekly and on pull requests into master, where it is a required check (docs/TEST_TIERS.md).
