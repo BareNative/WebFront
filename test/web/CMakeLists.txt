@@ -205,11 +205,13 @@ if(${WEBFRONT_FRONTEND_${WEBFRONT_WEBTEST_FRONTEND}_OPTION}
     webfront_provision_registry(_reference_host_sources "${CMAKE_CURRENT_SOURCE_DIR}/reference-host-sources.json"
         "${CMAKE_BINARY_DIR}/reference-host-sources")
 endif()
-# The page of the image stream example (docs/IMAGE_STREAMS.md) draws images in the engine, JPEG and typed array.
+# The pages of the image stream and vision examples (docs/IMAGE_STREAMS.md) draw images in the engine, JPEG and typed array.
 if(_browser_tests_available)
     webfront_add_test_program(image_stream_example ImageStreamExampleTest.cpp WITH_WEBTEST)
     include(ImageStreamJpeg)
     webfront_link_image_stream_jpeg(image_stream_example WEBFRONT_EXAMPLE_JPEG)
+    webfront_add_test_program(vision_example VisionExampleTest.cpp WITH_WEBTEST)
+    webfront_link_image_stream_jpeg(vision_example WEBFRONT_EXAMPLE_JPEG)
     # Without a display, WebKitGTK and CEF run under the display runner the other browser tests use.
     webfront_optional_window_test_runner(_image_stream_runner _image_stream_windows)
     if(_image_stream_windows)
@@ -222,6 +224,11 @@ if(_browser_tests_available)
                 COMMAND ${_image_stream_runner} $<TARGET_FILE:image_stream_example> ${_arguments})
             webfront_set_browser_test_properties(ImageStreamExample-${_mode} "${CMAKE_CURRENT_SOURCE_DIR}" 90)
             webfront_use_own_profile(ImageStreamExample-${_mode} image-stream)
+            add_test(NAME VisionExample-${_mode} COMMAND ${_image_stream_runner} $<TARGET_FILE:vision_example> ${_arguments})
+            webfront_set_browser_test_properties(VisionExample-${_mode} "${CMAKE_CURRENT_SOURCE_DIR}" 90)
+            webfront_use_own_profile(VisionExample-${_mode} vision)
+            # Without a JPEG library in the build, the two jpeg cases are skipped.
+            set_tests_properties(ImageStreamExample-${_mode} VisionExample-${_mode} PROPERTIES SKIP_RETURN_CODE 77)
         endforeach()
     endif()
 endif()
