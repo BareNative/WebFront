@@ -19,6 +19,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Added
 
+- An application reached from other machines can admit only the browsers that opened an address it drew, good for one use, and revoke them: `webfront::Pairing` with `ClientAdmission::pairing` ([network exposure](NETWORK_EXPOSURE.md#pairing-the-browsers), #498, [ADR-035](adr/ADR-035-exposition-au-reseau.md))
 - The image stream example with `--vision` draws the results of a detector, sent as a typed array, over the image they were computed from ([images](IMAGE_STREAMS.md#results-of-a-detector-over-the-image), #498)
 - A unit that includes only `webfront/Bridge.hpp` registers the functions of a space (`webfront::bridgeFunctions(space)`) and reads `BridgeUI::pendingWrites()`, so that one compiled bridge serves the application and its spaces ([ADR-029](adr/ADR-029-en-tete-leger-du-bridge.md), #1358)
 - `frontend::HeadlessFrontend` serves without a window, for a device without a screen: `show()` prints the address and returns at `requestClose()`; as the fallback of `NativeOrBrowserFrontendFor`, one application takes a window where one can open ([frontends](FRONTENDS.md#serving-without-a-screen), #498)

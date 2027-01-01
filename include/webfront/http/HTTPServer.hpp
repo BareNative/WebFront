@@ -571,6 +571,7 @@ struct UpgradeSpace {
     /// (empty and "." segments dropped, a trailing slash kept), without the query. "/a/b/" for `ws://host/a/b/`, "/sub/"
     /// for `ws://host/s/abc/sub/` under the mount "/s/".
     std::string requestPath;
+    std::string client{};  ///< GateAnswer::client; empty without a gate.
 };
 
 /// Called on the server context with the decoded segment that follows the prefix of a mount: `/s/abc/x` gives "abc".
@@ -1376,11 +1377,21 @@ enum class HostCheck {
     none       ///< No check: the deprecated constructor that listens on every interface.
 };
 
+/// What a gate decides of a request: the reply that answers it instead of the server, or the client it admits.
+struct GateAnswer {
+    std::optional<RouteReply> reply{};
+    std::string               client{};  ///< Follows the bridge of the client (UpgradeSpace::client).
+};
+/// `ownOrigin`: the request has one `Origin`, and it may open the bridge.
+using AdmissionCheck = std::function<GateAnswer(const Request& request, bool ownOrigin)>;
+
 /// How the pages of an application reach its server (ADR-017).
 struct ServerAccess {
     /// False: no socket listens; requests come by Server::openInternalConnection() only.
     bool      listen = true;
     HostCheck hosts  = HostCheck::declared;
+    /// Asked before anything is served, on the server context, for every request of a socket; internal connections pass.
+    AdmissionCheck gate{};
 };
 
 template <networking::Features Net, fs::Provider FS, BuffersPolicyType Policy = DefaultBuffersPolicy, typename Decode = gzip::Decoder>
@@ -1405,7 +1416,8 @@ public:
                                                                   : std::string(detail::directOrigin),
                                                     std::move(policy)}),
           decodeExecutor(gzip::decodeLimits<Policy>(), std::move(decode)),
-          hostCheck(access.hosts) {
+          hostCheck(access.hosts),
+          gate(std::move(access.gate)) {
         requestHandler.keepSecret(secrets);
         if (access.listen)
             spawn(acceptConnections());
@@ -1672,6 +1684,7 @@ private:
     RequestHandler<Net, FS, Policy>          requestHandler;
     gzip::DecodeExecutor<Decode>             decodeExecutor;
     HostCheck                                hostCheck;
+    AdmissionCheck                           gate;
     RouteTable                               routes;
     std::shared_ptr<routing::SecretPrefixes> secrets = std::make_shared<routing::SecretPrefixes>();
     // Route handlers may block for as long as they like: they get their own threads, so that the files of the
@@ -2315,6 +2328,11 @@ private:
         return hosts.size() == 1 && requestHandler.policy().allowsHost(hosts.front());
     }
 
+    [[nodiscard]] GateAnswer admit(const Request& request) const {
+        const auto origins = request.getHeadersValues("Origin");
+        return gate(request, origins.size() == 1 && requestHandler.policy().allowsBridge(origins.front()));
+    }
+
     // One request and its response.
     networking::Task serveExchange(typename Net::Socket& socket, std::span<char> buffer, Exchange& exchange) {
         UpgradeSpace& space = exchange.space;
@@ -2344,6 +2362,19 @@ private:
                                    exchange);
                 co_return;
             }
+            std::string client;
+            if (gate && !exchange.internal) {
+                auto admitted = admit(request);
+                if (admitted.reply) {
+                    // Not the path: that of a space is a secret.
+                    log::info("Received request {}: answered by the admission of clients ({})",
+                              request.getMethodName(),
+                              static_cast<int>(admitted.reply->status));
+                    co_await sendReply(socket, request.method == Request::Method::Head, std::move(*admitted.reply), persistent, exchange);
+                    co_return;
+                }
+                client = std::move(admitted.client);
+            }
             std::shared_ptr<const RouteTable> spaceRoutes;
             std::string                       mountPrefix;  // the prefix of the mount of the request, if any
             std::string                       original;     // the target as it came, before a mount made it relative
@@ -2355,7 +2386,7 @@ private:
                     co_await sendReply(socket, request.method == Request::Method::Head, std::move(*mounted->reply), persistent, exchange);
                     co_return;
                 }
-                space               = UpgradeSpace{std::move(mounted->space), std::move(mounted->target), {}};
+                space               = UpgradeSpace{.path = std::move(mounted->space), .target = std::move(mounted->target), .requestPath = {}};
                 mountPrefix         = std::move(mounted->prefix);
                 spaceRoutes         = std::move(mounted->routes);
                 original            = std::exchange(request.uri, std::move(mounted->uri));
@@ -2367,6 +2398,7 @@ private:
                 if (!target)
                     throw BadRequestException();
                 space.requestPath = std::move(target->first);
+                space.client      = std::move(client);
             }
             auto match = matchRoute(request, spaceRoutes.get(), !mountPrefix.empty());
             // Under a mount, the logs show the whole path as it came, the mount's segment and the secret segments masked; a

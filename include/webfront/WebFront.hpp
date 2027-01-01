@@ -223,6 +223,12 @@ public:
         return webFront->nativeWindowOf(webLinkId, generation);
     }
 
+    /// The browser this connection comes from, as webfront::Pairing names and revokes it (NetworkExposure::pairing); empty for
+    /// a connection that was not paired. It says which browser, not who uses it, and never that it is local.
+    [[nodiscard]] std::string pairedClient() const {
+        return webFront->pairedClientOf(webLinkId, generation);
+    }
+
     /// The secondary window this connection's view lives in, named as BasicWF::openSecondaryWindow() was given it (the name
     /// may be empty); nothing for the first window, for a connection that is no view of an embedded frontend, and once the
     /// connection is gone. The window proved it at the handshake with a secret of its own: the page does not choose it.
@@ -663,7 +669,11 @@ namespace detail {
 /// set, 9002 and then a free port if 9002 is taken. Any other failure, and any chosen port in use, propagates.
 template <typename ServerType>
 ServerType makeHttpServer(const WebFrontConfig& config, std::string_view preferred = "9002", http::HostCheck hosts = http::HostCheck::declared) {
-    const http::ServerAccess access{.listen = config.listen, .hosts = hosts};
+    http::ServerAccess access{.listen = config.listen, .hosts = hosts};
+    if (config.exposure && config.exposure->pairing)
+        access.gate = [gate = config.exposure->pairing](const http::Request& request, bool ownOrigin) {
+            return gate->answer(request, ownOrigin);
+        };
     if (!config.listen) {
         if (!config.directView)
             throw std::invalid_argument("WebFront: an application that does not listen needs a direct view (WebFrontConfig::directView)");
@@ -801,6 +811,7 @@ private:
           httpPort(httpServer.port()),
           httpDocRoot(config.documentRoot),
           contentPolicy(std::move(config.contentPolicy)),
+          clientGate(config.exposure ? std::move(config.exposure->pairing) : nullptr),
           publicOrigins(config.exposure ? std::move(config.exposure->publicOrigins) : std::vector<std::string>{}),
           windowOptions(std::move(config.window)),
           trustLoopbackClients(config.trustLoopbackClients),
@@ -830,11 +841,17 @@ private:
                 },
                 std::move(space),
                 loopbackPeer,
-                resolved.requestPath);
+                resolved.requestPath,
+                resolved.client);
         });
         // The exchange of the binding secret for the client cookie; the secret is part of the path, so it is never logged.
         readBinding->useNamespace(httpPort);
         bindRoute = httpServer.addRoute(std::string(ReadBinding::bindPath), readBinding->exchangeHandler(), true);
+        // Last: a constructor that throws leaves no gate that calls it.
+        if (clientGate)
+            clientGate->attach({.port = httpPort, .publicOrigins = publicOrigins, .revoked = [this](const std::string& client) {
+                                    closeClientPages(client);
+                                }});
         frontend::detail::traceStartup("application constructed");
     }
 
@@ -905,7 +922,7 @@ private:
     /// thread only: identifiers are assigned here. The transport is made once the identifier is reserved and never when the
     /// space of the page was destroyed meanwhile, so that a refused socket simply closes.
     template <typename MakeTransport>
-    void registerLink(MakeTransport&& makeTransport, std::shared_ptr<SpaceState> space, bool loopbackPeer, std::string path) {
+    void registerLink(MakeTransport&& makeTransport, std::shared_ptr<SpaceState> space, bool loopbackPeer, std::string path, std::string client = {}) {
         WebLinkId         id{};
         WebLinkGeneration generation{};
         {
@@ -926,6 +943,9 @@ private:
             false);
         {
             std::scoped_lock lock{linksMutex};
+            // Revoked since its upgrade was admitted. A later revocation finds the connection: it takes this lock.
+            if (!client.empty() && !clientGate->admits(client))
+                return;
             if (space) {
                 if (!space->alive)
                     return;  // destroyed meanwhile: the link, never started, closes its transport
@@ -941,7 +961,8 @@ private:
                                         .viewAssociated = false,
                                         .loopbackPeer   = loopbackPeer,
                                         .space          = std::move(space),
-                                        .path           = std::move(path)});
+                                        .path           = std::move(path),
+                                        .client         = std::move(client)});
         }
         link->start();  // registered first: every event it dispatches finds it
     }
@@ -974,6 +995,8 @@ public:
     }
 
     ~BasicWF() noexcept {
+        if (clientGate)
+            clientGate->detach();
         {
             // No direct access reaches this application any more; one that is connecting finishes first.
             std::scoped_lock lock{directGate->mutex};
@@ -1542,6 +1565,12 @@ private:
         std::scoped_lock lock{linksMutex};
         const auto       found = webLinks.find(id);
         return found != webLinks.end() && found->second.generation == generation ? found->second.path : std::string{};
+    }
+
+    [[nodiscard]] std::string pairedClientOf(WebLinkId id, WebLinkGeneration generation) const {
+        std::scoped_lock lock{linksMutex};
+        const auto       found = webLinks.find(id);
+        return found != webLinks.end() && found->second.generation == generation ? found->second.client : std::string{};
     }
 
     [[nodiscard]] std::string pageIdOf(WebLinkId id, WebLinkGeneration generation) const {
@@ -2219,6 +2248,13 @@ public:
             throw std::logic_error("webfront::BasicWF::show(): this frontend cannot show a direct view (WebFrontConfig::directView)");
         if constexpr (networking::secureTransport<Net>)
             static_assert(acceptsViewLaunch, "An HTTPS frontend must accept ViewLaunch in open()");
+        // The frontend's browser is admitted like any other; a direct view comes by no socket.
+        bool direct = false;
+        if constexpr (frontend::supportsDirectViews<Frontend>)
+            direct = directAccess && frontend::providesViewProof<Frontend>();
+        const auto entrance = clientGate && !direct ? clientGate->entrance(htmlFilename) : std::string{};
+        if (!entrance.empty())
+            htmlFilename = entrance;
         if constexpr (acceptsViewLaunch)
             Frontend::open(httpAddress, httpPort, htmlFilename, contentPolicy, windowOptions, viewLaunch());
         else if constexpr (requires { Frontend::open(httpAddress, httpPort, htmlFilename, contentPolicy, windowOptions); })
@@ -2320,6 +2356,9 @@ public:
                 detail::noteDevelopmentPath();
             startServerThread();
             try {
+                const auto entrance = clientGate ? clientGate->entrance(page) : std::string{};
+                if (!entrance.empty())
+                    page = entrance;
                 if constexpr (secure && requires { Frontend::launchHttps(httpAddress, httpPort, page, publicOrigins); })
                     Frontend::launchHttps(httpAddress, httpPort, page, publicOrigins);
                 else if constexpr (secure)
@@ -2735,29 +2774,57 @@ private:
     /// Its pages are cut at once (no call reaches a function any more, no broadcast reaches them); their connections are
     /// released on the server context, where the application's closed handlers are told.
     void detachSpace(const std::shared_ptr<SpaceState>& space) {
-        std::vector<std::pair<WebLinkId, WebLinkGeneration>> pages;
-        std::vector<std::shared_ptr<WebLink<Net, Policy>>>   links;
+        CutPages cut;
         {
             std::scoped_lock lock{linksMutex};
             space->alive = false;
-            for (auto& [id, connection] : webLinks)
-                if (connection.space == space && !connection.closed) {
-                    connection.closed = true;
-                    connection.deferred.clear();
-                    pages.emplace_back(id, connection.generation);
-                    links.push_back(connection.link);
-                }
+            cut          = cutPages([&](const Connection& connection) {
+                return connection.space == space;
+            });
         }
         // Route handlers run on the server's workers, not on this thread: the space waits for those running, and none starts.
         space->routeGuard->retire();
         space->release();
-        for (const auto& link : links)
-            link->stop();  // a stopped link reports no closure: closeSpacePages does what the closed event would
-        if (!pages.empty())
-            static_cast<void>(httpServer.startTask(closeSpacePages(std::move(pages))));  // refused during shutdown, which releases them
+        endPages(std::move(cut));
     }
 
-    Task closeSpacePages(std::vector<std::pair<WebLinkId, WebLinkGeneration>> pages) {
+    /// Closes the pages of a client that is no longer admitted, from any thread.
+    void closeClientPages(const std::string& client) {
+        CutPages cut;
+        {
+            std::scoped_lock lock{linksMutex};
+            cut = cutPages([&](const Connection& connection) {
+                return connection.client == client;
+            });
+        }
+        endPages(std::move(cut));
+    }
+
+    struct CutPages {
+        std::vector<std::pair<WebLinkId, WebLinkGeneration>> pages;
+        std::vector<std::shared_ptr<WebLink<Net, Policy>>>   links;
+    };
+    /// Marks the selected pages closed: no call reaches a function any more, no broadcast reaches them. Caller holds linksMutex.
+    template <typename Selected>
+    CutPages cutPages(Selected selected) {
+        CutPages cut;
+        for (auto& [id, connection] : webLinks)
+            if (!connection.closed && selected(connection)) {
+                connection.closed = true;
+                connection.deferred.clear();
+                cut.pages.emplace_back(id, connection.generation);
+                cut.links.push_back(connection.link);
+            }
+        return cut;
+    }
+    void endPages(CutPages cut) {
+        for (const auto& link : cut.links)
+            link->stop();  // a stopped link reports no closure: closeCutPages does what the closed event would
+        if (!cut.pages.empty())
+            static_cast<void>(httpServer.startTask(closeCutPages(std::move(cut.pages))));  // refused during shutdown, which releases them
+    }
+
+    Task closeCutPages(std::vector<std::pair<WebLinkId, WebLinkGeneration>> pages) {
         for (const auto& [id, generation] : pages) {
             std::shared_ptr<detail::DeferredCalls> stoppedCalls;
             {
@@ -3073,6 +3140,7 @@ private:
     std::string                                     httpPort;
     std::filesystem::path                           httpDocRoot;
     ContentPolicy                                   contentPolicy;
+    const std::shared_ptr<ClientGate>               clientGate;                             // null: no client is checked
     const std::vector<std::string>                  publicOrigins;                          // empty: the application declared no exposure
     WindowOptions                                   windowOptions;
     const std::string                               viewSecret  = detail::newViewSecret();  // this launch's proof of an embedded view
@@ -3112,6 +3180,7 @@ private:
         std::shared_ptr<detail::DeferredCalls>  deferredCalls  = std::make_shared<detail::DeferredCalls>();  // calls a callback answers later
         std::shared_ptr<SpaceState>             space{};       // the space the page was loaded in; null outside the spaces
         std::string                             path{};        // the path of the upgrade, within the space (UI::path)
+        std::string                             client{};      // the client its gate admitted (UI::pairedClient)
         std::string                             pageId{};      // what the page announced in its handshake (UI::pageId)
         std::optional<std::string>              windowPage{};  // the secondary window whose secret it presented (UI::windowPage)
     };

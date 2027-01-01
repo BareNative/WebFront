@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Pairing</title>
+<script src="WebFront.js"></script>
+<script>
+    // Loaded three times by one window: paired by show(), loaded again, then paired again after the host revoked it.
+    const host = (name, ...values) => webFront.cppFunction(name)(...values);
+    const step = sessionStorage.getItem("step") || "paired";
+    const expect = (what, actual, expected) => {
+        if (actual !== expected) throw new Error(what + ": expected " + expected + ", got " + actual);
+    };
+    const opens = () => new Promise(resolve => {
+        const socket = new WebSocket(location.origin.replace("http", "ws") + "/", "WebFront_0.1");
+        socket.onopen = () => { socket.close(); resolve(true); };
+        socket.onerror = () => resolve(false);
+    });
+    const go = (next, move) => { sessionStorage.setItem("step", next); move(); };
+
+    async function run() {
+        const client = await host("pairedClient");
+        expect("the name of the client", /^[0-9a-f]{16}$/.test(client), true);
+        expect("the cookie seen by the page", document.cookie.includes("wf-paired"), false);
+        if (step === "paired") {
+            expect("the page opened", new URLSearchParams(location.search).get("from"), "a pairing");
+            sessionStorage.setItem("client", client);
+            return go("reloaded", () => location.reload());
+        }
+        if (step === "reloaded") {
+            expect("the client of the page loaded again", client, sessionStorage.getItem("client"));
+            expect("a new connection", await opens(), true);
+            const entrance = await host("newEntrance");
+            const closed = new Promise(resolve => webFront.cppFunction("revokeMe")().then(resolve, resolve));
+            await closed;
+            expect("a page of a revoked client", (await fetch(location.href)).status, 403);
+            expect("the bridge script of a revoked client", (await fetch("WebFront.js", {cache: "no-store"})).status, 403);
+            expect("a connection of a revoked client", await opens(), false);
+            sessionStorage.setItem("used", entrance);
+            return go("again", () => location.replace("/" + entrance));
+        }
+        expect("the page opened by the new address", new URLSearchParams(location.search).get("from"), "another");
+        const secret = /#([0-9a-f]{64})/.exec(sessionStorage.getItem("used"))[1];
+        const reused = await fetch("/webfront/pair/", {method: "POST", credentials: "omit", headers: {"X-WebFront-Pairing": secret}});
+        expect("an address already used", reused.status, 403);
+        return host("windowReport", "ok:" + (client === sessionStorage.getItem("client") ? "same client" : "another client"));
+    }
+
+    webFront.ready.then(run).catch(error => host("windowReport", "failed: " + step + ": " + error.message).catch(() => {}));
+</script>

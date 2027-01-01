@@ -659,7 +659,8 @@ int main() {
 ```
 
 - It serves this machine only, as every application does by default. To be reached from another machine, an application
-  [declares its exposure](NETWORK_EXPOSURE.md): its public origins are then the addresses printed. WebFront authenticates no client.
+  [declares its exposure](NETWORK_EXPOSURE.md): its public origins are then the addresses printed, and it may ask each
+  browser to be [paired](NETWORK_EXPOSURE.md#pairing-the-browsers).
 - A kiosk starts its browser on that address once the line is printed, for example `cog http://127.0.0.1:9002/` or
   `chromium --kiosk http://127.0.0.1:9002/`; such a browser has no [view association](#view-association). These two commands
   are not part of WebFront's tests.

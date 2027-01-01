@@ -11,6 +11,7 @@
 #include "../driver/TestFrontend.hpp"
 #include "../driver/TestPort.hpp"
 #include "UiaTree.hpp"
+#include <webfront/components/pairing/Pairing.hpp>
 #include <webfront/frontend/X11Shortcuts.hpp>
 #include <webfront/services/preferences/PreferencesService.hpp>
 #include <webfront/services/window/WindowService.hpp>
@@ -1739,6 +1740,26 @@ int checkPreferences() {
     return 0;
 }
 
+// The browser of an exposed application is paired by the address show() opens, stays so when its page is loaded again and
+// reconnects, is refused once revoked, and is paired again by a new address, which works once (ADR-035). On the loopback only.
+int checkPairing() {
+    const auto               pairing = std::make_shared<webfront::Pairing>();
+    webfront::WebFrontConfig config{.documentRoot = std::filesystem::current_path()};
+    config.exposure   = webfront::NetworkExposure{.publicOrigins = {"http://panel.example"},
+                                                  .clients       = webfront::ClientAdmission::pairing,
+                                                  .transport     = webfront::RemoteFileTransport::plaintextAccepted,
+                                                  .pairing       = pairing};
+    const auto report = windowReport(std::move(config), "pairing.html?from=a%20pairing", [&](WindowApp& app) {
+        app.cppFunction("pairedClient", [](WindowApp::UI caller) { return caller.pairedClient(); });
+        app.cppFunction("newEntrance", [pairing] { return pairing->entrance("pairing.html?from=another"); });
+        app.cppFunction("revokeMe", [pairing](WindowApp::UI caller) { pairing->revoke(caller.pairedClient()); });
+    });
+    std::cout << "pairing: " << report << std::endl;
+    if (report != "ok:another client" || pairing->clients().size() != 1)
+        throw std::runtime_error("The pairing scenario failed: " + report);
+    return 0;
+}
+
 #if defined(_WIN32) && defined(WEBFRONT_EMBED_WEBVIEW2)
 // What WebView2 exposes to UI Automation (docs/ACCESSIBILITY.md): once the probe page is ready, another thread of the
 // process reads the tree of the window as a screen reader's client would, and the window is closed.
@@ -1824,6 +1845,7 @@ int run(std::string_view mode) {
     cases.emplace("window-services", checkWindowServices);
     cases.emplace("window-caller", checkWindowCaller);
     cases.emplace("preferences", checkPreferences);
+    cases.emplace("pairing", checkPairing);
     cases.emplace("window-context", checkWindowContext);
     cases.emplace("window-persistence", checkWindowPersistence);
     cases.emplace("window-persistence-first", saveFirstPlacement);
