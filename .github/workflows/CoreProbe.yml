@@ -1,0 +1,20 @@
+name: Core probe
+on:
+  push:
+    branches: [1295-core-probe]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  measure:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/barenative/webfront/linux-ci:476c260a6da35cd3
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --shm-size=1g
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash diag/run.sh
