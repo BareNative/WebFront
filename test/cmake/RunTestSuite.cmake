@@ -56,63 +56,48 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND NOT "$ENV{WEBFRONT_TEST_SHARED_DI
         execute_process(COMMAND "${CMAKE_COMMAND}" -E env WEBFRONT_TEST_SHARED_DISPLAY=1
             "${XVFB_RUN}" -a -s "-screen 0 1280x1024x24 -noreset" "${CMAKE_COMMAND}" -DBUILD_DIR=${BUILD_DIR} -DCONFIG=${CONFIG}
             -DREPEAT=${REPEAT} -DPARALLEL=${PARALLEL} "-DLABEL_EXCLUDE=${LABEL_EXCLUDE}"
-            "-DLABEL_INCLUDE=${LABEL_INCLUDE}" "-DSYSTEM_LOG=${SYSTEM_LOG}" -P "${CMAKE_CURRENT_LIST_FILE}" RESULT_VARIABLE status)
+            "-DLABEL_INCLUDE=${LABEL_INCLUDE}" "-DKERNEL_COUNT=${KERNEL_COUNT}" -P "${CMAKE_CURRENT_LIST_FILE}" RESULT_VARIABLE status)
         if(NOT status EQUAL 0)
             message(FATAL_ERROR "CTest suite failed: ${status}")
         endif()
         return()
     endif()
 endif()
-# The graphics of macOS may stop answering after hours of a repeated suite (#1295). The journal is read after each pass, while it still holds
-# it: the first sign is then dated, and the pass named. A single pass reads nothing, and no failure to read changes the result of the suite.
-set(anomalies "${BUILD_DIR}/diagnostics/gpu-anomalies.txt")
-file(REMOVE "${anomalies}")
-if(NOT DEFINED SYSTEM_LOG AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
-    set(SYSTEM_LOG /usr/bin/log)
+# A virtual Mac keeps an object in its kernel for each process that asked VideoToolbox anything, WebKit's graphics processes among them, and
+# never frees it. Near 1024 of them, every further process waits 15 seconds for its answer, and the tests fail for that reason alone
+# (#1295). Only another machine starts from zero: a repeated suite says how many there are, and does not begin a pass that would meet the limit.
+if(NOT DEFINED KERNEL_COUNT AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+    set(KERNEL_COUNT /usr/sbin/ioclasscount)
 endif()
-function(record_gpu_anomalies pass since)
-    string(TIMESTAMP started "%s")
-    set(journal "${BUILD_DIR}/diagnostics/gpu-journal.txt")
-    file(MAKE_DIRECTORY "${BUILD_DIR}/diagnostics")
-    execute_process(COMMAND "${SYSTEM_LOG}" show --start "${since}" --style compact --predicate
-        "(process == \"kernel\" AND (eventMessage CONTAINS \"GPU hang\" OR eventMessage CONTAINS \"GPURestartSignaled\")) OR (subsystem == \"com.apple.WebKit\" AND eventMessage CONTAINS \"didBecomeUnresponsive\")"
-        OUTPUT_FILE "${journal}" ERROR_VARIABLE error TIMEOUT 60 RESULT_VARIABLE status)
-    set(lines "")
-    if(EXISTS "${journal}")
-        file(READ "${journal}" text)
-        file(REMOVE "${journal}")
-        # A semicolon or a lone bracket of a message would cut or join the elements of a CMake list.
-        string(REPLACE ";" "," text "${text}")
-        string(REPLACE "[" "(" text "${text}")
-        string(REPLACE "]" ")" text "${text}")
-        # The report of a hang has many lines: the first one, which is dated, is enough.
-        string(REGEX MATCHALL "\n[0-9][^\n]*(GPU hang|GPURestartSignaled|didBecomeUnresponsive)[^\n]*" lines "${text}")
+set(video_clients "")
+function(check_video_clients pass)
+    execute_process(COMMAND "${KERNEL_COUNT}" AppleVideoToolboxParavirtualizationUserClient
+        OUTPUT_VARIABLE text ERROR_QUIET TIMEOUT 60)
+    if(NOT text MATCHES "= *([0-9]+)")
+        return()  # not a virtual Mac
     endif()
-    list(LENGTH lines count)
-    string(TIMESTAMP ended "%s")
-    math(EXPR seconds "${ended} - ${started}")
-    set(summary "pass ${pass}, journal since ${since}: ${count} graphics anomalies, read in ${seconds} s")
-    if(NOT status EQUAL 0)
-        string(APPEND summary ", incomplete (${status}) ${error}")
+    set(count "${CMAKE_MATCH_1}")
+    set(growth 0)
+    if(video_clients)
+        math(EXPR growth "${count} - ${video_clients}")
     endif()
-    message(STATUS "${summary}")
-    list(SUBLIST lines 0 200 lines)
-    list(JOIN lines "" lines)
-    file(APPEND "${anomalies}" "${summary}${lines}\n")
+    set(video_clients "${count}" PARENT_SCOPE)
+    message(STATUS "before pass ${pass}: ${count} video clients in the kernel, ${growth} more than before the previous one")
+    math(EXPR expected "${count} + ${growth}")
+    if(expected GREATER_EQUAL 1000)
+        message(FATAL_ERROR "Pass ${pass} is not run: this virtual Mac would reach about ${expected} video clients, and macOS blocks near 1024 (#1295). Run the remaining passes on another machine.")
+    endif()
 endfunction()
-string(TIMESTAMP read_from "%Y-%m-%d %H:%M:%S")
 foreach(pass RANGE 1 ${REPEAT})
+    if(REPEAT GREATER 1 AND KERNEL_COUNT)
+        check_video_clients(${pass})
+    endif()
     message(STATUS "CTest suite pass ${pass}/${REPEAT}")
     execute_process(COMMAND "${CTEST_EXECUTABLE}" ${options}
         --output-junit "${BUILD_DIR}/test-results-${pass}.xml" RESULT_VARIABLE result)
     if(EXISTS "${BUILD_DIR}/Testing/Temporary/LastTest.log")
         file(COPY_FILE "${BUILD_DIR}/Testing/Temporary/LastTest.log"
             "${BUILD_DIR}/Testing/Temporary/LastTest-${pass}.log")
-    endif()
-    if(REPEAT GREATER 1 AND SYSTEM_LOG)
-        string(TIMESTAMP read_to "%Y-%m-%d %H:%M:%S")
-        record_gpu_anomalies(${pass} "${read_from}")
-        set(read_from "${read_to}")
     endif()
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "CTest suite pass ${pass}/${REPEAT} failed: ${result}")

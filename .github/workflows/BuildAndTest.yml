@@ -435,6 +435,17 @@ jobs:
           fi
           echo "Labels left out: $exclude"
           echo "WEBFRONT_LABEL_EXCLUDE=$exclude" >> "$GITHUB_ENV"
+      # More than ten passes are divided between two macOS machines, `all` and `again` (job desktop-native).
+      - name: Choose the number of passes
+        shell: bash
+        env:
+          PASSES: ${{ (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests) && inputs.desktop_passes || ((github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master')) && '3' || '1') }}
+        run: |
+          if [ "$RUNNER_OS" = macOS ] && [ "$PASSES" -gt 10 ]; then
+            if [ "$WEBFRONT_PART" = again ]; then PASSES=$((PASSES / 2)); else PASSES=$((PASSES - PASSES / 2)); fi
+          fi
+          echo "Passes on this machine: $PASSES"
+          echo "WEBFRONT_PASSES=$PASSES" >> "$GITHUB_ENV"
       - name: Test C++ and native browser integration
         id: desktop_suite
         if: env.WEBFRONT_STANDARD != 'false'
@@ -442,7 +453,7 @@ jobs:
         env: ${{ matrix.test_env }}
         run: >-
           cmake -DBUILD_DIR=build -DCONFIG=${{ matrix.build_type }}
-          -DREPEAT=${{ (github.event_name == 'workflow_dispatch' && inputs.repeat_desktop_tests) && inputs.desktop_passes || ((github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.base_ref == 'master')) && '3' || '1') }}
+          -DREPEAT=${{ env.WEBFRONT_PASSES }}
           '-DLABEL_EXCLUDE=${{ env.WEBFRONT_LABEL_EXCLUDE }}'
           '-DLABEL_INCLUDE=${{ env.WEBFRONT_PART == 'web' && '^web-programs$' || (env.WEBFRONT_PART == 'scenes' && '^scene-programs$' || '') }}'
           -P test/cmake/RunTestSuite.cmake
@@ -494,7 +505,7 @@ jobs:
         if: env.WEBFRONT_JOURNEYS == 'true' && env.WEBFRONT_PART != 'unit' && env.WEBFRONT_PART != 'scenes'
         uses: actions/upload-artifact@v4
         with:
-          name: life-installer-${{ runner.os }}
+          name: life-installer-${{ runner.os }}${{ env.WEBFRONT_PART == 'again' && '-again' || '' }}
           path: |
             build-life/webfront-life-*.deb
             build-life/webfront-life-*.dmg
@@ -642,11 +653,13 @@ jobs:
         # is test/web without the native scenes and `scenes` is the programs of the native scenes (label `scene-programs`). The
         # programs of `web` and of `scenes` open windows one at a time, and a machine each divides that chain. They share no fixture, and with
         # an empty compiler cache `unit` and `web` each have about half of the compiler time (#966, docs/BUILD_TIME_STUDY.md). Everything
-        # else is one job, `all`.
-        part: ${{ fromJSON(github.event_name == 'pull_request' && github.base_ref != 'master' && '["all", "unit", "web", "scenes"]' || '["all"]') }}
+        # else is one job, `all`. A dispatch of more than ten passes has a second macOS job, `again`, which runs half of them: a virtual
+        # Mac blocks near 1024 processes that used VideoToolbox, reached at the thirteenth pass (#1295, docs/TEST_PERFORMANCE.md).
+        part: ${{ fromJSON(github.event_name == 'pull_request' && github.base_ref != 'master' && '["all", "unit", "web", "scenes"]' || (github.event_name == 'workflow_dispatch' && inputs.desktop_passes > 10 && '["all", "again"]' || '["all"]')) }}
         exclude:
           - platform: ${{ github.event_name == 'pull_request' && github.base_ref != 'master' && 'windows-msvc-webview2' || 'none' }}
             part: all
+          - {platform: windows-msvc-webview2, part: again}
           - {platform: macos-clang-wkwebview, part: unit}
           - {platform: macos-clang-wkwebview, part: web}
           - {platform: macos-clang-wkwebview, part: scenes}
