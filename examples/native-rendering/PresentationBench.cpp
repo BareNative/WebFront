@@ -10,6 +10,7 @@
 #include "Engine.hpp"
 #include "Presenter.hpp"
 #include "SceneControls.hpp"
+#include "SimulatedPage.hpp"
 #include <webfront/components/graphics/Measure.hpp>
 #include <webfront/components/graphics/Session.hpp>
 #include <webfront/components/graphics/TestHost.hpp>
@@ -17,7 +18,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -31,6 +31,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 // A campaign is one command: the same scene at the same load, resolution and cadence in each mode, with a warm-up, a
@@ -47,6 +48,7 @@ namespace {
 using namespace std::chrono_literals;
 namespace measure = webfront::graphics::measure;
 using nativerender::Mode;
+using nativerender::SimulatedPage;
 
 struct Options {
     std::vector<Mode>     modes{Mode::engineOnly, Mode::panel, Mode::staticHud, Mode::animatedHud};
@@ -179,101 +181,12 @@ std::optional<Options> parse(int argc, char** argv) {
     return options;
 }
 
-/// A page that receives the telemetry on its own thread; with `block` it stops for a second in the middle.
-class SimulatedPage {
-public:
-    explicit SimulatedPage(bool block)
-        : blocking(block), worker([this] {
-              run();
-          }) { }
-    SimulatedPage(const SimulatedPage&)            = delete;
-    SimulatedPage& operator=(const SimulatedPage&) = delete;
-    ~SimulatedPage() {
-        {
-            const std::scoped_lock lock{mutex};
-            done = true;
-        }
-        changed.notify_all();
-        worker.join();
-    }
-    /// Sets when the stall happens (from the real start of the measured window) and wakes the page for it, whether or not a message
-    /// arrives.
-    void arm(std::chrono::steady_clock::time_point when) {
-        {
-            const std::scoped_lock lock{mutex};
-            at    = when;
-            armed = true;
-        }
-        changed.notify_all();
-    }
-    /// Never waits: a value replaces the one still queued, as the bridge's own queue is drained later by the page.
-    void receive(const nativerender::Telemetry& value) {
-        {
-            const std::scoped_lock lock{mutex};
-            if (pending)
-                ++replaced;
-            pending = value;
-        }
-        changed.notify_one();
-    }
-    /// Whether the stall ran to its end.
-    [[nodiscard]] bool stallRan() const {
-        const std::scoped_lock lock{mutex};
-        return stalled;
-    }
-    [[nodiscard]] unsigned replacedValues() const {
-        const std::scoped_lock lock{mutex};
-        return replaced;
-    }
-
-private:
-    void run() {
-        std::unique_lock lock{mutex};
-        bool             blocked = false;
-        for (;;) {
-            const auto due = [&] {
-                return blocking && armed && !blocked && std::chrono::steady_clock::now() >= at;
-            };
-            // The stall comes at its time whether or not a telemetry message arrives: the page is woken for it.
-            // Arming is itself a reason to wake: the wait is then restarted with the deadline.
-            const auto armedBefore = armed;
-            if (blocking && armed && !blocked)
-                changed.wait_until(lock, at, [&] {
-                    return done || pending;
-                });
-            else
-                changed.wait(lock, [&] {
-                    return done || pending || armed != armedBefore;
-                });
-            if (done)
-                return;
-            pending.reset();
-            if (due()) {
-                blocked = true;
-                lock.unlock();
-                std::this_thread::sleep_for(1s);  // a script of the page that runs for a second
-                lock.lock();
-                stalled = true;
-            }
-        }
-    }
-    bool                                   blocking;
-    std::chrono::steady_clock::time_point  at;
-    mutable std::mutex                     mutex;
-    std::condition_variable                changed;
-    std::optional<nativerender::Telemetry> pending;
-    unsigned                               replaced{0};
-    bool                                   done{false};
-    bool                                   stalled{false};
-    bool                                   armed{false};
-    std::jthread                           worker;
-};
-
 struct RunResult {
     measure::Trace   trace;
     measure::Summary summary;
     unsigned         replacedTelemetry{0};
-    bool             stalled{false};  ///< The stall that --block-js asks for ran to its end.
+    /// The stall that --block-js asks for, when it began in the measured window: its start and its end, in milliseconds of that window.
+    std::optional<std::pair<double, double>> stallMs;
 };
 
 std::int64_t nowNs() {
@@ -413,7 +326,15 @@ RunResult runOnce(const Options& options, Mode mode, unsigned repetition) {
     // The CPU time is divided by the wall time between its two samples, not by the duration that was asked for.
     if (sampled > 0 && cpuStart && cpuEnd)
         trace.cpuPercent = 100.0 * (*cpuEnd - *cpuStart) / sampled;
-    return {trace, measure::summarize(trace), page.replacedValues(), page.stallRan()};
+    RunResult result{trace, measure::summarize(trace), page.replacedValues(), std::nullopt};
+    // A machine that wakes the page late moves its stall, whose end may come after the window: it is waited for.
+    if (const auto stall = page.awaitStall(); stall && stall->began < finish) {
+        const auto inWindow = [began](std::chrono::steady_clock::time_point when) {
+            return std::chrono::duration<double, std::milli>(when - began).count();
+        };
+        result.stallMs = {inWindow(stall->began), inWindow(stall->ended)};
+    }
+    return result;
 }
 
 void print(const measure::Summary& summary, unsigned replaced) {
@@ -473,13 +394,16 @@ int main(int argc, char** argv) {
         for (unsigned repetition = 1; repetition <= options->repeat; ++repetition) {
             const auto result = runOnce(*options, mode, repetition);
             print(result.summary, result.replacedTelemetry);
-            if (options->blockJs && !result.stalled) {
-                std::cerr << "the simulated stall of the page did not run in " << toString(mode) << " #" << repetition << '\n';
+            if (options->blockJs && !result.stallMs) {
+                std::cerr << "the simulated stall of the page did not begin in the measured window of " << toString(mode) << " #" << repetition << '\n';
                 status = 1;
             }
             auto json = measure::toJson(result.summary);
             json.pop_back();  // the closing brace: what the page did is part of the run
-            json += std::string{",\"scriptStalled\":"} + (result.stalled ? "true" : "false") + "}";
+            json += std::string{",\"scriptStalled\":"} + (result.stallMs ? "true" : "false") + ",\"scriptStallMs\":"
+                    + (result.stallMs ? "[" + measure::detail::number(result.stallMs->first) + "," + measure::detail::number(result.stallMs->second) + "]"
+                                      : "null")
+                    + "}";
             all  += (first ? "" : ",") + json;
             first = false;
             if (!options->output.empty()) {
