@@ -21,6 +21,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace webfront::frontend {
 
@@ -51,18 +53,19 @@ struct HeadlessFrontend {
         open("127.0.0.1", port, file);
     }
     static void open(std::string_view address, std::string_view port, std::string_view file) {
-        serve(detail::applicationUrl(address, port, file));
+        serve({detail::applicationUrl(address, port, file)});
     }
     static void
     open(std::string_view address, std::string_view port, std::string_view file, const ContentPolicy&, const WindowOptions&, const ViewLaunch& launch) {
-        serve(detail::applicationUrl(address, port, file, launch.origin));
+        serve(addresses(detail::applicationUrl(address, port, file, launch.origin), file, launch.publicOrigins));
     }
 
-    static void launch(std::string_view address, std::string_view port, std::string_view file) {
-        announce(detail::applicationUrl(address, port, file));
+    /// Prints the page at each of the public origins an application declared (NetworkExposure), or at its own address.
+    static void launch(std::string_view address, std::string_view port, std::string_view file, const std::vector<std::string>& publicOrigins = {}) {
+        announce(addresses(detail::applicationUrl(address, port, file), file, publicOrigins));
     }
-    static void launchHttps(std::string_view address, std::string_view port, std::string_view file) {
-        announce(detail::applicationUrl(address, port, file, webfront::detail::applicationOrigin(address, port, true)));
+    static void launchHttps(std::string_view address, std::string_view port, std::string_view file, const std::vector<std::string>& publicOrigins = {}) {
+        announce(addresses(detail::applicationUrl(address, port, file, webfront::detail::applicationOrigin(address, port, true)), file, publicOrigins));
     }
 
     /// Ends the wait of a running open(), from any thread; false, and nothing remembered, when none runs.
@@ -88,16 +91,29 @@ private:
         return instance;
     }
 
-    static void announce(const std::string& url) {
-        std::cerr << "WebFront: serving " + url + "\n" << std::flush;
+    /// The declared origins, never a guess: several interfaces, a container or a proxy would make one wrong.
+    static std::vector<std::string> addresses(std::string own, std::string_view file, const std::vector<std::string>& publicOrigins) {
+        if (publicOrigins.empty())
+            return {std::move(own)};
+        std::vector<std::string> urls;
+        for (const auto& origin : publicOrigins)
+            urls.push_back(origin + "/" + detail::encodePageReference(file));
+        return urls;
     }
 
-    static void serve(const std::string& url) {
+    static void announce(const std::vector<std::string>& urls) {
+        std::string lines;
+        for (const auto& url : urls)
+            lines += "WebFront: serving " + url + "\n";
+        std::cerr << lines << std::flush;
+    }
+
+    static void serve(const std::vector<std::string>& urls) {
         auto&            current = session();
         std::unique_lock lock{current.mutex};
         if (current.serving)
             throw std::logic_error("HeadlessFrontend: an application is already served through this frontend");
-        announce(url);  // under the lock: the session is on only once this can no longer throw
+        announce(urls);  // under the lock: the session is on only once this can no longer throw
         current.serving = true;
         current.changed.wait(lock, [&] {
             return current.closing;

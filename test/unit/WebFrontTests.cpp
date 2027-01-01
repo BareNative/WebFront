@@ -312,7 +312,7 @@ const Scenario selectingFrontend{
                  "enable it",
                  [&] {
                      using CEFWF = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, frontend::CEFFrontend>;
-                     requireThrows<std::runtime_error>([&] { CEFWF("9200"); });
+                     requireThrows<std::runtime_error>([&] { CEFWF(WebFrontConfig{.port = "9200"}); });
                      requireThrows([&] { frontend::CEFFrontend::open("9200", "index.html"); },
                                    equals("webfront::frontend::CEFFrontend requires CEF support, but this build was configured with "
                                           "WEBFRONT_EMBED_CEF=OFF. Reconfigure with -DWEBFRONT_EMBED_CEF=ON to use the embedded CEF frontend."));
@@ -333,8 +333,8 @@ const Scenario cEFSubprocess{"CEF subprocess exits preserve their status and dia
 const Scenario frontendInitialized{"A frontend is initialized once per process, and a failed initialization is retried", [] {
                                        given("two BasicWF instances sharing the same frontend type", [&] {
                                            using FrontendWF = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, InitializingFrontend>;
-                                           FrontendWF first("8080");
-                                           FrontendWF second("8081");
+                                           FrontendWF first(WebFrontConfig{.port = "8080"});
+                                           FrontendWF second(WebFrontConfig{.port = "8081"});
                                            then("the frontend initialization runs only once", [&] { require(InitializingFrontend::initializeCalls == 1); });
                                        });
                                        given("a frontend whose first initialization fails", [&] {
@@ -342,11 +342,11 @@ const Scenario frontendInitialized{"A frontend is initialized once per process, 
                                            using OtherApp = BasicWFWithFrontend<WebFrontNetworkingMock, fs::DefaultFS, RetryingFrontend>;
                                            when("construction is retried and another application type uses the frontend", [&] {
                                                then("construction propagates the error, retries once, and reuses successful initialization", [&] {
-                                                   requireThrows([&] { App("9200"); }, equals("frontend initialization failed"));
+                                                   requireThrows([&] { App(WebFrontConfig{.port = "9200"}); }, equals("frontend initialization failed"));
                                                    require(RetryingFrontend::initializeCalls == 1);
-                                                   App retry("9201");
+                                                   App retry(WebFrontConfig{.port = "9201"});
                                                    require(RetryingFrontend::initializeCalls == 2);
-                                                   OtherApp other("9202");
+                                                   OtherApp other(WebFrontConfig{.port = "9202"});
                                                    require(RetryingFrontend::initializeCalls == 2);
                                                });
                                            });
@@ -423,7 +423,7 @@ const Scenario nativeWindowBrowser{
             });
             then("an application falling back does not stop the server after open()", [&] {
                 using App = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, Fallback>;
-                App        app("9203");
+                App        app(WebFrontConfig{.port = "9203"});
                 const auto previousStopCalls = WebFrontIoContextMock::stopCalls.load();
                 app.show();
                 require(FallbackBrowser::openCalls == 1);
@@ -501,7 +501,7 @@ const Scenario embeddedFrontendDeclared{
 const Scenario basicWFDelegates{"BasicWF delegates window opening to the selected frontend", [] {
                                     given("a frontend that keeps the server running after open", [&] {
                                         using FrontendWF = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, OpeningFrontend>;
-                                        FrontendWF webFront("8123");
+                                        FrontendWF webFront(WebFrontConfig{.port = "8123"});
 
                                         when("openWindow is called", [&] {
                                             auto action = webFront.openWindow("index.html");
@@ -519,7 +519,7 @@ const Scenario basicWFDelegates{"BasicWF delegates window opening to the selecte
                                     given("a frontend that completes when the window session ends", [&] {
                                         using FrontendWF             = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, ClosingFrontend>;
                                         const int  previousOpenCalls = ClosingFrontend::openCalls;  // other scenarios share this frontend
-                                        FrontendWF webFront("9000");
+                                        FrontendWF webFront(WebFrontConfig{.port = "9000"});
 
                                         when("openWindow is called", [&] {
                                             auto action = webFront.openWindow("react.html");
@@ -552,7 +552,7 @@ const Scenario registeredC{"Registered C++ function handlers own and invoke thei
                                given("handlers created from temporary callables", [&] {
                                    int decodedValue = 0;
                                    using FrontendWF = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, InitializingFrontend>;
-                                   FrontendWF webFront("9100");
+                                   FrontendWF webFront(WebFrontConfig{.port = "9100"});
                                    auto       registeredFunction = [] { };
                                    webFront.cppFunction<void>("temporary", registeredFunction);
                                    registeredFunction();
@@ -671,7 +671,7 @@ const Scenario cppFunctionDeduces{
 const Scenario deducedCppFunction{"Deduced cppFunction registration accepts common callable kinds", [] {
                                       given("a WebFront instance", [&] {
                                           using FrontendWF = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, InitializingFrontend>;
-                                          FrontendWF webFront("9150");
+                                          FrontendWF webFront(WebFrontConfig{.port = "9150"});
 
                                           when("callables are registered without explicit template arguments", [&] {
                                               int  observed   = 0;
@@ -929,7 +929,7 @@ const Scenario uIFirst{"A UI first parameter selects the caller form of cppFunct
                            using AppUI      = FrontendWF::UI;
 
                            given("an application", [&] {
-                               FrontendWF webFront("9161");
+                               FrontendWF webFront(WebFrontConfig{.port = "9161"});
                                then("the caller may be taken by value or by const reference", [&] {
                                    requireNothrow([&] { webFront.cppFunction("byValue", [](AppUI) { }); });
                                    requireNothrow([&] { webFront.cppFunction("byConstReference", [](const AppUI&) { }); });
@@ -946,7 +946,7 @@ const Scenario uIFirst{"A UI first parameter selects the caller form of cppFunct
                                then("browser subscriptions can be taken, and released after the application", [&] {
                                    UISubscription subscription;
                                    {
-                                       FrontendWF scoped("9162");
+                                       FrontendWF scoped(WebFrontConfig{.port = "9162"});
                                        subscription = scoped.subscribeUIStarted([](AppUI) { });
                                        require(subscription.active());
                                    }
@@ -987,7 +987,7 @@ const Scenario basicWFDoes{"BasicWF does not require onUIStarted to be set", [] 
                                        then("nothing throws", [&] {
                                            requireNothrow([&] {
                                                [] {
-                                                   FrontendWF webFront("9160");
+                                                   FrontendWF webFront(WebFrontConfig{.port = "9160"});
                                                    webFront.cppFunction<void>("noop", [] { });
                                                }();
                                            });
@@ -1054,10 +1054,36 @@ const Scenario ephemeralPorts{"Ephemeral ports are bound atomically and forwarde
                                   });
                               }};
 
+#if defined(_MSC_VER) && !defined(__clang__)
+    #pragma warning(push)
+    #pragma warning(disable : 4996)
+#else
+    #pragma GCC diagnostic push
+    #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+const Scenario formerConstructor{"The deprecated constructor still listens without a declaration (ADR-035)", [] {
+                                     using App = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, InitializingFrontend>;
+                                     then("it is the only one that does", [] {
+                                         App app("9163");
+                                         require(app.port() == "9163");
+                                         require(!app.isExposed());
+                                         requireThrows<std::invalid_argument>([] {
+                                             App{
+                                                 WebFrontConfig{.address = "0.0.0.0", .port = "9163"}
+                                             };
+                                         });
+                                     });
+                                 }};
+#if defined(_MSC_VER) && !defined(__clang__)
+    #pragma warning(pop)
+#else
+    #pragma GCC diagnostic pop
+#endif
+
 const Scenario sendingDOM{"Sending a DOM batch through a lost UI link throws ConnectionError", [] {
                               using App = BasicWFWithFrontend<WebFrontNetworkingMock, TestFilesystem, InitializingFrontend>;
                               given("a UI handle whose connection is absent from the application", [&] {
-                                  App           app("9161");
+                                  App           app(WebFrontConfig{.port = "9161"});
                                   App::UI       ui(app, 42, 1);
                                   msg::DomBatch batch(7);
                                   batch.add({msg::DomOp::text, 1, 0, 0, "unreachable"});

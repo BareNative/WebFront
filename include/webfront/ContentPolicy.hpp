@@ -347,6 +347,21 @@ public:
         return parsed && (policy.allowAnyBridgeOrigin || isOwn(*parsed) || contains(policy.bridgeAllowedOrigins, *parsed));
     }
 
+    /// Whether the server answers a request whose `Host` is `host`: a loopback name on any port (a port forward changes it),
+    /// the application's own authority, or one of the allowed bridge origins, public origins included. Any other name is one
+    /// that a foreign site may have resolved to this server (DNS rebinding). This authenticates no client, which writes
+    /// the header it wants (ADR-035).
+    [[nodiscard]] bool allowsHost(std::string_view host) const {
+        const auto plain = contentOrigin("http://" + std::string(host), true);
+        if (!plain)
+            return false;
+        const auto name = originAuthority(std::string_view(*plain).substr(std::string_view{"http://"}.size()))->host;
+        if (name == "localhost" || isLoopbackName(name))
+            return true;
+        const auto secure = contentOrigin("https://" + std::string(host), true);
+        return isOwn(*plain) || contains(policy.bridgeAllowedOrigins, *plain) || (secure && (isOwn(*secure) || contains(policy.bridgeAllowedOrigins, *secure)));
+    }
+
     bool allowsNavigation(std::string_view url) const {
         if (const auto inner = blobOriginUrl(url); !inner.empty())
             url = inner;  // A Blob of an admitted origin (a generated download) is that origin's own content.

@@ -5,11 +5,13 @@
 | Version | Date | État | Auteur | Évolution | Révision Git |
 | --- | --- | --- | --- | --- | --- |
 | 1.0 | 2027-01-01 | Proposée | Ambroise Leclerc | Proposition initiale (#498) : ce que l'application déclare pour être jointe depuis une autre machine, qui peut se connecter, ce que le serveur refuse et l'adresse qu'il annonce. | Branche `498-adr-network-exposure` |
+| 1.1 | 2027-01-01 | Acceptée | Ambroise Leclerc | Les quatre choix suivent les recommandations. Étape 1 réalisée (#498) : déclaration `WebFrontConfig::exposure`, refus à la construction, `Origin` exigée, contrôle de `Host`, adresse annoncée, constructeur hérité déprécié. L'appairage reste à faire. | Branche `498-network-exposure` |
 
 ## État et chronologie
 
-**Proposée** le **2027-01-01**. Rien n'est implémenté. Quatre points demandent le choix du mainteneur
-([décisions demandées](#décisions-demandées-au-mainteneur)) ; le texte ci-dessous décrit l'option recommandée pour chacun.
+**Proposée** puis **acceptée** le **2027-01-01** : le mainteneur a retenu l'option recommandée pour chacune des quatre
+[questions](#décisions-du-mainteneur). L'étape 1 est réalisée ([guide](../NETWORK_EXPOSURE.md)) ; l'appairage et la
+qualification sur un appareil ne le sont pas.
 
 ## Contexte
 
@@ -38,10 +40,11 @@ Deux conséquences :
 - **Le DNS rebinding atteint les ressources, même sur la boucle locale.** Une page de `evil.example`, dont le nom est
   ensuite résolu en `127.0.0.1`, peut lire les fichiers servis comme les siens. Le pont lui reste fermé, son `Origin` étant étrangère.
 
-## Décision proposée
+## Décision
 
 1. **La boucle locale reste le défaut.** Une application qui n'écoute que là n'a rien à déclarer. Seul le contrôle de `Host`
-   s'y ajoute (question C) : il admet l'adresse d'écoute et `localhost`.
+   s'y ajoute (question C) : il admet l'adresse d'écoute, et les noms de la boucle locale sur tout port, qu'un site étranger ne
+   peut pas faire résoudre à sa place ; une redirection de port continue ainsi de fonctionner.
 2. **L'exposition se déclare en une fois.** Une application est *exposée* si elle écoute hors de la boucle locale, ou si elle
    déclare des origines publiques, ce qui couvre un mandataire installé devant une écoute locale. Elle indique :
    - ses **origines publiques** (`https://panneau.exemple`, `http://192.168.1.20:8080`) ;
@@ -50,12 +53,13 @@ Deux conséquences :
      l'application et non plus pour les seules lectures de fichiers.
 
    Une écoute hors de la boucle locale sans cette déclaration est refusée à la construction, avant l'ouverture du port, par un
-   diagnostic qui nomme ce qui manque.
+   diagnostic qui nomme ce qui manque. La déclaration n'ouvre aucune lecture de fichier : `remoteFileTransport` en décide
+   toujours, et ne peut pas la contredire.
 3. **L'admission des clients n'a pas de valeur par défaut.** L'application choisit :
 
    | Choix | Ce que WebFront fait | Ce que l'intégrateur atteste |
    | --- | --- | --- |
-   | `pairing` | Exige un appairage avant de servir les pages, les routes et le pont. | La personne qui lit le secret a le droit de se connecter. |
+   | `pairing` (étape 2) | Exige un appairage avant de servir les pages, les routes et le pont. | La personne qui lit le secret a le droit de se connecter. |
    | `byDeployment` | Ne vérifie aucune identité. | Un mandataire ou un VPN authentifie chaque client et l'écoute n'est pas joignable autrement. |
    | `anyone` | Ne vérifie aucune identité. | Toute machine du réseau peut appeler les fonctions enregistrées. |
 
@@ -86,9 +90,9 @@ Deux conséquences :
 9. **Le constructeur hérité** `BasicWF(port, docRoot)` est marqué `[[deprecated]]`, puis écoute sur la boucle locale à la
    version majeure suivante.
 
-## Décisions demandées au mainteneur
+## Décisions du mainteneur
 
-| Question | Options | Recommandation et motif |
+| Question | Options | Choix et motif |
 | --- | --- | --- |
 | A. Écoute hors de la boucle locale sans déclaration | 1. avertir ; 2. **refuser à la construction** ; 3. servir les pages et fermer le pont | **2.** Un avertissement ne se lit pas sur un appareil sans écran. L'option 3 laisse une page qui ne fonctionne pas, sans dire pourquoi. Coût : les applications déjà exposées ajoutent une déclaration. |
 | B. Authentification par WebFront | 1. aucune : mandataire ou application ; 2. **appairage facultatif** ; 3. comptes et mots de passe | **2.** L'option 1 impose un mandataire à un appareil isolé. L'option 3 ferait entrer le stockage de mots de passe et la gestion des droits dans la bibliothèque. L'appairage peut suivre dans une deuxième étape. |
@@ -108,6 +112,8 @@ Deux conséquences :
 ## Conséquences
 
 - **Bénéfice :** une application n'est plus jointe depuis le réseau par oubli, et sa configuration dit qui peut l'appeler.
+- **Coût accepté :** jusqu'à la version majeure suivante, le constructeur hérité écoute sur toutes les interfaces sans contrôle de
+  `Host` ; seul l'avertissement du compilateur le signale.
 - **Coût accepté :** rupture pour les applications déjà exposées, dont l'exemple de [SPACES](../SPACES.md). L'étape 1 doit
   paraître dans une version qui l'annonce comme telle.
 - **Coût accepté :** la page et l'échange d'appairage sont du code sensible. Ils ne sont livrés qu'aux applications qui les
@@ -117,7 +123,7 @@ Deux conséquences :
 
 ## Étapes
 
-1. Déclaration, refus à la construction, `Origin` exigée, contrôle de `Host`, adresse annoncée, dépréciation du
+1. *Réalisée.* Déclaration, refus à la construction, `Origin` exigée, contrôle de `Host`, adresse annoncée, dépréciation du
    constructeur hérité.
 2. Appairage.
 3. Qualification sur un appareil joint depuis une autre machine, en HTTP accepté en clair et derrière un mandataire HTTPS.

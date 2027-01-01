@@ -4,7 +4,7 @@ This directory describes WebFront’s architectural choices and the constraints 
 when making changes or generating code. It contains **35 ADRs**, with unique numbers.
 The accepted baseline corresponds to commit `b031ab5` dated **2026-10-19**;
 the developer environment proposals are dated **2026-10-20**, the direct frontend access proposal **2026-10-24**,
-the DOM access proposal **2026-10-26**, the developer automation proposal **2026-10-28**, accepted **2026-10-29**, the system services proposal **2026-10-31**, the developer environment publication proposal **2026-11-02**, and the native rendering surface proposal **2026-12-14**, the code execution proposal **2026-12-15**, accepted **2026-12-16**, the scene window proposal **2026-12-24**, and the network exposure proposal **2027-01-01**. Each ADR is versioned
+the DOM access proposal **2026-10-26**, the developer automation proposal **2026-10-28**, accepted **2026-10-29**, the system services proposal **2026-10-31**, the developer environment publication proposal **2026-11-02**, and the native rendering surface proposal **2026-12-14**, the code execution proposal **2026-12-15**, accepted **2026-12-16**, the scene window proposal **2026-12-24**, and the network exposure proposal **2027-01-01**, accepted the same day. Each ADR is versioned
 according to the decision’s creation and its significant changes in the Git history.
 The ADRs themselves are written in French.
 
@@ -49,8 +49,8 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | [ADR-004](ADR-004-appels-asynchrones-et-erreurs.md) | Asynchronous calls with deliberately asymmetric contracts | Accepted through 2.6; 2.7 proposed | 2022-02-06 | 2.7 — 2026-12-04 |
 | [ADR-005](ADR-005-evolution-reseau-asio-stdnet.md) | From standalone ASIO to stdnet: anticipating standard networking without blocking progress | Accepted through 3.1; 3.2 and 3.3 proposed | 2022-01-21 | 3.3 — 2026-12-05 |
 | [ADR-006](ADR-006-taches-structurees-et-arret.md) | Owning, cancelling and joining every task | Accepted | 2026-10-13 | 2.3 — 2026-12-18 |
-| [ADR-007](ADR-007-frontends-explicites.md) | Explicit frontend selection and a shared lifecycle contract | Accepted | 2026-05-31 | 1.24 — 2026-12-31 |
-| [ADR-008](ADR-008-contenu-de-confiance-et-origines.md) | Restricting bridge origins without promising a sandbox | Accepted through 1.0; 1.1 to 1.5 proposed | 2026-10-18 | 1.5 — 2026-12-18 |
+| [ADR-007](ADR-007-frontends-explicites.md) | Explicit frontend selection and a shared lifecycle contract | Accepted | 2026-05-31 | 1.26 — 2026-12-31 |
+| [ADR-008](ADR-008-contenu-de-confiance-et-origines.md) | Restricting bridge origins without promising a sandbox | Accepted through 1.0; 1.1 to 1.6 proposed | 2026-10-18 | 1.6 — 2027-01-01 |
 | [ADR-009](ADR-009-modules-et-assets-reproductibles.md) | Serving modules locally and regenerating assets reproducibly | Accepted | 2023-03-16 | 2.5 — 2026-10-25 |
 | [ADR-010](ADR-010-composants-et-outils-optionnels.md) | Extending WebFront through optional components and development tools | Accepted through 1.8; 1.9 and 1.10 proposed | 2026-10-14 | 1.10 — 2026-12-05 |
 | [ADR-011](ADR-011-diagnostics-optionnels.md) | Confining mddlog behind an optional diagnostics façade | Accepted | 2026-10-01 | 1.2 — 2026-10-02 |
@@ -77,7 +77,7 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | [ADR-032](ADR-032-execution-de-code-par-l-agent.md) | Letting an agent run a script that calls the application's MCP tools, in a Worker inside a sandboxed iframe of a web view, with no other JavaScript engine; its memory is not bounded | Accepted | 2026-12-15 | 1.6 — 2026-12-16 |
 | [ADR-033](ADR-033-distribution-par-plateforme.md) | Distributing WebFront per platform without making compiled code mandatory: the host code of a platform as its optional adapter, kept in this repository outside `include/`; an AAR for Android, a Swift Package for iOS, a Yocto layer and an ESP-IDF component, none of them a prebuilt native library | Proposed | 2026-12-18 | 1.4 — 2026-12-24 |
 | [ADR-034](ADR-034-facade-de-la-fenetre-de-scene.md) | Opening the window of a native scene and presenting its final image with no code of the system: a façade over the desktop adapters of ADR-031 that opens, proves and attaches in one call with explicit fallbacks, and Vulkan and Metal presenters that borrow the engine's own device | Proposed | 2026-12-24 | 1.0 — 2026-12-24 |
-| [ADR-035](ADR-035-exposition-au-reseau.md) | Reaching an application from another machine by an explicit declaration: public origins, how clients are admitted (pairing, deployment or anyone) and how the transport is protected; a listener beyond the loopback refused without it, `Host` checked, the announced address declared and never guessed. Nothing is implemented; four choices are left to the maintainer | Proposed | 2027-01-01 | 1.0 — 2027-01-01 |
+| [ADR-035](ADR-035-exposition-au-reseau.md) | Reaching an application from another machine by an explicit declaration: public origins, how clients are admitted (pairing, deployment or anyone) and how the transport is protected; a listener beyond the loopback refused without it, `Host` checked, the announced address declared and never guessed. The declaration and the refusals are implemented, pairing is not | Accepted | 2027-01-01 | 1.1 — 2027-01-01 |
 
 Numbering follows the reading topics; milestones and individual file histories provide
 the chronology, which does not follow the numerical order.

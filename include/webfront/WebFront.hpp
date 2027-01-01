@@ -26,6 +26,7 @@
 #include "JsFunction.hpp"
 #include "JsFunctionSender.hpp"
 #include "mcp/DeferredTools.hpp"
+#include "NetworkExposure.hpp"
 #include "networking/TCPNetworkingStdnet.hpp"
 #include "ReadBinding.hpp"
 #include "Stream.hpp"
@@ -609,6 +610,7 @@ inline bool noteDevelopmentPath() {
  * root, and the embedded fallback page.
  */
 struct WebFrontConfig {
+    /// An address other than the loopback ones needs `exposure`: refused at construction otherwise (ADR-035).
     std::string address{"127.0.0.1"};
     /// "0" requests an ephemeral port with TCPStdnet. The frontend receives the bound port. Empty (the default) takes
     /// defaultPort(): WEBFRONT_PORT, else 9002, and then, 9002 being taken, a free port, so that several applications start side
@@ -650,14 +652,18 @@ struct WebFrontConfig {
     /// application type, with or without its window"). CEF is initialized by the constructor all the same
     /// (frontend::initializesFirst), which opens no display.
     bool deferFrontend = false;
+    /// What the application declares when other machines reach it, by its listener or by a reverse proxy: see NetworkExposure.
+    /// Its public origins may open the bridge, `contentPolicy.allowMissingOrigin` is then false whatever it was, and
+    /// `allowAnyBridgeOrigin`, `trustLoopbackClients`, `allowPtyPages` and the developer environment are refused.
+    std::optional<NetworkExposure> exposure{};
 };
 
 namespace detail {
 /// Binds the server of a configuration: its port, or, when the configuration leaves the port empty and WEBFRONT_PORT is not
 /// set, 9002 and then a free port if 9002 is taken. Any other failure, and any chosen port in use, propagates.
 template <typename ServerType>
-ServerType makeHttpServer(const WebFrontConfig& config, std::string_view preferred = "9002") {
-    const http::ServerAccess access{.listen = config.listen};
+ServerType makeHttpServer(const WebFrontConfig& config, std::string_view preferred = "9002", http::HostCheck hosts = http::HostCheck::declared) {
+    const http::ServerAccess access{.listen = config.listen, .hosts = hosts};
     if (!config.listen) {
         if (!config.directView)
             throw std::invalid_argument("WebFront: an application that does not listen needs a direct view (WebFrontConfig::directView)");
@@ -683,100 +689,46 @@ ServerType makeHttpServer(const WebFrontConfig& config, std::string_view preferr
 }  // namespace detail
 
 namespace detail {
-/// True when `address` parses as the IPv6 address ::1 in any spelling (::1, 0:0:0:0:0:0:0:1, 0::0001...).
-[[nodiscard]] inline bool isIPv6Loopback(std::string_view address) {
-    if (address.find(':') == std::string_view::npos)
-        return false;
-    const auto compress = address.find("::");
-    if (compress != std::string_view::npos && address.find("::", compress + 1) != std::string_view::npos)
-        return false;
-    const auto groups = [](std::string_view text, std::vector<unsigned>& out) {
-        while (!text.empty()) {
-            const auto colon = text.find(':');
-            const auto group = text.substr(0, colon);
-            if (group.empty() || group.size() > 4)
-                return false;
-            unsigned value = 0;
-            for (const char c : group) {
-                const unsigned digit = c >= '0' && c <= '9'   ? static_cast<unsigned>(c - '0')
-                                       : c >= 'a' && c <= 'f' ? static_cast<unsigned>(c - 'a' + 10)
-                                       : c >= 'A' && c <= 'F' ? static_cast<unsigned>(c - 'A' + 10)
-                                                              : 16u;
-                if (digit > 15)
-                    return false;
-                value = value * 16 + digit;
-            }
-            out.push_back(value);
-            if (colon == std::string_view::npos)
-                break;
-            text.remove_prefix(colon + 1);
-            if (text.empty())
-                return false;  // a trailing single colon
-        }
-        return true;
-    };
-    std::vector<unsigned> head, tail;
-    if (compress == std::string_view::npos) {
-        if (!groups(address, head) || head.size() != 8)
-            return false;
-    } else {
-        if (!groups(address.substr(0, compress), head) || !groups(address.substr(compress + 2), tail) || head.size() + tail.size() > 7)
-            return false;
-    }
-    std::vector<unsigned> all = head;
-    all.insert(all.end(), 8 - head.size() - tail.size(), 0u);
-    all.insert(all.end(), tail.begin(), tail.end());
-    return all.size() == 8
-           && std::all_of(all.begin(),
-                          all.end() - 1,
-                          [](unsigned g) {
-                              return g == 0;
-                          })
-           && all.back() == 1;
-}
-
-/// True for the literal loopback addresses a server can be configured with: 127.x.y.z and ::1 in any spelling, bracketed or not.
-[[nodiscard]] inline bool isLoopbackName(std::string_view address) {
-    if (address.size() > 2 && address.front() == '[' && address.back() == ']')
-        address = address.substr(1, address.size() - 2);
-    // "localhost" is a name, resolved later by the server to whatever the host says: only literal addresses are verifiable here.
-    if (isIPv6Loopback(address))
-        return true;
-    if (!address.starts_with("127."))
-        return false;
-    // Four decimal octets of 0 to 255 without leading zeros: the string must read the same to every resolver (127.256.0.1 or
-    // 127.0.0.010 are not literal addresses, and a resolver could take them for names).
-    int      octets      = 0;
-    unsigned value       = 0;
-    int      digits      = 0;
-    bool     leadingZero = false;
-    for (const char c : address) {
-        if (c == '.') {
-            if (digits == 0)
-                return false;
-            ++octets;
-            value       = 0;
-            digits      = 0;
-            leadingZero = false;
-        } else if (c >= '0' && c <= '9') {
-            if (digits == 1 && leadingZero)
-                return false;
-            leadingZero = digits == 0 && c == '0';
-            value       = value * 10 + static_cast<unsigned>(c - '0');
-            if (++digits > 3 || value > 255)
-                return false;
-        } else {
-            return false;
-        }
-    }
-    return octets == 3 && digits > 0;
-}
-
 /// Refuses the configurations whose declaration WebFront can disprove, before anything is bound.
 inline const std::string& checkedAddress(const WebFrontConfig& config) {
     if (config.remoteFileTransport == RemoteFileTransport::loopbackAttested && !isLoopbackName(config.address))
         throw std::invalid_argument("remoteFileTransport::loopbackAttested needs a server that listens on the loopback only, not '" + config.address + "'");
     return config.address;
+}
+
+/// Refuses a listener beyond the loopback that declares nothing, and a declaration that is incomplete or contradicts the rest of
+/// the configuration; otherwise applies it to the content policy. `secure`: the server itself speaks HTTPS. Nothing is bound yet.
+inline WebFrontConfig checkedExposure(WebFrontConfig config, bool secure) {
+    const bool loopback = isLoopbackName(config.address) || config.address == "localhost";
+    if (!config.exposure) {
+        if (config.listen && !loopback)
+            throw std::invalid_argument("WebFront: listening on '" + config.address
+                                        + "' lets other machines reach the application: declare WebFrontConfig::exposure (public origins, clients, "
+                                          "transport), or listen on 127.0.0.1. See docs/NETWORK_EXPOSURE.md");
+        return config;
+    }
+    auto&      exposure = *config.exposure;
+    const auto conflict = [](const char* option) {
+        throw std::invalid_argument(std::string("WebFront: ") + option + " is refused to an application that declares WebFrontConfig::exposure");
+    };
+    if (!config.listen)
+        conflict("listen = false");
+    if (config.trustLoopbackClients)
+        conflict("trustLoopbackClients");
+    if (config.allowPtyPages)
+        conflict("allowPtyPages");
+    if (config.contentPolicy.allowAnyBridgeOrigin)
+        conflict("contentPolicy.allowAnyBridgeOrigin");
+    exposure.publicOrigins = checkedPublicOrigins(exposure, secure);
+    if (config.remoteFileTransport != RemoteFileTransport::refused && exposure.transport != RemoteFileTransport::refused
+        && config.remoteFileTransport != exposure.transport)
+        throw std::invalid_argument("WebFront: remoteFileTransport and exposure.transport declare two different transports");
+    if (config.remoteFileTransport == RemoteFileTransport::loopbackAttested)
+        conflict("remoteFileTransport::loopbackAttested");
+    auto& allowed = config.contentPolicy.bridgeAllowedOrigins;
+    allowed.insert(allowed.end(), exposure.publicOrigins.begin(), exposure.publicOrigins.end());
+    config.contentPolicy.allowMissingOrigin = false;
+    return config;
 }
 
 inline WebFrontConfig checkedPtyPageConfig(WebFrontConfig config) {
@@ -829,17 +781,27 @@ public:
     // Newcomer-friendly defaults: loopback address, port 9002 (a free one when it is taken), no local document root.
     BasicWF() : BasicWF(WebFrontConfig{}) { }
 
-    explicit BasicWF(WebFrontConfig config) : BasicWF(detail::checkedPtyPageConfig(std::move(config)), CheckedConfig{}) { }
+    explicit BasicWF(WebFrontConfig config)
+        : BasicWF(detail::checkedExposure(detail::checkedPtyPageConfig(std::move(config)), networking::secureTransport<Net>), CheckedConfig{}) { }
 
 private:
-    struct CheckedConfig { };
-    BasicWF(WebFrontConfig config, CheckedConfig)
+    struct CheckedConfig {
+        /// The deprecated constructor alone skips checkedExposure(), and then no name is checked either.
+        bool undeclaredListener = false;
+    };
+    BasicWF(WebFrontConfig config, CheckedConfig checked)
         : readBinding(detail::makeReadBinding(config, networking::secureTransport<Net>)),
-          httpServer((initializeUnlessDeferred(config), detail::makeHttpServer<http::Server<Net, Filesystem, Policy>>(config))),
+          httpServer((initializeUnlessDeferred(config),
+                      detail::makeHttpServer<http::Server<Net, Filesystem, Policy>>(config,
+                                                                                    "9002",
+                                                                                    checked.undeclaredListener ? http::HostCheck::none
+                                                                                    : config.exposure          ? http::HostCheck::required
+                                                                                                               : http::HostCheck::declared))),
           httpAddress(config.address),
           httpPort(httpServer.port()),
           httpDocRoot(config.documentRoot),
           contentPolicy(std::move(config.contentPolicy)),
+          publicOrigins(config.exposure ? std::move(config.exposure->publicOrigins) : std::vector<std::string>{}),
           windowOptions(std::move(config.window)),
           trustLoopbackClients(config.trustLoopbackClients),
           ptyPagesAllowed(config.allowPtyPages),
@@ -883,7 +845,7 @@ private:
 
     /// What the adapter of the view receives with its launch: the proof, the origin and, for a direct view, the way in.
     [[nodiscard]] ViewLaunch viewLaunch() const {
-        return ViewLaunch{viewSecret, viewOrigin(), directAccess};
+        return ViewLaunch{viewSecret, viewOrigin(), directAccess, publicOrigins};
     }
     /// The proof of the secondary window showing `page`: a secret of its own, the same for every window of that page, so a
     /// connection tells which window it comes from (UI::windowPage). A page shows one window at a time (opening it again
@@ -989,10 +951,18 @@ public:
         return ptyPagesAllowed;
     }
 
-    // Preserved for source compatibility; binds all interfaces like it always has, unlike the
-    // loopback-by-default WebFrontConfig constructor above.
+    /// Whether the application declared that other machines reach it (WebFrontConfig::exposure).
+    [[nodiscard]] bool isExposed() const noexcept {
+        return !publicOrigins.empty();
+    }
+
+    /// Listens on every interface and serves `docRoot` without any declaration, as it always has; the next major version
+    /// listens on the loopback only (ADR-035).
+    [[deprecated("It listens on every interface. Pass a WebFrontConfig{.port = ..., .documentRoot = ...}, and its exposure to be "
+                 "reached from other machines (docs/NETWORK_EXPOSURE.md)")]]
     explicit BasicWF(std::string_view port, std::filesystem::path docRoot = ".")
-        : BasicWF(WebFrontConfig{.address = "0.0.0.0", .port = std::string(port), .documentRoot = std::move(docRoot)}) { }
+        : BasicWF(WebFrontConfig{.address = "0.0.0.0", .port = std::string(port), .documentRoot = std::move(docRoot)},
+                  CheckedConfig{.undeclaredListener = true}) { }
 
     // Each UI and the server callbacks hold the application's address: it never moves.
     BasicWF(const BasicWF&)            = delete;
@@ -2350,8 +2320,12 @@ public:
                 detail::noteDevelopmentPath();
             startServerThread();
             try {
-                if constexpr (secure)
+                if constexpr (secure && requires { Frontend::launchHttps(httpAddress, httpPort, page, publicOrigins); })
+                    Frontend::launchHttps(httpAddress, httpPort, page, publicOrigins);
+                else if constexpr (secure)
                     Frontend::launchHttps(httpAddress, httpPort, page);
+                else if constexpr (requires { Frontend::launch(httpAddress, httpPort, page, publicOrigins); })
+                    Frontend::launch(httpAddress, httpPort, page, publicOrigins);
                 else if constexpr (requires { Frontend::launch(httpAddress, httpPort, page, contentPolicy); })
                     Frontend::launch(httpAddress, httpPort, page, contentPolicy);
                 else
@@ -3099,6 +3073,7 @@ private:
     std::string                                     httpPort;
     std::filesystem::path                           httpDocRoot;
     ContentPolicy                                   contentPolicy;
+    const std::vector<std::string>                  publicOrigins;                          // empty: the application declared no exposure
     WindowOptions                                   windowOptions;
     const std::string                               viewSecret  = detail::newViewSecret();  // this launch's proof of an embedded view
     const std::shared_ptr<ViewProofs>               hostedViews = std::make_shared<ViewProofs>();

@@ -290,6 +290,7 @@ struct Response : Headers {
         lengthRequired        = 411,
         payloadTooLarge       = 413,
         rangeNotSatisfiable   = 416,
+        misdirectedRequest    = 421,
         internalServerError   = 500,
         notImplemented        = 501,
         serviceUnavailable    = 503,
@@ -341,7 +342,7 @@ private:
     mutable std::string httpStatus;
 
     [[nodiscard]] static std::string toString(StatusCode code) {
-        static constexpr std::array<std::pair<StatusCode, std::string_view>, 23> names{
+        static constexpr std::array<std::pair<StatusCode, std::string_view>, 24> names{
             {{continue_, "Continue"},
              {switchingProtocols, "Switching Protocols"},
              {ok, "OK"},
@@ -361,6 +362,7 @@ private:
              {lengthRequired, "Length Required"},
              {payloadTooLarge, "Payload Too Large"},
              {rangeNotSatisfiable, "Range Not Satisfiable"},
+             {misdirectedRequest, "Misdirected Request"},
              {internalServerError, "Internal Server Error"},
              {notImplemented, "Not Implemented"},
              {serviceUnavailable, "Service Unavailable"},
@@ -1366,10 +1368,19 @@ private:
     std::shared_ptr<const routing::SecretPrefixes> secrets;
 };
 
+/// What the server requires of the `Host` of the requests that come by its socket (ADR-035). The names are those of
+/// detail::BoundContentPolicy::allowsHost.
+enum class HostCheck {
+    declared,  ///< A name must be one of the application's; a request without the header, which no browser sends, is answered.
+    required,  ///< As `declared`, and the header must be there: an application reached from other machines.
+    none       ///< No check: the deprecated constructor that listens on every interface.
+};
+
 /// How the pages of an application reach its server (ADR-017).
 struct ServerAccess {
     /// False: no socket listens; requests come by Server::openInternalConnection() only.
-    bool listen = true;
+    bool      listen = true;
+    HostCheck hosts  = HostCheck::declared;
 };
 
 template <networking::Features Net, fs::Provider FS, BuffersPolicyType Policy = DefaultBuffersPolicy, typename Decode = gzip::Decoder>
@@ -1393,7 +1404,8 @@ public:
                          detail::BoundContentPolicy{access.listen ? detail::applicationOrigin(address, listeningPort, networking::secureTransport<Net>)
                                                                   : std::string(detail::directOrigin),
                                                     std::move(policy)}),
-          decodeExecutor(gzip::decodeLimits<Policy>(), std::move(decode)) {
+          decodeExecutor(gzip::decodeLimits<Policy>(), std::move(decode)),
+          hostCheck(access.hosts) {
         requestHandler.keepSecret(secrets);
         if (access.listen)
             spawn(acceptConnections());
@@ -1476,7 +1488,7 @@ public:
         };
         const auto served = std::make_shared<Owned>(ends[0]);
         const bool posted = post([this, served] {
-            spawn(serve(Net::Adopt(ioContext, std::exchange(served->descriptor, -1))));
+            spawn(serve(Net::Adopt(ioContext, std::exchange(served->descriptor, -1)), true));
         });
         if (!posted) {
             ::close(ends[1]);
@@ -1659,6 +1671,7 @@ private:
     networking::TaskScope                    tasks;
     RequestHandler<Net, FS, Policy>          requestHandler;
     gzip::DecodeExecutor<Decode>             decodeExecutor;
+    HostCheck                                hostCheck;
     RouteTable                               routes;
     std::shared_ptr<routing::SecretPrefixes> secrets = std::make_shared<routing::SecretPrefixes>();
     // Route handlers may block for as long as they like: they get their own threads, so that the files of the
@@ -1819,6 +1832,7 @@ private:
         bool         ended    = false;  ///< Nothing more to do: the peer left, or the idle wait ran out.
         UpgradeSpace space{};           ///< The space of an upgrade.
         IdleSlot     slot{};            ///< Held while the connection is kept for its next request.
+        bool         internal = false;  ///< Made inside the process: no name led to it.
     };
 
     static constexpr bool boundsIdleConnections = requires(typename Net::Acceptor& a) { Net::ResumeAfter(a, std::chrono::milliseconds{1}); };
@@ -2174,7 +2188,7 @@ private:
         }
     }
 
-    networking::Task serve(typename Net::Socket socket) {
+    networking::Task serve(typename Net::Socket socket, bool internal = false) {
         if constexpr (networking::secureTransport<Net>) {
             // The deadline and the server's shutdown cancel the handshake through this source.
             struct Forward {
@@ -2209,6 +2223,7 @@ private:
         }
         std::array<char, Policy::receptionBufferSize> buffer;
         Exchange                                      exchange;
+        exchange.internal = internal;
         for (;;) {
             exchange.persist = false;
             co_await serveExchange(socket, buffer, exchange);
@@ -2291,6 +2306,15 @@ private:
         exchange.slot.release();
     }
 
+    [[nodiscard]] bool answersHost(const Request& request) const {
+        if (hostCheck == HostCheck::none)
+            return true;
+        const auto hosts = request.getHeadersValues("Host");
+        if (hosts.empty())
+            return hostCheck != HostCheck::required;
+        return hosts.size() == 1 && requestHandler.policy().allowsHost(hosts.front());
+    }
+
     // One request and its response.
     networking::Task serveExchange(typename Net::Socket& socket, std::span<char> buffer, Exchange& exchange) {
         UpgradeSpace& space = exchange.space;
@@ -2309,6 +2333,17 @@ private:
             if (exchange.ended)
                 co_return;
             persistent = rest.empty() && allowsPersistence(request);
+            if (!exchange.internal && !answersHost(request)) {
+                constexpr std::string_view reason = "WebFront: this server does not answer that Host. Declare the name the browsers use "
+                                                    "in exposure.publicOrigins, or a local one in contentPolicy.bridgeAllowedOrigins.";
+                log::warn("{}", reason);
+                co_await sendReply(socket,
+                                   request.method == Request::Method::Head,
+                                   textReply(Response::misdirectedRequest, std::string(reason) + "\n"),
+                                   false,
+                                   exchange);
+                co_return;
+            }
             std::shared_ptr<const RouteTable> spaceRoutes;
             std::string                       mountPrefix;  // the prefix of the mount of the request, if any
             std::string                       original;     // the target as it came, before a mount made it relative

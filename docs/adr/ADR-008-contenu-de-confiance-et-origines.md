@@ -10,6 +10,7 @@
 | 1.3 | 2026-12-05 | Proposée | Ambroise Leclerc | Une reconnexion repasse le contrôle d'origine et représente la preuve de vue ; l'identité de page qu'elle annonce n'accorde rien (#760). | Branche `760-reconnect` |
 | 1.4 | 2026-12-05 | Proposée | Ambroise Leclerc | Exigences d'accès déclarées à l'enregistrement d'une fonction, refus par défaut des ponts ouverts depuis un cadre et `Content-Security-Policy` par défaut du HTML embarqué ; le modèle reste celui d'un contenu de confiance (#761). | Branche `761-callback-permissions` |
 | 1.5 | 2026-12-18 | Proposée | Ambroise Leclerc | Origine directe `webfront://app` des pages d'une vue qui ne passe pas par HTTP (ADR-017, #1104) : elle n'est l'origine de l'application que pour une politique dont l'URL en est une ; `contentOrigin` reste HTTP(S) seul. | Branche `1104-direct-resources` |
+| 1.6 | 2027-01-01 | Proposée | Ambroise Leclerc | Le serveur ne répond qu'à ses propres noms : un autre `Host` reçoit 421, ce qui ferme le DNS rebinding, sans donner de permission au pont ; une application jointe depuis une autre machine exige `Origin` ([ADR-035](ADR-035-exposition-au-reseau.md), #498). | Branche `498-network-exposure` |
 
 ## État et chronologie
 
