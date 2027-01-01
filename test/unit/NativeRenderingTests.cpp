@@ -14,6 +14,7 @@
 #include "../../examples/native-rendering/RunTrace.hpp"
 #include "../../examples/native-rendering/SceneControls.hpp"
 #include "../../examples/native-rendering/SceneUI.hpp"
+#include "../../examples/native-rendering/SimulatedPage.hpp"
 #include <webfront/components/graphics/Session.hpp>
 #include <webfront/components/graphics/TestHost.hpp>
 #include <webfront/networking/TCPNetworkingStdnet.hpp>
@@ -763,3 +764,23 @@ const Scenario runOfARealStage{"A measured run keeps what happened in its window
                                        });
                                    });
                                }};
+
+const Scenario stallOfTheSimulatedPage{"The stall of the simulated page is waited for once it began (#1295)", {"native-rendering"}, [] {
+                                           using namespace std::chrono_literals;
+                                           given("a page that stalls and receives no telemetry", [&] {
+                                               SimulatedPage page{true, 300ms};
+                                               then("there is no stall before it is armed", [&] { check(!page.awaitStall()); });
+                                               then("a stall read while it runs is given once it is over", [&] {
+                                                   page.arm(std::chrono::steady_clock::now());
+                                                   require(waitUntil([&] { return page.stallBegan(); }));
+                                                   const auto stall = page.awaitStall();
+                                                   require(stall.has_value());
+                                                   check(stall->ended - stall->began >= 300ms);
+                                               });
+                                           });
+                                           given("a page that does not stall", [&] {
+                                               SimulatedPage page{false, 0ms};
+                                               page.arm(std::chrono::steady_clock::now());
+                                               then("arming it changes nothing", [&] { check(!page.awaitStall()); });
+                                           });
+                                       }};
