@@ -21,9 +21,11 @@ int main(int argc, char** argv) {
     try {
         WEBFRONT_TEST_FRONTEND::initialize();  // CEF: a child process runs and ends here
         const bool raw = argc == 2 && std::string_view(argv[1]) == "--raw";
-        if (!raw && !imagestream::encodesJpeg) {
-            std::cout << "skipped: built without a JPEG library\n";
-            return 77;  // SKIP_RETURN_CODE: the case must not pass on pixels
+        if constexpr (!imagestream::encodesJpeg) {
+            if (!raw) {
+                std::cout << "skipped: built without a JPEG library\n";
+                return 77;  // SKIP_RETURN_CODE: the case must not pass on pixels
+            }
         }
         constexpr int wanted   = 5;
         int           frames   = 0;
