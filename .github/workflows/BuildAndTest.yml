@@ -196,7 +196,9 @@ jobs:
             options: -DWEBFRONT_EMBED_WEBKITGTK=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WebKitGTK -DWEBFRONT_ENABLE_COVERAGE=ON -DWEBFRONT_REQUIRE_REFLECTION_TESTS=ON -DWEBFRONT_REQUIRE_UPDATER_TESTS=ON -DWEBFRONT_VIDEO_NVENC=ON -DWEBFRONT_VIDEO_VAAPI=ON
     runs-on: ${{ matrix.os }}
     # Only the Linux job runs in the prebuilt toolchain image; an empty value means no container.
-    container: ${{ matrix.use_image && fromJSON(format('{{"image":"{0}","credentials":{{"username":"{1}","password":"{2}"}},"options":"--shm-size=1g"}}', needs.linux-image.outputs.image, github.actor, github.token)) || '' }}
+    # No core image: a WebKitWebProcess that crashes while it exits, in Mesa's software renderer, kept the output of a test that had passed open for
+    # the 20 to 70 s that the machine takes to write 6 GB nobody reads (#1295).
+    container: ${{ matrix.use_image && fromJSON(format('{{"image":"{0}","credentials":{{"username":"{1}","password":"{2}"}},"options":"--shm-size=1g --ulimit core=0"}}', needs.linux-image.outputs.image, github.actor, github.token)) || '' }}
     env:
       WEBFRONT_PART: all
     steps: &desktop-steps
