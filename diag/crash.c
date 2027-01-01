@@ -19,6 +19,8 @@ int main(int c, char** v) {
     gtk_window_set_child(GTK_WINDOW(w), view); g_signal_connect(view, "load-changed", G_CALLBACK(loaded), &done); gtk_window_present(GTK_WINDOW(w));
     webkit_web_view_load_html(WEBKIT_WEB_VIEW(view), "<p>hello", "http://127.0.0.1/");
     while (!done) g_main_context_iteration(NULL, TRUE);
+    if (!strcmp(v[1], "return")) return 0;
+    if (!strcmp(v[1], "destroy")) { gtk_window_destroy(GTK_WINDOW(w)); for (int i = 0; i < 20; ++i) { g_main_context_iteration(NULL, FALSE); usleep(1000); } return 0; }
     pid_t p = strcmp(v[1], "self") ? find(v[1]) : getpid(); char cmd[200];
     snprintf(cmd, sizeof cmd, "grep -E 'VmSize|VmRSS' /proc/%d/status | tr '\\n' ' '", p); if (system(cmd)) return 2;
     fflush(stdout); double t = now(); kill(p, atoi(v[2]));
