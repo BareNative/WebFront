@@ -12,7 +12,7 @@ in [ADR-022](adr/ADR-022-profils-et-niveaux-de-support.md); the platforms that a
 | --- | --- |
 | Linux aarch64, built on the target | Qualified, tested in CI ([tiers](TEST_TIERS.md)) |
 | Linux aarch64, cross-compiled | Configuration rules below; no CI job runs it |
-| Linux riscv64, cross-compiled | The library and the unit scenarios of `test/mobile/` compile with GCC 15 and pass under QEMU (job `riscv64-qemu`, weekly); nothing ran on a board, no supported level |
+| Linux riscv64, cross-compiled | The library and the whole fast tier of the tests compile with GCC 15 and pass under QEMU (job `riscv64-qemu`, weekly); nothing ran on a board, no supported level |
 | Android | The library and its mobile unit tests compile for `x86_64` and `arm64-v8a` with NDK r30; the tests run on an emulator in CI (`android-emulator`). `AndroidWebViewFrontend` ([Android](ANDROID.md)) shows a page on the emulator in CI (`android-direct-view`) and was qualified by hand on one tablet. Level S3, not a supported platform ([ADR-022](adr/ADR-022-profils-et-niveaux-de-support.md)) |
 | iOS, iPadOS | The library and its mobile unit tests compile for the simulator and for a device (`arm64`) with Xcode; the tests run on the simulator. `UIKitWKWebViewFrontend` ([iOS](IOS.md)) shows a page on the simulator in CI (`ios-simulator`); no physical device was tried. Level S3, not a supported platform |
 
@@ -77,21 +77,26 @@ the sysroot, where WebKitGTK 6.0 and its development files are installed.
 ## Linux riscv64 under QEMU
 
 [`cmake/toolchains/linux-riscv64.cmake`](../cmake/toolchains/linux-riscv64.cmake) selects the GNU cross compilers of the
-distribution (`g++-riscv64-linux-gnu`). The unit scenarios that exercise the library alone are the project `test/mobile/`;
-`qemu-user` runs them from the build machine, each in a process of its own:
+distribution (`g++-riscv64-linux-gnu`). The fast tier of the tests runs on the build machine under `qemu-user`. Several of its
+scenarios start programs of their own, and others follow a path from `/`. The kernel must therefore know how to run a riscv64
+program, and its libraries must be those of the distribution (`libstdc++6:riscv64`, `libglib2.0-0t64:riscv64`,
+`libssl-dev:riscv64`). `qemu-riscv64 -L <directory>` is not enough: it starts no other program, and shows that directory in place
+of `/`. The job `riscv64-qemu` of `BuildAndTest.yml` has the complete commands, for a container of Ubuntu 26.04:
 
 ```bash
-cmake -S test/mobile -B build-riscv64 -G Ninja -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/linux-riscv64.cmake" \
-  -DCMAKE_BUILD_TYPE=Release
-cmake --build build-riscv64 --parallel 6
-WEBFRONT_TEST_TIMEOUT_FACTOR=5 test/mobile/RunEmulatedUnitScenarios.sh build-riscv64/webfront_mobile_tests \
-  qemu-riscv64 -L /usr/riscv64-linux-gnu
+test/tools/RegisterRiscv64.sh   # as the superuser of a container made for it: it changes what the kernel runs
+WEBFRONT_TEST_TIMEOUT_FACTOR=5 cmake -S . -B build-riscv64 -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/linux-riscv64.cmake" -DCMAKE_BUILD_TYPE=Release \
+  -DWEBFRONT_ENABLE_TESTING=ON -DWEBFRONT_BUILD_EXAMPLES=OFF -DWEBFRONT_AUTODETECT_NATIVE=OFF -DWEBFRONT_TEST_UNIT_SHARDS=4
+cmake --build build-riscv64 --target test/unit/all --parallel 4
+ctest --test-dir build-riscv64 -L '^fast$' --parallel 4 --output-on-failure   # not as the superuser
 ```
 
-Observed on 2026-12-22 with GCC 15.2 and QEMU 10.2 (Ubuntu 26.04): 351 scenarios, none failed. riscv64 asks for aligned
-accesses, which GCC reports where a pointer is cast to a more aligned type: a message of the bridge is read in place at
-the start of the buffer its transport allocated, and the code now says so. An emulator is not a board: nothing here says
-how the library performs or behaves on hardware.
+Observed on 2027-01-01 with GCC 15.2 and QEMU 10.2 (Ubuntu 26.04): the tier, with its 1,011 unit scenarios, has no failure; the
+case of the hardware video encoder is skipped. riscv64 asks for aligned accesses, which GCC reports where a pointer is cast to
+a more aligned type: a message of the bridge is read in place at the start of the buffer its transport allocated, and the code
+says so. No browser test runs there, and an emulator is not a board: nothing here says how the library performs or behaves on
+hardware.
 
 ## Android
 
