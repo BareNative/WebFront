@@ -45,6 +45,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Fixed
 
+- WebKitGTK no longer waits for the sandbox probe it abandons, on a system where `posix_spawn` returns before the new process has its group, as under QEMU (#498)
 - On Windows, `NativeOrBrowserFrontend` opens the system browser when the WebView2 runtime is not installed or not compiled in: `initialize()` reports it, before the server starts, and constructing the application then throws as on Linux and macOS ([frontends](FRONTENDS.md#native-window-with-browser-fallback), #1359)
 - WebKitGTK reports a missing display each time: GTK answers a second initialization in the same process as if it had one, and the window then crashed (#1359)
 - `@webfront/regions` no longer publishes, for an instant, a panel near the start of a slide that just ended: WebKit places it there when the page was busy (#1295)
