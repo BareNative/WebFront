@@ -1,9 +1,10 @@
 // Specs of wf dev's host side, which supplement the real-WASM browser regression in test/web/developer-specs.mjs.
 import {bundleContext} from '../../../js/developer/environment/bundler.mjs';
-import {observedRead, inputsChanged, compilerSession, waitForPoll, buildEntries, diagnosticsText, dev, previewPage, previewHook} from '../../../js/developer/environment/development.mjs';
+import {observedRead, inputsChanged, compilerSession, reusedCompiler, idleCompiler, waitForPoll, buildEntries, diagnosticsText, dev, previewPage, previewHook} from '../../../js/developer/environment/development.mjs';
 import {applicationPage} from '../../../js/developer/environment/embed.mjs';
 import {memoryBridge} from '../memory-bridge.mjs';
 import {rejects, throws, esbuild} from '../support.mjs';
+import {withTimers} from '../timers.mjs';
 
 describe('wf dev', () => {
     // Compiling the wasm of esbuild takes a while on a machine without a GPU.
@@ -130,6 +131,77 @@ describe('wf dev', () => {
             callback({data: {type: 'error', error: 'syntax', diagnostics: [{text: 'bad', location: {file: 'project:two.ts', line: 4, column: 2}}]}});
             await rejects(second, error => diagnosticsText(error).startsWith('two.ts:4:3: bad'));
         } finally { session.close(); }
+    });
+
+    // A Worker that the spec answers for; `workers` holds each one created.
+    const compilerWorkers = () => {
+        const workers = [];
+        return {workers, create() {
+            const worker = {messages: [], terminated: 0, postMessage: message => worker.messages.push(message), terminate: () => ++worker.terminated,
+                answer: data => worker.onmessage({data})};
+            workers.push(worker);
+            return worker;
+        }};
+    };
+    const built = {type: 'result', files: new Map([['app.js', encode('built')]])};
+
+    it('builds that follow each other share one compiler Worker, also after a build with diagnostics', async () => {
+        const {workers, create} = compilerWorkers();
+        const compile = reusedCompiler(create);
+        await withTimers([idleCompiler], async clock => {
+            const first = compile({}, {type: 'build', entry: 'one'});
+            workers[0].answer(built);
+            expect((await first).size).toBe(1);
+            const second = compile({}, {type: 'tests', specs: []});
+            workers[0].answer({type: 'error', error: 'syntax', diagnostics: [{text: 'bad'}]});
+            await rejects(second, error => error.diagnostics[0].text === 'bad');
+            const third = compile({}, {type: 'script', entry: 'three'});
+            workers[0].answer(built);
+            await third;
+            expect(workers.length).toBe(1);
+            expect(workers[0].messages.map(message => message.type)).toEqual(['build', 'tests', 'script']);
+            expect(workers[0].terminated).toBe(0);
+            expect(clock.pending()).toBe(1);
+            clock.fire(idleCompiler);
+            expect(workers[0].terminated).toBe(1);
+        });
+    });
+
+    it('a compiler Worker that did not answer, or failed without diagnostics, never serves again', async () => {
+        const {workers, create} = compilerWorkers();
+        const compile = reusedCompiler(create);
+        const controller = new AbortController();
+        const interrupted = compile({}, {type: 'build'}, controller.signal);
+        controller.abort(new Error('Interrupted here'));
+        await rejects(interrupted, /Interrupted here/);
+        const crashed = compile({}, {type: 'build'});
+        workers[1].onerror({message: 'out of memory'});
+        await rejects(crashed, /out of memory/);
+        const broken = compile({}, {type: 'build'});
+        workers[2].answer({type: 'error', error: 'The service was stopped'});
+        await rejects(broken, /service was stopped/);
+        await withTimers([120000], async clock => {
+            const late = compile({}, {type: 'build'});
+            clock.fire(120000);
+            await rejects(late, /timed out/);
+        });
+        expect(workers.map(worker => worker.terminated)).toEqual([1, 1, 1, 1]);
+        await rejects(compile({}, {type: 'build'}, controller.signal), /Interrupted here/);
+        expect(workers.length).toBe(4);
+    });
+
+    it('two builds at the same time have a compiler Worker each, and one of them is kept', async () => {
+        const {workers, create} = compilerWorkers();
+        const compile = reusedCompiler(create);
+        await withTimers([idleCompiler], async clock => {
+            const both = [compile({}, {type: 'build'}), compile({}, {type: 'build'})];
+            workers[0].answer(built);
+            workers[1].answer(built);
+            await Promise.all(both);
+            expect(workers.map(worker => worker.terminated)).toEqual([0, 1]);
+            clock.fire(idleCompiler);
+            expect(workers.map(worker => worker.terminated)).toEqual([1, 1]);
+        });
     });
 
     it('only the page of a preview announces its window, before the application\'s scripts', () => {

@@ -32,6 +32,7 @@ these entries stays in the GitHub releases and the Git history.
 
 ### Changed
 
+- The `wf` commands that build in the same page share one compiler Worker instead of compiling esbuild again for each ([type checking and builds](DEVELOPER_ENVIRONMENT.md#type-checking-wf-check), #1295)
 - The constructor `WebFront(port, documentRoot)`, which listens on every interface, is deprecated: pass a `WebFrontConfig` ([network exposure](NETWORK_EXPOSURE.md#the-former-constructor), #498)
 - A debug build opens the cached developer environment about twice as fast (#1295)
 - A page that gives up on H.264 says in its console at which image, after how long, and what its decoder held ([video](VIDEO.md#showing-it-in-the-page), #1295)

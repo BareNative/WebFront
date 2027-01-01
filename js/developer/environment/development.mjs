@@ -1,5 +1,5 @@
 // Browser builds and development loop. Only project-relative bridge reads; no platform watcher or shell.
-import {call, publish} from './io.mjs';
+import {call, publish, readProject} from './io.mjs';
 import {loadProject, resolveEntry, syncNotice, noManifest} from './project.mjs';
 import {manifestPath, lockPath} from './manifest.mjs';
 import {applicationPage} from './embed.mjs';
@@ -35,8 +35,74 @@ export async function observedRead(bridge, path, observed, budget, signal) {
     return bytes;
 }
 
+const compilerWorker = () => new Worker(new URL('./compiler.mjs', import.meta.url), {type: 'module'});
+
+// Long enough for the next command of a journey; then the page gives the memory of esbuild back.
+export const idleCompiler = 30000;
+
+/**
+ * One-shot builds that share a compiler Worker, so that the commands of a page compile esbuild.wasm once. A build alone has
+ * the Worker, and another one at the same time takes its own. Only a Worker that answered, with files or with the diagnostics
+ * of a failed build, serves again: an interruption, a deadline or any other error ends it.
+ */
+export function reusedCompiler(createWorker = compilerWorker) {
+    let idle, idleTimer;
+    const take = () => {
+        clearTimeout(idleTimer);
+        const worker = idle ?? createWorker();
+        idle = undefined;
+        return worker;
+    };
+    const keep = worker => {
+        if (idle) return worker.terminate();
+        idle = worker;
+        worker.onmessage = null;
+        worker.onerror = () => {
+            if (idle === worker) idle = undefined;
+            worker.terminate();
+        };
+        idleTimer = setTimeout(() => {
+            if (idle === worker) idle = undefined;
+            worker.terminate();
+        }, idleCompiler);
+    };
+    const answerRead = async (bridge, {id, path}) => {
+        try { return {type: 'read-result', id, bytes: await readProject(bridge, path)}; }
+        catch (error) { return {type: 'read-result', id, error: error.message}; }
+    };
+    return (bridge, message, signal) => new Promise((resolve, reject) => {
+        if (signal?.aborted) return reject(signal.reason ?? new Error('Interrupted'));
+        const worker = take();
+        let settled = false;
+        const finish = (error, files, answered = false) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            signal?.removeEventListener('abort', abort);
+            if (answered) keep(worker);
+            else worker.terminate();
+            error ? reject(error) : resolve(files);
+        };
+        const abort = () => finish(signal.reason ?? new Error('Interrupted'));
+        const timeout = setTimeout(() => finish(new Error('Browser build timed out')), 120000);
+        signal?.addEventListener('abort', abort, {once: true});
+        worker.onerror = event => finish(new Error(event.message || 'Compiler worker failed'));
+        worker.onmessage = async ({data}) => {
+            if (data.type === 'read') {
+                const answer = await answerRead(bridge, data);
+                if (!settled) worker.postMessage(answer);
+            } else if (data.type === 'result') finish(null, data.files, true);
+            else if (data.type === 'error') {
+                const diagnosed = Array.isArray(data.diagnostics);
+                finish(Object.assign(new Error(data.error), diagnosed ? {diagnostics: data.diagnostics} : {}), undefined, diagnosed);
+            }
+        };
+        worker.postMessage(message);
+    });
+}
+
 /** A persistent compiler Worker. At most one rebuild at a time; stop/timeout terminate it and reject pending work. */
-export function compilerSession(bridge, signal, createWorker = () => new Worker(new URL('./compiler.mjs', import.meta.url), {type: 'module'})) {
+export function compilerSession(bridge, signal, createWorker = compilerWorker) {
     const worker = createWorker();
     let pending, closed = false, observed = new Map(), budget;
     const finish = (error, files) => {
