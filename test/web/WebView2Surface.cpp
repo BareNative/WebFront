@@ -1539,7 +1539,9 @@ HudRun hudRun(bool overlay, bool animated) {
     std::string hud = "<!doctype html><html style='background:transparent'><body style='margin:0;background:transparent'>"
                       "<button id='go' style='position:absolute;left:10px;top:10px;width:80px;height:40px'>go</button>"
                       "<div id='tick' style='position:absolute;right:60px;top:10px;color:#fff;font:20px monospace'>0</div>"
-                      "<script>window.clicks=0;window.ticks=0;document.getElementById('go').onclick=()=>{window.clicks++};";
+                      "<script>window.seen=[];for(const n of ['mousemove','mousedown','mouseup','mouseleave','click'])"
+                      "document.documentElement.addEventListener(n,e=>window.seen.push(n+'@'+Math.round(performance.now())+'/'+Math.round(e.timeStamp)),true);"
+                      "window.clicks=0;window.ticks=0;document.getElementById('go').onclick=()=>{window.clicks++};";
     if (animated)
         hud += "(function t(){window.ticks++;document.getElementById('tick').textContent=window.ticks;"
                "document.getElementById('tick').style.transform='translateX('+(window.ticks%50)+'px)';requestAnimationFrame(t)})();";
@@ -1564,7 +1566,19 @@ HudRun hudRun(bool overlay, bool animated) {
         PostMessageW(top, WM_MOUSEMOVE, 0, MAKELPARAM(bx, by));
         PostMessageW(top, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(bx, by));
         PostMessageW(top, WM_LBUTTONUP, 0, MAKELPARAM(bx, by));
+        const auto  sent = std::chrono::steady_clock::now();
+        const auto  age  = [&] { return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - sent).count()); };
         window->pumpFor(300ms);
+        std::string trace = "CLICK at 300 ms: " + view.evaluate("String(window.clicks)", 5s).value_or("none") + " read at " + age();
+        std::string seenClicks;
+        while (std::chrono::steady_clock::now() - sent < 15s) {
+            seenClicks = view.evaluate("String(window.clicks)", 5s).value_or("none");
+            if (seenClicks == "1")
+                break;
+            window->pumpFor(20ms);
+        }
+        trace += ", then " + seenClicks + " at " + age() + " ms, events " + view.evaluate("window.seen.join(' ')", 5s).value_or("none");
+        std::cout << trace << std::endl;
     } else {
         click(*window, bx - window->panelRect().left, by);
     }
