@@ -376,8 +376,9 @@ class SandboxProbe {
             close(std::exchange(channel, -1));
         if (!child)
             return;
-        if (kill_)
-            kill(-child, SIGKILL);
+        // posix_spawn may return before the child has its group, as under QEMU: the child is then alone, and is killed itself (#498).
+        if (kill_ && kill(-child, SIGKILL) != 0)
+            kill(child, SIGKILL);
         int status;
         while (waitpid(child, &status, 0) < 0 && errno == EINTR) { }
         child = 0;

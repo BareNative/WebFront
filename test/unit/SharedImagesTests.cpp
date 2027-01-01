@@ -60,11 +60,11 @@ const Scenario sharedImagesSlots{"Shared images: a reader of the memory finds ea
                                      requireEqual(images->capacity(), std::size_t{8192});  // whole pages
                                      requireEqual(images->directory(), std::filesystem::path{"/some/extensions"});
                                      const auto  bytes  = layout::headerBytes + images->capacity() * layout::slots;
-                                     auto* const mapped = static_cast<const std::uint8_t*>(
-                                         mmap(nullptr, bytes, PROT_READ, MAP_SHARED, images->descriptor(), 0));
-                                     require(mapped != MAP_FAILED);
-                                     const auto& header = *reinterpret_cast<const layout::Header*>(mapped);
-                                     const auto  slotOf = [&](std::uint32_t sequence) {
+                                     void* const memory = mmap(nullptr, bytes, PROT_READ, MAP_SHARED, images->descriptor(), 0);
+                                     require(memory != MAP_FAILED);
+                                     const auto* const mapped = static_cast<const std::uint8_t*>(memory);
+                                     const auto&       header = *static_cast<const layout::Header*>(memory);  // aligned on a page
+                                     const auto        slotOf = [&](std::uint32_t sequence) {
                                          return mapped + layout::headerBytes + (sequence % layout::slots) * images->capacity();
                                      };
 
@@ -97,7 +97,7 @@ const Scenario sharedImagesSlots{"Shared images: a reader of the memory finds ea
                                          require(mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, images->descriptor(), 0) == MAP_FAILED);
                                          require(write(images->descriptor(), "x", 1) < 0);
                                      });
-                                     munmap(const_cast<std::uint8_t*>(mapped), bytes);
+                                     munmap(memory, bytes);
                                  }};
 #endif
 
