@@ -11,9 +11,13 @@ raise them only after measuring peak process-family RSS on the actual machine. N
 CTest processors. On Linux this runner owns one dedicated Xvfb display for the entire invocation. Direct `ctest` commands
 still get a private display per browser process. Neither mode opens windows on the user's Linux desktop.
 
-On macOS, a repeated suite reads the journal of the system after each pass and keeps the hangs of the graphics in
-`build/diagnostics/gpu-anomalies.txt`, with the number of the pass and their dates (#1295). It takes 3 to 4 seconds per pass
-on a hosted machine. A single pass reads nothing, and a journal that cannot be read does not change the result.
+On a virtual Mac, a repeated suite counts the video clients of the kernel before each pass, and does not begin the pass that would
+reach about 1000 of them. macOS 26 keeps one `AppleVideoToolboxParavirtualizationUserClient` for each process that asked
+VideoToolbox anything, even which formats it decodes, and does not free it when the process ends. WebKit's graphics processes ask. Near
+1024 clients, each further process waits 15 seconds for the answer: WebKit then ends its graphics processes one after the other and the
+browser tests fail together (#1295). A small program without WebFront shows the same wait, while Metal goes on working. Three series of
+complete passes stopped at the thirteenth on their machine. Only another machine starts from zero. The class was absent from the one
+physical Mac looked at.
 
 ## One process per wf command
 
@@ -346,6 +350,7 @@ process timeout or check that a disarm remains blocked are separate from these r
 The suite runner is the one way to repeat: manual dispatch with `repeat_desktop_tests=true` runs `desktop_passes`
 complete desktop graphs (three by default), resetting the fixtures on each pass and stopping at the first failure.
 `-f desktop_passes=20` qualifies a reliability fix; more than three passes raise the job budget from 90 to 300 minutes.
+More than ten passes are divided between two macOS machines (jobs `all` and `again`), for the reason given under the first command of this page.
 A single case is repeated locally with `ctest -R <name> --repeat until-fail:<n>` when it owns no fixture state.
 
 ## Recording a run
