@@ -33,8 +33,8 @@ namespace webfront::frontend {
  * server keeps running after it returns, until stop() or destruction, as with the system browser. start() prints the
  * address and returns. As the second frontend of NativeOrBrowserFrontendFor, it serves where no window can open.
  *
- * It changes nothing to who may connect: WebFrontConfig listens on the loopback only by default, and the address printed for
- * a wildcard bind is the loopback one, the only origin the bridge admits then (docs/CONTENT_POLICY.md).
+ * It changes nothing to who may connect: WebFrontConfig listens on the loopback only by default. An application that other
+ * machines reach declares it, and its public origins are then the addresses printed (docs/NETWORK_EXPOSURE.md).
  */
 struct HeadlessFrontend {
     static constexpr Action action{Action::keepServerRunning};
