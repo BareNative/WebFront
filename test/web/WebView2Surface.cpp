@@ -1494,6 +1494,7 @@ struct HudRun {
     std::uint32_t             duringBlock{0};
     std::string               stopped;      ///< When no image was finished during the block: how long it was, and when the next one came.
     std::string               clicks;
+    std::string               clickFate;    ///< When the click was not counted in time: whether it came later, and what the page received.
     std::uint32_t             scene{0};     ///< What the desktop shows at a point of the sky of the scene, whose colour never changes.
     std::uint32_t             expected{0};  ///< What the scene has there.
     std::string               coveredBy;    ///< Whose pixel `scene` is when it is not of this window.
@@ -1539,7 +1540,9 @@ HudRun hudRun(bool overlay, bool animated) {
     std::string hud = "<!doctype html><html style='background:transparent'><body style='margin:0;background:transparent'>"
                       "<button id='go' style='position:absolute;left:10px;top:10px;width:80px;height:40px'>go</button>"
                       "<div id='tick' style='position:absolute;right:60px;top:10px;color:#fff;font:20px monospace'>0</div>"
-                      "<script>window.clicks=0;window.ticks=0;document.getElementById('go').onclick=()=>{window.clicks++};";
+                      "<script>window.clicks=0;window.ticks=0;document.getElementById('go').onclick=()=>{window.clicks++};window.received=[];"
+                      "for(const name of ['mousemove','mousedown','mouseup','click','mouseleave'])document.documentElement.addEventListener(name,"
+                      "event=>window.received.push(name+' at '+Math.round(event.clientX)+','+Math.round(event.clientY)),true);";
     if (animated)
         hud += "(function t(){window.ticks++;document.getElementById('tick').textContent=window.ticks;"
                "document.getElementById('tick').style.transform='translateX('+(window.ticks%50)+'px)';requestAnimationFrame(t)})();";
@@ -1569,6 +1572,17 @@ HudRun hudRun(bool overlay, bool animated) {
         click(*window, bx - window->panelRect().left, by);
     }
     result.clicks = view.evaluate("String(window.clicks)", 5s).value_or("none");
+    if (overlay && result.clicks != "1") {
+        // The run fails already. A click that is counted now was late; one that never is was lost on its way, or went elsewhere (#1295).
+        const auto  asked = std::chrono::steady_clock::now();
+        std::string later;
+        const bool  came   = pumpUntil(*window, [&] { return (later = view.evaluate("String(window.clicks)", 5s).value_or("none")) == "1"; }, 10s);
+        const auto  waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - asked);
+        const auto  above  = coveredBy(top, bx, by);
+        result.clickFate   = (came ? "; it was counted " : "; still " + later + " ") + std::to_string(waited.count()) + " ms later, the page received ["
+                             + view.evaluate("window.received.join('; ')", 5s).value_or("no answer") + "]"
+                             + (above.empty() ? "" : ", the desktop shows over the control " + above);
+    }
     // The engine presents with the page mounted: four images accepted by the swapchain from here on, and four finished. A CPU that draws the
     // scene in place of a GPU takes up to 4.2 s for one beside other tests (#1295), so their rate is told and not judged. It still presented two
     // images at least in each of 96 blocks of 4 s (#1115): the script blocks for that long, or for as long as four images if they are slower still.
@@ -1795,7 +1809,7 @@ int overlayHud(bool animated) {
                   << side.clicks;
     }
     std::cout << '\n';
-    require(over.clicks == "1", "the control of the HUD was not usable over the scene: " + over.clicks);
+    require(over.clicks == "1", "the control of the HUD was not usable over the scene: " + over.clicks + over.clickFate);
     require(over.duringBlock > 0, "the engine stopped presenting while the page's script blocked: " + over.stopped);
     require(over.coveredBy.empty(), "the pixel of the scene cannot be read, the desktop shows there " + over.coveredBy);
     require(win32::detail::sameColour(over.scene, over.expected, 24),  // the tolerance of qualifyOverlay()
