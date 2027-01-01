@@ -12,6 +12,8 @@
 #include "ContentPolicy.hpp"
 #include "ReadBinding.hpp"
 
+#include <functional>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -19,12 +21,40 @@
 
 namespace webfront {
 
-/// Who may connect to an application reached from another machine. WebFront verifies no identity: both answers are the
-/// integrator's word.
+/// Who may connect to an application reached from another machine. WebFront verifies no identity: `byDeployment` and `anyone`
+/// are the integrator's word, `pairing` admits whoever read an address of the application.
 enum class ClientAdmission {
     undeclared,    ///< Refused at construction: there is no default.
     byDeployment,  ///< A reverse proxy or a VPN authenticates every client, and the listener is reached no other way.
-    anyone         ///< Every machine that reaches the listener may call the registered functions.
+    anyone,        ///< Every machine that reaches the listener may call the registered functions.
+    pairing        ///< Nothing is served to a browser that NetworkExposure::pairing did not admit.
+};
+
+/// Admits the clients of an exposed application, request by request. webfront::Pairing (components/pairing/Pairing.hpp) is the
+/// one WebFront has; the core holds none. Thread-safe.
+class ClientGate {
+public:
+    struct Host {
+        std::string                             port;     ///< The port listened on.
+        std::vector<std::string>                publicOrigins;
+        std::function<void(const std::string&)> revoked;  ///< Closes the pages of a client that is no longer admitted.
+    };
+
+    ClientGate()                             = default;
+    ClientGate(const ClientGate&)            = delete;
+    ClientGate& operator=(const ClientGate&) = delete;
+    virtual ~ClientGate()                    = default;
+
+    /// Called once, by the constructor of the application; throws when the gate has one already.
+    virtual void attach(Host application) = 0;
+    /// The application is being destroyed: no call to Host::revoked is running nor starts any more.
+    virtual void detach() noexcept = 0;
+    /// See http::ServerAccess::gate.
+    [[nodiscard]] virtual http::GateAnswer answer(const http::Request& request, bool ownOrigin) = 0;
+    /// Whether the client named by an earlier answer is still admitted. Must not call back.
+    [[nodiscard]] virtual bool admits(const std::string& client) const = 0;
+    /// What a frontend opens in place of `page` for its browser to be admitted, relative to the application's address.
+    [[nodiscard]] virtual std::string entrance(std::string_view page) = 0;
 };
 
 /**
@@ -40,6 +70,8 @@ struct NetworkExposure {
     /// How the traffic is protected, in the words of WebFrontConfig::remoteFileTransport. May stay `refused` with the integrated
     /// TLS, which answers by itself. It opens no file: remoteFileTransport still decides that.
     RemoteFileTransport transport = RemoteFileTransport::refused;
+    /// Required by ClientAdmission::pairing, and by it alone: a std::make_shared<webfront::Pairing>() that the application keeps.
+    std::shared_ptr<ClientGate> pairing{};
 };
 
 namespace detail {
@@ -50,7 +82,11 @@ inline std::vector<std::string> checkedPublicOrigins(const NetworkExposure& expo
     if (exposure.publicOrigins.empty())
         throw std::invalid_argument("WebFront: exposure.publicOrigins is empty: list the origins the browsers use, such as \"https://panel.example\"");
     if (exposure.clients == ClientAdmission::undeclared)
-        throw std::invalid_argument("WebFront: exposure.clients is undeclared: choose ClientAdmission::byDeployment or ClientAdmission::anyone");
+        throw std::invalid_argument("WebFront: exposure.clients is undeclared: choose ClientAdmission::pairing, byDeployment or anyone");
+    if (exposure.clients == ClientAdmission::pairing && !exposure.pairing)
+        throw std::invalid_argument("WebFront: exposure.pairing is empty: ClientAdmission::pairing needs a std::make_shared<webfront::Pairing>()");
+    if (exposure.clients != ClientAdmission::pairing && exposure.pairing)
+        throw std::invalid_argument("WebFront: exposure.pairing is set, but exposure.clients is not ClientAdmission::pairing");
     if (exposure.transport == RemoteFileTransport::loopbackAttested)
         throw std::invalid_argument("WebFront: exposure.transport cannot be loopbackAttested: the application is reached from other machines");
     if (exposure.transport == RemoteFileTransport::refused && !secure)

@@ -30,7 +30,8 @@ app.spaces("/s/", [&](std::string_view id) -> std::optional<webfront::http::Rout
 ```
 
 This server answers every machine of the network. The `Origin` check stops the pages of other sites, not a program that writes
-the header itself: WebFront authenticates no client ([network exposure](NETWORK_EXPOSURE.md)), so put such a server behind a proxy or a VPN that does, and give each
+the header itself: WebFront authenticates no client ([network exposure](NETWORK_EXPOSURE.md)), so put such a server behind a proxy or a VPN that does,
+or [pair its browsers](NETWORK_EXPOSURE.md#pairing-the-browsers), and give each
 sensitive function its own [requirement](CONTENT_POLICY.md#callback-requirements).
 
 ## Where a page belongs
