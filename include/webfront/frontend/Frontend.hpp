@@ -464,7 +464,10 @@ struct NativeOrBrowserFrontendFor {
         }
         s.native = !s.reason.has_value();
         if (s.reason) {
-            std::cerr << "WebFront: opening the system browser instead of a native window: " << *s.reason << '\n';
+            std::string_view notice = "opening the system browser instead of a native window";
+            if constexpr (requires { std::string_view(Browser::fallbackNotice); })
+                notice = Browser::fallbackNotice;
+            std::cerr << "WebFront: " << notice << ": " << *s.reason << '\n';
             Browser::initialize();
         }
     }
