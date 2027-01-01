@@ -20,8 +20,11 @@
 int main(int argc, char** argv) {
     try {
         WEBFRONT_TEST_FRONTEND::initialize();  // CEF: a child process runs and ends here
-        const bool    raw      = argc == 2 && std::string_view(argv[1]) == "--raw";
-        const bool    expected = !raw && imagestream::encodesJpeg;
+        const bool raw = argc == 2 && std::string_view(argv[1]) == "--raw";
+        if (!raw && !imagestream::encodesJpeg) {
+            std::cout << "skipped: built without a JPEG library\n";
+            return 77;  // SKIP_RETURN_CODE: the case must not pass on pixels
+        }
         constexpr int wanted   = 5;
         int           frames   = 0;
         bool          failed   = false;
@@ -35,7 +38,7 @@ int main(int argc, char** argv) {
             imagestream::serve(app, source, raw, [&](std::uint32_t sequence, bool jpeg, std::uint32_t colour) {
                 // The red corner, within what JPEG changes; images arrive in order, never twice.
                 const bool red = (colour >> 16) > 200 && ((colour >> 8) & 0xff) < 60 && (colour & 0xff) < 60;
-                if (!red || jpeg != expected || sequence <= previous) {
+                if (!red || jpeg == raw || sequence <= previous) {
                     std::cerr << "unexpected image " << sequence << ", jpeg " << jpeg << ", colour " << std::hex << colour << std::dec << '\n';
                     failed = true;
                 }
@@ -45,7 +48,7 @@ int main(int argc, char** argv) {
             });
             app.show();
         }
-        std::cout << frames << (expected ? " JPEG images" : " raw images") << " drawn\n";
+        std::cout << frames << (raw ? " raw images" : " JPEG images") << " drawn\n";
         return !failed && frames >= wanted ? 0 : 1;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
