@@ -10,10 +10,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        series: [2, 3, 4, 6]
+        core: [none, written]
+        copy: [1, 2]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - run: SERIES=${{ matrix.series }} bash diag/host.sh ghcr.io/barenative/webfront/linux-ci:476c260a6da35cd3
+      - run: CORE=${{ matrix.core }} bash diag/host.sh ghcr.io/barenative/webfront/linux-ci:476c260a6da35cd3
