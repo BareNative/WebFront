@@ -1,10 +1,10 @@
 # WebFront architecture decision records
 
 This directory describes WebFront’s architectural choices and the constraints to preserve
-when making changes or generating code. It contains **34 ADRs**, with unique numbers.
+when making changes or generating code. It contains **35 ADRs**, with unique numbers.
 The accepted baseline corresponds to commit `b031ab5` dated **2026-10-19**;
 the developer environment proposals are dated **2026-10-20**, the direct frontend access proposal **2026-10-24**,
-the DOM access proposal **2026-10-26**, the developer automation proposal **2026-10-28**, accepted **2026-10-29**, the system services proposal **2026-10-31**, the developer environment publication proposal **2026-11-02**, and the native rendering surface proposal **2026-12-14**, the code execution proposal **2026-12-15**, accepted **2026-12-16**, and the scene window proposal **2026-12-24**. Each ADR is versioned
+the DOM access proposal **2026-10-26**, the developer automation proposal **2026-10-28**, accepted **2026-10-29**, the system services proposal **2026-10-31**, the developer environment publication proposal **2026-11-02**, and the native rendering surface proposal **2026-12-14**, the code execution proposal **2026-12-15**, accepted **2026-12-16**, the scene window proposal **2026-12-24**, and the network exposure proposal **2027-01-01**. Each ADR is versioned
 according to the decision’s creation and its significant changes in the Git history.
 The ADRs themselves are written in French.
 
@@ -77,6 +77,7 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | [ADR-032](ADR-032-execution-de-code-par-l-agent.md) | Letting an agent run a script that calls the application's MCP tools, in a Worker inside a sandboxed iframe of a web view, with no other JavaScript engine; its memory is not bounded | Accepted | 2026-12-15 | 1.6 — 2026-12-16 |
 | [ADR-033](ADR-033-distribution-par-plateforme.md) | Distributing WebFront per platform without making compiled code mandatory: the host code of a platform as its optional adapter, kept in this repository outside `include/`; an AAR for Android, a Swift Package for iOS, a Yocto layer and an ESP-IDF component, none of them a prebuilt native library | Proposed | 2026-12-18 | 1.4 — 2026-12-24 |
 | [ADR-034](ADR-034-facade-de-la-fenetre-de-scene.md) | Opening the window of a native scene and presenting its final image with no code of the system: a façade over the desktop adapters of ADR-031 that opens, proves and attaches in one call with explicit fallbacks, and Vulkan and Metal presenters that borrow the engine's own device | Proposed | 2026-12-24 | 1.0 — 2026-12-24 |
+| [ADR-035](ADR-035-exposition-au-reseau.md) | Reaching an application from another machine by an explicit declaration: public origins, how clients are admitted (pairing, deployment or anyone) and how the transport is protected; a listener beyond the loopback refused without it, `Host` checked, the announced address declared and never guessed. Nothing is implemented; four choices are left to the maintainer | Proposed | 2027-01-01 | 1.0 — 2027-01-01 |
 
 Numbering follows the reading topics; milestones and individual file histories provide
 the chronology, which does not follow the numerical order.
@@ -101,6 +102,7 @@ the chronology, which does not follow the numerical order.
 | Components, the terminal or installed tools | 004, 006, 008, 010 |
 | A direct transport, a mobile frontend or a microcontroller target | 003, 004, 006, 007, 008, 017, 022, 033 |
 | Packages for a platform: an AAR, a Swift Package, a Yocto layer or an ESP-IDF component | 010, 022, 028, 033 |
+| A listener beyond the loopback, remote browsers, pairing or a reverse proxy | 007, 008, 020, 024, 035 |
 | DOM access from C++, generated interfaces, React or other UI library integration | 003, 004, 006, 008, 010, 016, 018 |
 | Diagnostics and log transport | 006, 011 |
 | Downloaded development environment, npm libraries and generated application assets | 008, 009, 010, 013, 014, 015, 016 |
@@ -128,7 +130,7 @@ Do not replace historical dates with the date of an editorial change to the docu
 Keep previous rows and update the current version in the index.
 
 - Use one `ADR-NNN-description.md` file per decision and one row in this index. The next number
-  is **ADR-035**. Retain historical numbers and files.
+  is **ADR-036**. Retain historical numbers and files.
 - For a new decision that has not been integrated, use **Proposée** (Proposed), its actual
   proposal date and validation criteria; do not assign an artificial historical commit date.
 - After integration, record the date and supporting commits, the accepted negative
