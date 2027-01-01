@@ -395,7 +395,8 @@ webFront.onConnectionChange(connection => {}); // "connecting", "connected", "re
 - Waits double from `delay` up to `maxDelay`, each drawn between half of it and all of it. After `attempts` failures in a
   row `connection` is `"closed"` for good. `webFront.reconnect = null` stops trying.
 - Only a connection that was linked is opened again: `ready` stays the promise of the first one and rejects as before when
-  that one fails. `bound` is renewed for each connection.
+  that one fails, which [Windows causes on rare occasions](WEBVIEW2.md#a-first-connection-that-windows-refuses). `bound` is
+  renewed for each connection.
 - The calls and streams pending at the loss reject with `webfront.disconnected`, as do those made while disconnected.
   Nothing is replayed: a call is not idempotent by default.
 - For C++ a reconnection is a new `UI`: `onUIStarted` runs again, and what belonged to the former one (functions it
