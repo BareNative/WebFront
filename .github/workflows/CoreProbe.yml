@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        series: [1, 2, 4, 8]
+        series: [2, 3, 4, 6]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
