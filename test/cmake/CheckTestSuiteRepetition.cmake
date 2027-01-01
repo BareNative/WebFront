@@ -162,7 +162,9 @@ if(NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
     file(WRITE "${WORK}/clients" "1\n")
     run_bounded(COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${WORK}/build -DREPEAT=4 -DKERNEL_COUNT=${WORK}/growing
         -P "${ROOT}/test/cmake/RunTestSuite.cmake")
-    if(result EQUAL 0 OR NOT output MATCHES "before pass 2: 401 video clients in the kernel, 400 more" OR NOT error MATCHES "Pass 3 is not run"
+    # On Linux the suite runs under xvfb-run, some versions of which send the errors of its command to the standard output.
+    if(result EQUAL 0 OR NOT output MATCHES "before pass 2: 401 video clients in the kernel, 400 more"
+        OR NOT "${output}${error}" MATCHES "Pass 3 is not run"
         OR NOT EXISTS "${WORK}/build/test-results-2.xml" OR EXISTS "${WORK}/build/test-results-3.xml")
         message(FATAL_ERROR "The pass that would meet the limit of the video clients must not run: ${output}${error}")
     endif()
