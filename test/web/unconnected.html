@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Window whose page never connects</title>
+<script>
+    // The page itself loads from WebFront, but its bridge can never connect.
+    const NativeWebSocket = window.WebSocket;
+    window.WebSocket = class extends NativeWebSocket {
+        constructor() { super("ws://127.0.0.1:0/"); }
+    };
+</script>
+<script src="WebFront.js"></script>
+<script src="unconnected.js"></script>

@@ -1445,6 +1445,15 @@ bool pressGlobalShortcut() {
 #endif
 }
 
+// Gives `told` why the first connection of a page failed, which that page (unconnected.js) says with a request, having no bridge.
+template <typename Application, typename Told>
+[[nodiscard]] auto reportUnconnected(Application& app, Told told) {
+    return app.addRoute("/lifecycle/unconnected/", [told = std::move(told)](const webfront::http::RouteRequest& request) {
+        told("not connected: " + std::string(request.path.substr(request.path.rfind('/') + 1)));
+        return webfront::http::textReply(webfront::http::Response::ok, "told", "text/plain; charset=utf-8");
+    });
+}
+
 // Shows `page` with the window service and returns what the page reports before the host closes the window.
 std::string windowReport(webfront::WebFrontConfig config, std::string_view page, const std::function<void(WindowApp&)>& extend = {}) {
     WindowApp                             app(std::move(config));
@@ -1459,14 +1468,16 @@ std::string windowReport(webfront::WebFrontConfig config, std::string_view page,
         auto initial = LifecycleStage::startingInstrumented;
         lifecycleStage.compare_exchange_strong(initial, LifecycleStage::bridgeConnected);
     });
-    app.cppFunction("windowReport", [&](std::string text) {
+    const auto keep = [&](std::string text) {
         lifecycleStage = LifecycleStage::pageCompleted;
         {
             std::scoped_lock lock{mutex};
             report = std::move(text);
         }
         reported = true;
-    });
+    };
+    app.cppFunction("windowReport", keep);
+    const auto unconnected = reportUnconnected(app, keep);
     app.cppFunction("contextAnswered", [] { return contextMenuAnswered.load(); });
     app.cppFunction("pressGlobalShortcut", [] { return pressGlobalShortcut(); });
     lifecycleStage         = LifecycleStage::startingInstrumented;
@@ -1491,6 +1502,15 @@ std::string windowReport(webfront::WebFrontConfig config, std::string_view page,
     app.show(page);
     std::scoped_lock lock{mutex};
     return report;
+}
+
+// A page whose first connection fails ends its case at once, with the reason.
+int checkUnconnected() {
+    const auto report = windowReport({.documentRoot = std::filesystem::current_path()}, "unconnected.html");
+    std::cout << "unconnected: " << report << std::endl;
+    if (report != "not connected: WebFront connection failed")
+        throw std::runtime_error("The page did not say that it has no connection: " + report);
+    return 0;
 }
 
 // A variable that only the Linux cases set (MSVC refuses getenv, and none of them runs there).
@@ -1768,10 +1788,14 @@ int checkAccessibilityTree() {
         throw std::runtime_error("accessibility-tree reads UI Automation, which only the WebView2 case uses");
     } else {
         App                      app(webfront::WebFrontConfig{.documentRoot = std::filesystem::current_path()});
-        std::atomic<bool>        ready = false, done = false;
+        std::atomic<bool>        ready = false, done = false, connected = true;
         std::vector<std::string> tree, missing;
         app.cppFunction("windowReport", [&](std::string) { ready = true; });
-        lifecycleStage = LifecycleStage::startingInstrumented;
+        const auto unconnected = reportUnconnected(app, [&](const std::string& why) {
+            std::cerr << "accessibility-tree: " << why << std::endl;
+            connected = false;
+        });
+        lifecycleStage         = LifecycleStage::startingInstrumented;
         // Each line read must be in the tree: the engine builds it on the first request of a client, so it is read again
         // until it is complete or ten seconds have passed.
         const std::vector<std::string> expected = {"document Accessibility probe",
@@ -1786,9 +1810,9 @@ int checkAccessibilityTree() {
                                                    "status bar  [polite]",
                                                    "text Generation 3"};
         std::thread                    reader([&] {
-            while (!ready && !done)
+            while (!ready && !done && connected)
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            for (auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10); !done;) {
+            for (auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10); !done && connected;) {
                 tree = webfront::testing::uia::tree(webfront::testing::uia::processWindow());
                 missing.clear();
                 for (const auto& line : expected)
@@ -1838,6 +1862,7 @@ int run(std::string_view mode) {
     cases.emplace("no-bridge", +[] { return show("no-bridge.html"); });
     cases.emplace("early-close", +[] { return show("no-bridge.html?early-close"); });
     cases.emplace("rejected-ready", +[] { return show("rejected-ready.html"); });
+    cases.emplace("unconnected", checkUnconnected);
     cases.emplace("path-encoding", +[] { return show("encoded path %23.html?x=1#example"); });
     cases.emplace("navigation-failure", expectNavigationFailure);
     cases.emplace("ui-executor", checkUIExecutor);
