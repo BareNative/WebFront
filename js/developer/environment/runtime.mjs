@@ -54,7 +54,12 @@ async function readPackages(bridge, lock, signal) {
     return packages;
 }
 
-const buildInWorker = reusedCompiler();
+// One compiler for each bridge: a page has one, and what a build leaves belongs to the page it served.
+const compilers = new WeakMap();
+function buildInWorker(bridge, message, signal) {
+    if (!compilers.has(bridge)) compilers.set(bridge, reusedCompiler(bridge));
+    return compilers.get(bridge)(message, signal);
+}
 
 const licenseFile = /(^|\/)(licen[cs]e|copying|notice)(\.|$)/i;
 

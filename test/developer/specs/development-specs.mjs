@@ -147,15 +147,15 @@ describe('wf dev', () => {
 
     it('builds that follow each other share one compiler Worker, also after a build with diagnostics', async () => {
         const {workers, create} = compilerWorkers();
-        const compile = reusedCompiler(create);
+        const compile = reusedCompiler({}, create);
         await withTimers([idleCompiler], async clock => {
-            const first = compile({}, {type: 'build', entry: 'one'});
+            const first = compile({type: 'build', entry: 'one'});
             workers[0].answer(built);
             expect((await first).size).toBe(1);
-            const second = compile({}, {type: 'tests', specs: []});
+            const second = compile({type: 'tests', specs: []});
             workers[0].answer({type: 'error', error: 'syntax', diagnostics: [{text: 'bad'}]});
             await rejects(second, error => error.diagnostics[0].text === 'bad');
-            const third = compile({}, {type: 'script', entry: 'three'});
+            const third = compile({type: 'script', entry: 'three'});
             workers[0].answer(built);
             await third;
             expect(workers.length).toBe(1);
@@ -169,32 +169,32 @@ describe('wf dev', () => {
 
     it('a compiler Worker that did not answer, or failed without diagnostics, never serves again', async () => {
         const {workers, create} = compilerWorkers();
-        const compile = reusedCompiler(create);
+        const compile = reusedCompiler({}, create);
         const controller = new AbortController();
-        const interrupted = compile({}, {type: 'build'}, controller.signal);
+        const interrupted = compile({type: 'build'}, controller.signal);
         controller.abort(new Error('Interrupted here'));
         await rejects(interrupted, /Interrupted here/);
-        const crashed = compile({}, {type: 'build'});
+        const crashed = compile({type: 'build'});
         workers[1].onerror({message: 'out of memory'});
         await rejects(crashed, /out of memory/);
-        const broken = compile({}, {type: 'build'});
+        const broken = compile({type: 'build'});
         workers[2].answer({type: 'error', error: 'The service was stopped'});
         await rejects(broken, /service was stopped/);
         await withTimers([120000], async clock => {
-            const late = compile({}, {type: 'build'});
+            const late = compile({type: 'build'});
             clock.fire(120000);
             await rejects(late, /timed out/);
         });
         expect(workers.map(worker => worker.terminated)).toEqual([1, 1, 1, 1]);
-        await rejects(compile({}, {type: 'build'}, controller.signal), /Interrupted here/);
+        await rejects(compile({type: 'build'}, controller.signal), /Interrupted here/);
         expect(workers.length).toBe(4);
     });
 
     it('two builds at the same time have a compiler Worker each, and one of them is kept', async () => {
         const {workers, create} = compilerWorkers();
-        const compile = reusedCompiler(create);
+        const compile = reusedCompiler({}, create);
         await withTimers([idleCompiler], async clock => {
-            const both = [compile({}, {type: 'build'}), compile({}, {type: 'build'})];
+            const both = [compile({type: 'build'}), compile({type: 'build'})];
             workers[0].answer(built);
             workers[1].answer(built);
             await Promise.all(both);

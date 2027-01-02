@@ -45,7 +45,7 @@ export const idleCompiler = 30000;
  * the Worker, and another one at the same time takes its own. Only a Worker that answered, with files or with the diagnostics
  * of a failed build, serves again: an interruption, a deadline or any other error ends it.
  */
-export function reusedCompiler(createWorker = compilerWorker) {
+export function reusedCompiler(bridge, createWorker = compilerWorker) {
     let idle, idleTimer;
     const take = () => {
         clearTimeout(idleTimer);
@@ -66,11 +66,11 @@ export function reusedCompiler(createWorker = compilerWorker) {
             worker.terminate();
         }, idleCompiler);
     };
-    const answerRead = async (bridge, {id, path}) => {
+    const answerRead = async ({id, path}) => {
         try { return {type: 'read-result', id, bytes: await readProject(bridge, path)}; }
         catch (error) { return {type: 'read-result', id, error: error.message}; }
     };
-    return (bridge, message, signal) => new Promise((resolve, reject) => {
+    return (message, signal) => new Promise((resolve, reject) => {
         if (signal?.aborted) return reject(signal.reason ?? new Error('Interrupted'));
         const worker = take();
         let settled = false;
@@ -89,7 +89,7 @@ export function reusedCompiler(createWorker = compilerWorker) {
         worker.onerror = event => finish(new Error(event.message || 'Compiler worker failed'));
         worker.onmessage = async ({data}) => {
             if (data.type === 'read') {
-                const answer = await answerRead(bridge, data);
+                const answer = await answerRead(data);
                 if (!settled) worker.postMessage(answer);
             } else if (data.type === 'result') finish(null, data.files, true);
             else if (data.type === 'error') {
