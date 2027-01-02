@@ -38,6 +38,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -68,6 +69,57 @@ bool pumpUntil(win32::Window& window, Done&& done, std::chrono::milliseconds wit
     }
     return true;
 }
+
+/// Suspends or resumes every thread of `process`, with a function of ntdll that Windows has no public name for.
+bool changeProcess(const char* function, HANDLE process) {
+    using Function     = LONG(NTAPI*)(HANDLE);
+    const auto library = GetModuleHandleW(L"ntdll.dll");
+    const auto address = library ? GetProcAddress(library, function) : nullptr;
+    return process && address && reinterpret_cast<Function>(reinterpret_cast<void*>(address))(process) >= 0;
+}
+
+/// Holds the processes that the browser of this test started, the one of the page among them, for `time`: what a busy machine does to them.
+class PausedPage {
+    std::vector<HANDLE> held;
+    std::jthread        waker;
+
+public:
+    explicit PausedPage(std::chrono::milliseconds time) {
+        DWORD browser = 0;
+        for (const auto& one : webfront::testdriver::browserProcesses())
+            if (one.parent == GetCurrentProcessId())
+                browser = one.id;
+        const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snapshot != INVALID_HANDLE_VALUE) {
+            PROCESSENTRY32W entry{};
+            entry.dwSize = sizeof(entry);
+            for (BOOL more = browser ? Process32FirstW(snapshot, &entry) : FALSE; more; more = Process32NextW(snapshot, &entry))
+                if (entry.th32ParentProcessID == browser)
+                    if (const HANDLE process = OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, entry.th32ProcessID)) {
+                        if (changeProcess("NtSuspendProcess", process))
+                            held.push_back(process);
+                        else
+                            CloseHandle(process);
+                    }
+            CloseHandle(snapshot);
+        }
+        waker = std::jthread([this, time] {
+            std::this_thread::sleep_for(time);
+            for (const HANDLE process : held)
+                changeProcess("NtResumeProcess", process);
+        });
+    }
+    ~PausedPage() {
+        waker.join();
+        for (const HANDLE process : held)
+            CloseHandle(process);
+    }
+    PausedPage(const PausedPage&)                   = delete;
+    PausedPage&        operator=(const PausedPage&) = delete;
+    [[nodiscard]] bool any() const noexcept {
+        return !held.empty();
+    }
+};
 
 /// Waits for the page of `view`, longer than the view gives the runtime to make its controller: on a machine that has not started WebView2
 /// yet, its processes alone take up to eight seconds, and the view says itself when they never come (#1115).
@@ -265,10 +317,7 @@ int frozenBrowser() {
         Frozen(const Frozen&)            = delete;
         Frozen& operator=(const Frozen&) = delete;
         bool    suspend() const {
-            using Function     = LONG(NTAPI*)(HANDLE);
-            const auto library = GetModuleHandleW(L"ntdll.dll");
-            const auto address = library ? GetProcAddress(library, "NtSuspendProcess") : nullptr;
-            return process && address && reinterpret_cast<Function>(reinterpret_cast<void*>(address))(process) >= 0;
+            return changeProcess("NtSuspendProcess", process);
         }
     };
     const auto directory = std::filesystem::temp_directory_path() / (L"webfront-stall-\u65e5-" + std::to_wstring(GetCurrentProcessId()));
@@ -1474,6 +1523,16 @@ int overlayInput() {
     post(WM_LBUTTONUP, 0, x, y);
     const auto clicks = counted(*window, view, "clicks");
     require(clicks == "1", "the click did not reach the control: " + clicks);
+    // Another one while the processes of the page get no processor time: it comes late, after the scripts sent behind it (#1295).
+    static_cast<void>(view.evaluate("window.clicks=0", 5s));
+    {
+        const PausedPage paused{400ms};
+        require(paused.any(), "no process of the page could be held");
+        post(WM_LBUTTONDOWN, MK_LBUTTON, x, y);
+        post(WM_LBUTTONUP, 0, x, y);
+        const auto late = counted(*window, view, "clicks");
+        require(late == "1", "the click sent to a held page did not reach the control: " + late);
+    }
     // A wheel turn over the page.
     POINT screen{static_cast<int>(400 * scale), static_cast<int>(300 * scale)};
     ClientToScreen(top, &screen);
