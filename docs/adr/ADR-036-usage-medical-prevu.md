@@ -97,8 +97,9 @@ serveur :
 | Construction | mode distribution (`WEBFRONT_DISTRIBUTION`), bac à sable de WebKit exigé |
 | Interface | embarquée dans l'exécutable, sans racine de documents |
 
-Sans port, aucun autre programme ni aucune autre machine ne peut joindre le pont : toute une famille de dangers sort du
-périmètre au lieu d'y être maîtrisée. Ce choix a un coût, mesuré ou constaté dans
+Sans port, le pont n'est joignable ni d'une autre machine, ni par une connexion d'un autre programme : ces dangers sortent du
+périmètre au lieu d'y être maîtrisés. Cela ne protège pas d'un programme qui a déjà les droits de l'utilisateur sur le
+processus : cette protection revient au système et au fabricant. Ce choix a un coût, mesuré ou constaté dans
 [le guide](../FRONTENDS.md#direct-view) :
 
 - le pont par le canal de la vue est plus lent que le WebSocket, sauf pour un petit appel isolé ;
