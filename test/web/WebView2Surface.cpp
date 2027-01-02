@@ -842,8 +842,8 @@ int present(nativerender::VulkanEngine::Shading shading = nativerender::VulkanEn
 /// The GPU times every frame, and a duplication of the desktop reads in them which frame it shows: every frame is seen,
 /// after its submission and in their order, also once the window moved in the middle. Each frame stays on the desktop until the capture
 /// read it: the capture gives the latest image only, and on a loaded machine without a GPU one read lasts longer than several
-/// frames (#1295). The window stays above those that the tests beside it open: a frame under one of them reaches the desktop only once
-/// that window is gone. A failure says what happened to its frame. Skipped where no window can be seen or the desktop cannot be duplicated.
+/// frames (#1295). CTest runs it alone, and the window stays above those of other programs: a frame under one of them reaches the desktop
+/// only once that window is gone. A failure says what happened to its frame. Skipped where no window can be seen or the desktop cannot be duplicated.
 int displayTimes() {
     needBackend();
     std::mutex                            mutex;
@@ -851,12 +851,14 @@ int displayTimes() {
     std::map<std::uint64_t, std::int64_t> returned;   // when the engine gave the thread back
     std::map<std::uint64_t, std::string>  unseenFor;  // what kept the marker of the frame from being seen while it was waited for
     std::map<std::uint64_t, unsigned>     restarts;   // of the capture, while the frame was waited for
+    std::map<std::uint64_t, std::int64_t> completed;  // when the engine told the GPU time
     std::map<std::uint64_t, double>       gpu;
     nativerender::VulkanEngine::Options   options;
     options.marker = true;
     options.timed  = [&](std::uint64_t sequence, double seconds) {
         const std::scoped_lock lock{mutex};
-        gpu[sequence] = seconds;
+        gpu[sequence]       = seconds;
+        completed[sequence] = nativerender::winstage::steadyNanoseconds();
     };
     auto engine = std::make_unique<nativerender::VulkanEngine>(std::move(options));
     if (const auto why = engine->probe(); !why.empty())
@@ -918,8 +920,13 @@ int displayTimes() {
     require(engine->failedFrames() == 0, "a frame failed: " + engine->lastFailure());
     const std::scoped_lock lock{mutex};
     require(gpu.size() == sent, "the GPU did not time every frame");
-    for (const auto& [sequence, seconds] : gpu)
-        require(seconds > 0 && seconds < 1, "the GPU time of frame " + std::to_string(sequence) + " is not one of a frame: " + std::to_string(seconds) + " s");
+    // The GPU works on a frame between its submission and its completion, however slow the machine is.
+    for (const auto& [sequence, seconds] : gpu) {
+        const auto elapsed = static_cast<double>(completed[sequence] - submitted[sequence]) * 1e-9;
+        require(seconds > 0 && seconds <= elapsed,
+                "the GPU time of frame " + std::to_string(sequence) + " is not one of a frame: " + std::to_string(seconds) + " s, and it completed "
+                    + std::to_string(elapsed) + " s after its submission");
+    }
     if (!unseen.empty())
         throw Skip{unseen + ": the display shows none of the frames"};
     if (const auto why = capture.report().unavailable; !why.empty())

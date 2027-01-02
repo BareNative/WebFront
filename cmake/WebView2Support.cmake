@@ -112,6 +112,11 @@ function(webfront_add_webview2_tests)
         if(TEST WebView2Surface-command)
             set_tests_properties(WebView2Surface-command PROPERTIES RUN_SERIAL TRUE)
         endif()
+        # Without a GPU the processors draw the frames that this mode times: a scene drawn beside them makes one last more than a second
+        # (#1295), and its window can cover this one.
+        if(TEST WebView2Surface-display-times)
+            set_tests_properties(WebView2Surface-display-times PROPERTIES RUN_SERIAL TRUE)
+        endif()
         # The window common to the three systems (ADR-034), over this adapter.
         add_executable(scene_window "${webtest_source_dir}/SceneWindow.cpp")
         target_link_libraries(scene_window PRIVATE WebFront_test_hardening WebFront WebFront_warnings WebFront_options)

@@ -242,7 +242,7 @@ window and the real WebView2, and the real Vulkan engine where a frame is needed
 | `replaced-session` | a second session replaces the first, which loses its surface at once |
 | `gpu-frame` | what the compute shader draws is what `boing::pixel()` computes, for the opaque ball and for the glass one under load |
 | `present-cpu` | as `present`, with the CPU ray tracing |
-| `display-times` | the GPU times every frame, and a duplication of the desktop sees each of 30 frames, which stays until it is seen, after its submission and in their order, also once the window moved on its monitor; the window stays above those of the tests that run beside it (skips without a visible window or where the desktop cannot be duplicated) |
+| `display-times` | the GPU times every frame, and a duplication of the desktop sees each of 30 frames, which stays until it is seen, after its submission and in their order, also once the window moved on its monitor; CTest runs it alone, and its window stays above those of other programs (skips without a visible window or where the desktop cannot be duplicated) |
 | `minimized-frame` | a frame that reaches the engine once the window is minimized is dropped, not failed, and the scene goes on when the window is back |
 | `measured-modes` | the measured window runs for a second in each of its four modes, with a scene of the size asked for, and names its files after the mode |
 | `present` | 12 frames of the example engine complete on the GPU and the swapchain accepts them; the engine's swapchain and the surface are destroyed before the window; everything is given back |
