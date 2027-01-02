@@ -397,6 +397,9 @@ returns ends with code 0, a thrown error with 1, `exit(code)` with that code, an
 
 ## Type checking (`wf check`)
 
+The builds of a page share one compiler Worker, which keeps esbuild-wasm compiled from one command to the next. It ends after 30
+seconds without a build, which frees its memory, and a build that is interrupted, times out or ends without diagnostics takes it along.
+
 Previews and providers are built by esbuild-wasm, which removes the types without checking them. `wf check
 [--timeout <seconds>]` runs the TypeScript compiler of the project's lock on the project, in the browser:
 

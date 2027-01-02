@@ -14,7 +14,7 @@ import {install, initProject} from './installer.mjs';
 import {restore, describeRegistry} from './restore.mjs';
 import {loadProject, syncNotice, resolveEntry, embedTarget, lockPath, packageRoot, noManifest, publishTogether, textBytes} from './project.mjs';
 import {parseRunOptions, scriptCommand, execTarget, scriptHost, runWorker, runResult, runDeadline, secondsLeft} from './scripts.mjs';
-import {build, dev, showPreview, previewPage} from './development.mjs';
+import {build, dev, showPreview, previewPage, reusedCompiler} from './development.mjs';
 import {parseTestOptions, specFiles, jasmineCore, axeCore, runnerFiles, runInFrame, reportResult, fitResult, stoppedRun, abortable, testDirectory} from './testing.mjs';
 import {generateProvider, applicationPage} from './embed.mjs';
 import {typescriptPackage, parseCheckOptions, checkHost} from './typecheck.mjs';
@@ -54,36 +54,11 @@ async function readPackages(bridge, lock, signal) {
     return packages;
 }
 
-// Serves the worker's project reads and settles the build with its result or error.
-async function onWorkerMessage(bridge, worker, finish, data) {
-    if (data.type === 'read') worker.postMessage(await answerRead(bridge, data));
-    else if (data.type === 'result') finish(null, data.files);
-    else if (data.type === 'error')
-        finish(Object.assign(new Error(data.error), Array.isArray(data.diagnostics) ? {diagnostics: data.diagnostics} : {}));
-}
-
+// One compiler for each bridge: a page has one, and what a build leaves belongs to the page it served.
+const compilers = new WeakMap();
 function buildInWorker(bridge, message, signal) {
-    return new Promise((resolve, reject) => {
-        const worker = new Worker(new URL('./compiler.mjs', import.meta.url), {type: 'module'});
-        const finish = (error, files) => {
-            worker.terminate();
-            clearTimeout(timeout);
-            signal?.removeEventListener('abort', abort);
-            error ? reject(error) : resolve(files);
-        };
-        const abort = () => finish(signal.reason ?? new Error('Interrupted'));
-        const timeout = setTimeout(() => finish(new Error('Browser build timed out')), 120000);
-        signal?.addEventListener('abort', abort, {once: true});
-        worker.onerror = event => finish(new Error(event.message || 'Compiler worker failed'));
-        worker.onmessage = ({data}) => onWorkerMessage(bridge, worker, finish, data);
-        if (signal?.aborted) abort();
-        else worker.postMessage(message);
-    });
-}
-
-async function answerRead(bridge, {id, path}) {
-    try { return {type: 'read-result', id, bytes: await readProject(bridge, path)}; }
-    catch (error) { return {type: 'read-result', id, error: error.message}; }
+    if (!compilers.has(bridge)) compilers.set(bridge, reusedCompiler(bridge));
+    return compilers.get(bridge)(message, signal);
 }
 
 const licenseFile = /(^|\/)(licen[cs]e|copying|notice)(\.|$)/i;
