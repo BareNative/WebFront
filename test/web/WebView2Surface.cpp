@@ -852,11 +852,21 @@ int displayTimes() {
     std::map<std::uint64_t, std::string>  unseenFor;  // what kept the marker of the frame from being seen while it was waited for
     std::map<std::uint64_t, unsigned>     restarts;   // of the capture, while the frame was waited for
     std::map<std::uint64_t, double>       gpu;
-    nativerender::VulkanEngine::Options   options;
+    std::map<std::uint64_t, double>       cpuAtSubmit, cpuAtEnd;  // seconds of processor of the whole process
+    std::map<std::uint64_t, std::int64_t> told;
+    const auto                            processor = [] {
+        FILETIME created{}, exited{}, kernel{}, user{};
+        GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user);
+        const auto ticks = [](const FILETIME& t) { return (static_cast<std::uint64_t>(t.dwHighDateTime) << 32U) | t.dwLowDateTime; };
+        return static_cast<double>(ticks(kernel) + ticks(user)) * 1e-7;
+    };
+    nativerender::VulkanEngine::Options options;
     options.marker = true;
     options.timed  = [&](std::uint64_t sequence, double seconds) {
         const std::scoped_lock lock{mutex};
-        gpu[sequence] = seconds;
+        gpu[sequence]      = seconds;
+        cpuAtEnd[sequence] = processor();
+        told[sequence]     = nativerender::winstage::steadyNanoseconds();
     };
     auto engine = std::make_unique<nativerender::VulkanEngine>(std::move(options));
     if (const auto why = engine->probe(); !why.empty())
@@ -886,7 +896,8 @@ int displayTimes() {
         require(lease.has_value(), "no borrow of a presentable surface");
         {
             const std::scoped_lock lock{mutex};
-            submitted[sequence] = nativerender::winstage::steadyNanoseconds();
+            submitted[sequence]   = nativerender::winstage::steadyNanoseconds();
+            cpuAtSubmit[sequence] = processor();
         }
         const auto movesBefore = capture.report().moves;
         submitLeased(*engine, *run.window, std::make_shared<gfx::Lease>(std::move(*lease)), sequence);
@@ -917,6 +928,10 @@ int displayTimes() {
     capture.stop();
     require(engine->failedFrames() == 0, "a frame failed: " + engine->lastFailure());
     const std::scoped_lock lock{mutex};
+    for (const auto& [sequence, seconds] : gpu)
+        std::cout << "FRAME " << sequence << " gpu_ms " << std::lround(seconds * 1000) << " processor_ms "
+                  << std::lround((cpuAtEnd[sequence] - cpuAtSubmit[sequence]) * 1000) << " wall_ms " << (told[sequence] - submitted[sequence]) / 1'000'000
+                  << " shown_ms " << (shown.contains(sequence) ? (shown[sequence] - submitted[sequence]) / 1'000'000 : -1) << '\n';
     require(gpu.size() == sent, "the GPU did not time every frame");
     for (const auto& [sequence, seconds] : gpu)
         require(seconds > 0 && seconds < 1, "the GPU time of frame " + std::to_string(sequence) + " is not one of a frame: " + std::to_string(seconds) + " s");

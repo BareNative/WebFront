@@ -1,0 +1,97 @@
+name: Windows probe
+on:
+  push:
+    branches: [1295-gpu-time-probe]
+permissions:
+  contents: read
+env:
+  CPM_SOURCE_CACHE: ${{ github.workspace }}/.cache/CPM
+  SCCACHE_GHA_ENABLED: 'true'
+  SCCACHE_GHA_RW_MODE: READ_ONLY
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/remove-node
+      - uses: ./.github/actions/setup-cmake
+        with:
+          version: '4.4.4'
+      - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+      - uses: actions/cache/restore@v4
+        with:
+          path: .cache/CPM
+          key: cpm-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake', 'test/unit/CMakeLists.txt') }}
+          restore-keys: cpm-${{ runner.os }}-
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      - name: Configure
+        shell: pwsh
+        run: >-
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DWEBFRONT_EMBED_CEF=OFF -DWEBFRONT_ENABLE_TESTING=ON
+          -DENABLE_CACHE=OFF -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DWEBFRONT_TEST_UNITY_BATCH=4
+          -DWEBFRONT_TEST_UNIT_SHARDS=4 -DWEBFRONT_TEST_REPRODUCIBILITY=false -DWEBFRONT_BUILD_EXAMPLES=OFF -DWEBFRONT_MSVC_ANALYZE=OFF
+          "-DCMAKE_CXX_FLAGS_RELEASE=/Od /Ob0 /DNDEBUG /wd4702" -DWEBFRONT_WEBTEST_OPTIMIZE=ON
+          -DWEBFRONT_EMBED_WEBVIEW2=ON -DWEBFRONT_ENABLE_NATIVE_RENDERING=ON -DWEBFRONT_WEBTEST_FRONTEND=WebView2 -DWEBFRONT_VIDEO_NVENC=ON
+      - name: Build
+        shell: bash
+        run: cmake --build build --parallel 4 --target webview2_surface && sccache --show-stats
+      - name: Ensure WebView2 Evergreen runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          function Get-WebView2Runtime {
+            $runtimeRoots = @("${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application", "$env:LOCALAPPDATA/Microsoft/EdgeWebView/Application")
+            $runtimeRoots | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Filter msedgewebview2.exe -Recurse }
+          }
+          $runtime = Get-WebView2Runtime
+          if (-not $runtime) {
+            $installer = Join-Path $env:RUNNER_TEMP 'WebView2EvergreenBootstrapper.exe'
+            # Evergreen intentionally follows Microsoft's mutable bootstrapper redirect.
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+            $signature = Get-AuthenticodeSignature -LiteralPath $installer
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)O=Microsoft Corporation(?:,|$)') {
+              throw 'WebView2 bootstrapper must have a valid Microsoft signature'
+            }
+            $install = Start-Process $installer -ArgumentList '/silent', '/install' -Wait -PassThru -WindowStyle Hidden
+            if ($install.ExitCode -ne 0) { throw "WebView2 runtime installation failed: $($install.ExitCode)" }
+            $runtime = Get-WebView2Runtime
+          }
+          if (-not $runtime) { throw 'WebView2 runtime executable not found after provisioning' }
+          foreach ($executable in $runtime) {
+            $version = $executable.VersionInfo.FileVersion
+            if (-not $version) { throw "WebView2 runtime version is missing: $($executable.FullName)" }
+            Write-Host "WebView2 runtime $version at $($executable.FullName)"
+          }
+      - name: Keep the network log of the browser suite
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build/diagnostics | Out-Null
+          $policy = 'HKLM:/SOFTWARE/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments'
+          New-Item -Force $policy | Out-Null
+          New-ItemProperty -Force $policy -Name 'webtest.exe' -PropertyType String `
+            -Value "--log-net-log=$((Resolve-Path build/diagnostics).Path)\webview2-net-log.json" | Out-Null
+          New-ItemProperty -Force $policy -Name 'socket_probe.exe' -PropertyType String `
+            -Value "--log-net-log=$((Resolve-Path build/diagnostics).Path)\socket-net-log.json" | Out-Null
+      - name: Give the Vulkan tests the software device of WebView2
+        if: runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $folder = Get-ChildItem "${env:ProgramFiles(x86)}/Microsoft/EdgeWebView/Application" -Filter vk_swiftshader.dll -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { Test-Path (Join-Path $_.DirectoryName 'vulkan-1.dll') } | Select-Object -First 1
+          if (-not $folder) { Write-Host 'This runtime has no software device: the tests that present are skipped.'; exit 0 }
+          $target = Join-Path $env:RUNNER_TEMP 'vulkan'
+          New-Item -ItemType Directory -Force $target | Out-Null
+          'vk_swiftshader.dll', 'vk_swiftshader_icd.json', 'vulkan-1.dll' | ForEach-Object { Copy-Item (Join-Path $folder.DirectoryName $_) $target }
+          New-Item -Force 'HKLM:/SOFTWARE/Khronos/Vulkan/Drivers' | Out-Null
+          New-ItemProperty -Force 'HKLM:/SOFTWARE/Khronos/Vulkan/Drivers' -Name (Join-Path $target 'vk_swiftshader_icd.json') -PropertyType DWord -Value 0 | Out-Null
+          $target | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          Get-Content (Join-Path $target 'vk_swiftshader_icd.json')
+      - name: Probe
+        shell: pwsh
+        run: python diag/gpu_time.py
