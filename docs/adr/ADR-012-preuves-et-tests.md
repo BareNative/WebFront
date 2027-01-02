@@ -14,12 +14,14 @@
 | 1.7 | 2026-11-14 | Acceptée | Ambroise Leclerc | Catch2 remplacé par `test/unit/Bdd.hpp`, un cadre BDD en un seul en-tête. | [54c0d0f](https://github.com/ambroise-leclerc/WebFront/commit/54c0d0fd35a414e01e2cff0c27882695ca9a4e9d) |
 | 1.8 | 2026-11-23 | Acceptée | Ambroise Leclerc | Le cadre BDD devient une interface publique maintenue : `WebFront::Bdd`, `webfront_bdd_discover_tests` et `docs/BDD.md`. | [1386947](https://github.com/ambroise-leclerc/WebFront/commit/138694770e3849cd089f7a71120a332ed445f496) |
 | 1.9 | 2026-11-25 | Acceptée | Ambroise Leclerc | Le cadre BDD se découpe en un cœur léger et des parties optionnelles ; `checkEqual` rapporte ses opérandes, `approx` compare des flottants. | [4c7a768](https://github.com/ambroise-leclerc/WebFront/commit/4c7a7680feee55bdbd8f0cec54e76f1e6ed06b7f) |
+| 1.10 | 2027-01-02 | Proposée | Ambroise Leclerc | Traçabilité des exigences du profil médical (ADR-036, #1395) : un test qui en vérifie une porte son identifiant, et son résultat vient de la CI. Les autres tests ne changent pas. | Branche `1395-adr-medical` |
 
 ## État et chronologie
 
 **Acceptée.** Décision initiale : **2020-04-19** (version 1.0).
-Dernière révision : **2026-11-25** (version 1.9).
-Le présent texte expose la décision en vigueur ; le tableau retrace ses états antérieurs.
+Dernière révision acceptée : **2026-11-25** (version 1.9) ; la version 1.10 du **2027-01-02** est proposée, et ne porte que sur
+la section « Traçabilité du profil médical ».
+Le reste du texte expose la décision en vigueur ; le tableau retrace ses états antérieurs.
 
 ## Contexte
 
@@ -52,6 +54,17 @@ Les contrôles de fraîcheur protègent les ressources ; `NewcomerDocsMatchExamp
 parcours documenté et
 `AddSubdirectoryConsumer` l’intégration CMake. Les tests n’ont besoin ni d’un navigateur
 préexistant, ni d’une intervention humaine, ni du réseau public après configuration.
+
+### Traçabilité du profil médical (proposée, version 1.10)
+
+L'[ADR-036](ADR-036-usage-medical-prevu.md) propose un profil dont les exigences sont enregistrées. Pour ces éléments seuls :
+
+- un scénario C++ ou une spec Jasmine qui **vérifie** une exigence porte son identifiant, sous une forme que fixera la
+  story 6 de #1395 ;
+- la CI produit la matrice exigence, test, résultat depuis les rapports JUnit du commit ; rien n'y est écrit à la main ;
+- une exigence sans test, un identifiant inconnu et un test ignoré y apparaissent comme tels, jamais comme un succès.
+
+Un test sans identifiant reste un test ordinaire : rien n'est demandé hors du profil.
 
 ## Options écartées et motifs
 

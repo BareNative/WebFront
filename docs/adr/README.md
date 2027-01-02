@@ -1,10 +1,10 @@
 # WebFront architecture decision records
 
 This directory describes WebFront’s architectural choices and the constraints to preserve
-when making changes or generating code. It contains **35 ADRs**, with unique numbers.
+when making changes or generating code. It contains **36 ADRs**, with unique numbers.
 The accepted baseline corresponds to commit `b031ab5` dated **2026-10-19**;
 the developer environment proposals are dated **2026-10-20**, the direct frontend access proposal **2026-10-24**,
-the DOM access proposal **2026-10-26**, the developer automation proposal **2026-10-28**, accepted **2026-10-29**, the system services proposal **2026-10-31**, the developer environment publication proposal **2026-11-02**, and the native rendering surface proposal **2026-12-14**, the code execution proposal **2026-12-15**, accepted **2026-12-16**, the scene window proposal **2026-12-24**, and the network exposure proposal **2027-01-01**, accepted the same day. Each ADR is versioned
+the DOM access proposal **2026-10-26**, the developer automation proposal **2026-10-28**, accepted **2026-10-29**, the system services proposal **2026-10-31**, the developer environment publication proposal **2026-11-02**, and the native rendering surface proposal **2026-12-14**, the code execution proposal **2026-12-15**, accepted **2026-12-16**, the scene window proposal **2026-12-24**, the network exposure proposal **2027-01-01**, accepted the same day, and the intended medical use proposal **2027-01-02**. Each ADR is versioned
 according to the decision’s creation and its significant changes in the Git history.
 The ADRs themselves are written in French.
 
@@ -15,7 +15,8 @@ The compiler support policy was accepted on **2026-11-11** (ADR-022).
 The format draws on [MduX’s ADR register](https://github.com/ambroise-leclerc/MduX/tree/develop/docs/adr):
 context, decision, alternatives, positive and negative consequences, implementation rules
 and references. Its structure was consulted in the neighbouring checkout at `MduX/docs/adr`.
-MduX’s medical requirements and technology choices do not carry over to WebFront.
+MduX’s product requirements and technology choices do not carry over to WebFront. ADR-036 proposes an intended
+medical use of its own, limited to a closed profile, and takes from MduX the layout of the software development file.
 
 The version tables track architectural decisions: **version 1.0** is their initial creation,
 dated to the first corresponding commit; subsequent versions record significant changes,
@@ -36,7 +37,8 @@ not itself create a new decision version. The tables record architectural change
 Git retains the detailed history of fixes and integrations.
 
 WebFront remains experimental. These records do not establish production readiness,
-isolation of third-party code or regulatory compliance. Detailed limitations and platform
+isolation of third-party code or regulatory compliance. ADR-036 does not change this: it proposes what evidence
+the project would give a medical device manufacturer, who alone concludes. Detailed limitations and platform
 verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 
 ## Index
@@ -54,7 +56,7 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | [ADR-009](ADR-009-modules-et-assets-reproductibles.md) | Serving modules locally and regenerating assets reproducibly | Accepted | 2023-03-16 | 2.5 — 2026-10-25 |
 | [ADR-010](ADR-010-composants-et-outils-optionnels.md) | Extending WebFront through optional components and development tools | Accepted through 1.8; 1.9 and 1.10 proposed | 2026-10-14 | 1.10 — 2026-12-05 |
 | [ADR-011](ADR-011-diagnostics-optionnels.md) | Confining mddlog behind an optional diagnostics façade | Accepted | 2026-10-01 | 1.2 — 2026-10-02 |
-| [ADR-012](ADR-012-preuves-et-tests.md) | Demonstrating contracts through deterministic tests and browser integration | Accepted | 2020-04-19 | 1.9 — 2026-11-25 |
+| [ADR-012](ADR-012-preuves-et-tests.md) | Demonstrating contracts through deterministic tests and browser integration | Accepted through 1.9; 1.10 proposed | 2020-04-19 | 1.10 — 2027-01-02 |
 | [ADR-013](ADR-013-bootstrap-developpeur-a-la-demande.md) | Bootstrapping a downloaded developer environment | Accepted | 2026-10-20 | 1.0 — 2026-10-24 |
 | [ADR-014](ADR-014-construction-javascript-dans-le-browser.md) | Resolving npm dependencies and building inside the browser | Accepted through 1.0; 1.1 to 1.3 proposed | 2026-10-20 | 1.3 — 2026-12-06 |
 | [ADR-015](ADR-015-ressources-generees-par-application.md) | Generating application-owned embedded resources | Accepted | 2026-10-20 | 1.0 — 2026-10-24 |
@@ -78,6 +80,7 @@ verification evidence remain in [PROJECT_STATUS](../PROJECT_STATUS.md).
 | [ADR-033](ADR-033-distribution-par-plateforme.md) | Distributing WebFront per platform without making compiled code mandatory: the host code of a platform as its optional adapter, kept in this repository outside `include/`; an AAR for Android, a Swift Package for iOS, a Yocto layer and an ESP-IDF component, none of them a prebuilt native library | Proposed | 2026-12-18 | 1.4 — 2026-12-24 |
 | [ADR-034](ADR-034-facade-de-la-fenetre-de-scene.md) | Opening the window of a native scene and presenting its final image with no code of the system: a façade over the desktop adapters of ADR-031 that opens, proves and attaches in one call with explicit fallbacks, and Vulkan and Metal presenters that borrow the engine's own device | Proposed | 2026-12-24 | 1.0 — 2026-12-24 |
 | [ADR-035](ADR-035-exposition-au-reseau.md) | Reaching an application from another machine by an explicit declaration: public origins, how clients are admitted (pairing, deployment or anyone) and how the transport is protected; a listener beyond the loopback refused without it, `Host` checked, the announced address declared and never guessed. Pairing is an optional component; the qualification from another machine remains to be done | Accepted | 2027-01-01 | 1.2 — 2027-01-01 |
+| [ADR-036](ADR-036-usage-medical-prevu.md) | An intended use in medical device software, limited to a closed profile (first Linux with WebKitGTK and no listening port), and the software development file that gives a manufacturer its evidence, at the depth of class B with a register ready for class C; no claim of compliance, and the web engine stays SOUP | Proposed | 2027-01-02 | 1.0 — 2027-01-02 |
 
 Numbering follows the reading topics; milestones and individual file histories provide
 the chronology, which does not follow the numerical order.
@@ -113,6 +116,7 @@ the chronology, which does not follow the numerical order.
 | Native rendering surfaces, attachment to a host's loop and view identity | 006, 007, 008, 017, 020, 031 |
 | The common scene window, its opening sequence and the presenters | 007, 010, 031, 034 |
 | Code execution by an agent in the application MCP: the sandboxed Worker, the choice of the view, the `code_read` and `code_run` tools | 003, 006, 008, 010, 016, 030, 031, 032 |
+| The medical profile, its requirements, hazards and verification records, or any public text about medical use | 008, 012, 016, 017, 022, 036 |
 
 ADRs explain decisions; [AGENTS.md](../../AGENTS.md) sets out working instructions,
 the [README](../../README.md) provides the user journey, and specialist documents define
@@ -130,7 +134,7 @@ Do not replace historical dates with the date of an editorial change to the docu
 Keep previous rows and update the current version in the index.
 
 - Use one `ADR-NNN-description.md` file per decision and one row in this index. The next number
-  is **ADR-036**. Retain historical numbers and files.
+  is **ADR-037**. Retain historical numbers and files.
 - For a new decision that has not been integrated, use **Proposée** (Proposed), its actual
   proposal date and validation criteria; do not assign an artificial historical commit date.
 - After integration, record the date and supporting commits, the accepted negative
