@@ -70,7 +70,7 @@ bool pumpUntil(win32::Window& window, Done&& done, std::chrono::milliseconds wit
     return true;
 }
 
-/// Suspends or resumes every thread of `process`, with a function of ntdll that Windows has no public name for.
+/// Suspends or resumes every thread of `process`, with a function of ntdll that no header of Windows declares.
 bool changeProcess(const char* function, HANDLE process) {
     using Function     = LONG(NTAPI*)(HANDLE);
     const auto library = GetModuleHandleW(L"ntdll.dll");
