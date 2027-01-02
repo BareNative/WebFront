@@ -38,6 +38,8 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -68,6 +70,77 @@ bool pumpUntil(win32::Window& window, Done&& done, std::chrono::milliseconds wit
     }
     return true;
 }
+
+/// Suspends or resumes every thread of `process`, with a function of ntdll that no header of Windows declares.
+bool changeProcess(const char* function, HANDLE process) {
+    using Function     = LONG(NTAPI*)(HANDLE);
+    const auto library = GetModuleHandleW(L"ntdll.dll");
+    const auto address = library ? GetProcAddress(library, function) : nullptr;
+    return process && address && reinterpret_cast<Function>(reinterpret_cast<void*>(address))(process) >= 0;
+}
+
+/// Holds the processes that the browser of this test started, the one of the page among them, until `resume()`: what a busy machine does to them.
+class HeldPage {
+    std::vector<HANDLE>     held;
+    bool                    refused{false};    ///< One that still ran could not be held; one that ended since it was listed does not count.
+    UINT_PTR                timer{0};
+    static inline HeldPage* waiting{nullptr};  ///< The timer of a thread carries no pointer.
+
+public:
+    HeldPage() {
+        DWORD browser = 0;
+        for (const auto& one : webfront::testdriver::browserProcesses())
+            if (one.parent == GetCurrentProcessId())
+                browser = one.id;
+        const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snapshot == INVALID_HANDLE_VALUE)
+            return;
+        PROCESSENTRY32W entry{};
+        entry.dwSize = sizeof(entry);
+        for (BOOL more = browser ? Process32FirstW(snapshot, &entry) : FALSE; more; more = Process32NextW(snapshot, &entry))
+            if (entry.th32ParentProcessID == browser)
+                if (const HANDLE process = OpenProcess(PROCESS_SUSPEND_RESUME | SYNCHRONIZE, FALSE, entry.th32ProcessID)) {
+                    if (changeProcess("NtSuspendProcess", process))
+                        held.push_back(process);
+                    else {
+                        refused = refused || WaitForSingleObject(process, 0) != WAIT_OBJECT_0;
+                        CloseHandle(process);
+                    }
+                } else
+                    refused = refused || GetLastError() != ERROR_INVALID_PARAMETER;
+        CloseHandle(snapshot);
+    }
+    ~HeldPage() {
+        resume();
+    }
+    HeldPage(const HeldPage&)            = delete;
+    HeldPage& operator=(const HeldPage&) = delete;
+    void      resume() {
+        for (const HANDLE process : held) {
+            changeProcess("NtResumeProcess", process);
+            CloseHandle(process);
+        }
+        held.clear();
+        if (timer)
+            KillTimer(nullptr, std::exchange(timer, 0));
+        waiting = nullptr;
+    }
+    [[nodiscard]] bool complete() const noexcept {
+        return !held.empty() && !refused;
+    }
+    [[nodiscard]] bool resumed() const noexcept {
+        return held.empty() && !timer;
+    }
+    /// By a message of this thread, so not before its loop turns: a script that is sent before it waits for the answer is sent to a held page.
+    void resumeAfter(std::chrono::milliseconds time) {
+        waiting = this;
+        timer   = SetTimer(nullptr, 0, static_cast<UINT>(time.count()), [](HWND, UINT, UINT_PTR, DWORD) {
+            if (waiting)
+                waiting->resume();
+        });
+        require(timer != 0, "the page could not be resumed by a timer");
+    }
+};
 
 /// Waits for the page of `view`, longer than the view gives the runtime to make its controller: on a machine that has not started WebView2
 /// yet, its processes alone take up to eight seconds, and the view says itself when they never come (#1115).
@@ -265,10 +338,7 @@ int frozenBrowser() {
         Frozen(const Frozen&)            = delete;
         Frozen& operator=(const Frozen&) = delete;
         bool    suspend() const {
-            using Function     = LONG(NTAPI*)(HANDLE);
-            const auto library = GetModuleHandleW(L"ntdll.dll");
-            const auto address = library ? GetProcAddress(library, "NtSuspendProcess") : nullptr;
-            return process && address && reinterpret_cast<Function>(reinterpret_cast<void*>(address))(process) >= 0;
+            return changeProcess("NtSuspendProcess", process);
         }
     };
     const auto directory = std::filesystem::temp_directory_path() / (L"webfront-stall-\u65e5-" + std::to_wstring(GetCurrentProcessId()));
@@ -605,7 +675,17 @@ void click(win32::Window& window, int x, int y) {
     PostMessageW(target, WM_MOUSEMOVE, 0, at);
     PostMessageW(target, WM_LBUTTONDOWN, MK_LBUTTON, at);
     PostMessageW(target, WM_LBUTTONUP, 0, at);
-    window.pumpFor(300ms);
+}
+
+/// What the page has in `window.<counter>` once it counted an input, or after 10 s. An input and a script take different ways to the page: when
+/// its process gets no processor time, a script sent after the input is answered before it, whatever time went by in between (#1295).
+std::string counted(win32::Window& window, win32::detail::View& view, const std::string& counter) {
+    std::string value;
+    static_cast<void>(pumpUntil(window, [&] {
+        value = view.evaluate("String(window." + counter + ")", 5s).value_or("no answer");
+        return value != "0" && value != "no answer";
+    }));
+    return value;
 }
 
 #if defined(WEBFRONT_VULKAN_ENGINE)
@@ -667,8 +747,8 @@ int page() {
     const auto scale = run.session.surface().snapshot().geometry->scale;
     // A click on the button, as the window of the web view receives it: the page counts it.
     click(*run.window, static_cast<int>(50 * scale), static_cast<int>(30 * scale));
-    const auto clicks = view.evaluate("String(window.clicks)", 5s);
-    require(clicks && *clicks == "1", "the click did not reach the page: " + clicks.value_or("no answer"));
+    const auto clicks = counted(*run.window, view, "clicks");
+    require(clicks == "1", "the click did not reach the page: " + clicks);
     // A view whose URL the policy refuses is not mounted and leaves nothing behind.
     {
         const auto       viewsBefore = run.window->counters()->views.load();
@@ -1455,22 +1535,34 @@ int overlayInput() {
     };
     // Over a transparent area first: the page sees the pointer, not the scene.
     post(WM_MOUSEMOVE, 0, static_cast<int>(400 * scale), static_cast<int>(300 * scale));
-    const auto moves = view.evaluate("String(window.moves)", 5s);
-    require(moves && std::stol(*moves) > 0, "the page did not see the pointer over a transparent area: " + moves.value_or("no answer"));
+    const auto moves = counted(*window, view, "moves");
+    require(moves != "0" && moves != "no answer", "the page did not see the pointer over a transparent area: " + moves);
     // A click on the control.
     const auto x = static_cast<int>(50 * scale), y = static_cast<int>(30 * scale);
     post(WM_MOUSEMOVE, 0, x, y);
     post(WM_LBUTTONDOWN, MK_LBUTTON, x, y);
     post(WM_LBUTTONUP, 0, x, y);
-    const auto clicks = view.evaluate("String(window.clicks)", 5s);
-    require(clicks && *clicks == "1", "the click did not reach the control: " + clicks.value_or("no answer"));
+    const auto clicks = counted(*window, view, "clicks");
+    require(clicks == "1", "the click did not reach the control: " + clicks);
+    // Another one while the processes of the page get no processor time: it comes late, after the scripts sent behind it (#1295).
+    static_cast<void>(view.evaluate("window.clicks=0", 5s));
+    {
+        HeldPage held;
+        require(held.complete(), "the processes of the page could not be held");
+        post(WM_LBUTTONDOWN, MK_LBUTTON, x, y);
+        post(WM_LBUTTONUP, 0, x, y);
+        held.resumeAfter(400ms);
+        const auto late = counted(*window, view, "clicks");
+        // Asked afterwards: a script sent to check it before the reading would take the place of the reading in front of the click.
+        require(held.resumed(), "the page answered while its processes were to be held");
+        require(late == "1", "the click sent to a held page did not reach the control: " + late);
+    }
     // A wheel turn over the page.
     POINT screen{static_cast<int>(400 * scale), static_cast<int>(300 * scale)};
     ClientToScreen(top, &screen);
     PostMessageW(top, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), MAKELPARAM(screen.x, screen.y));
-    window->pumpFor(200ms);
-    const auto wheels = view.evaluate("String(window.wheels)", 5s);
-    require(wheels && std::stol(*wheels) > 0, "the wheel did not reach the page: " + wheels.value_or("no answer"));
+    const auto wheels = counted(*window, view, "wheels");
+    require(wheels != "0" && wheels != "no answer", "the wheel did not reach the page: " + wheels);
     // A key typed in the field once it has the focus.
     post(WM_LBUTTONDOWN, MK_LBUTTON, static_cast<int>(50 * scale), static_cast<int>(80 * scale));
     post(WM_LBUTTONUP, 0, static_cast<int>(50 * scale), static_cast<int>(80 * scale));
@@ -1496,15 +1588,16 @@ int overlayInput() {
 /// A real Vulkan engine under a transparent HUD: the scene is on the screen behind the page, a control of the page is usable, frames keep
 /// completing while the page's script blocks, and the same engine in the panel layout is the reference.
 struct HudRun {
-    double                    rate{0};      ///< Images finished per second, over the four or more that the run waits for.
-    std::chrono::milliseconds longest{0};   ///< The longest wait for one of them.
+    double                    rate{0};       ///< Images finished per second, over the four or more that the run waits for.
+    std::chrono::milliseconds longest{0};    ///< The longest wait for one of them.
     std::uint32_t             duringBlock{0};
-    std::string               stopped;      ///< When no image was finished during the block: how long it was, and when the next one came.
+    std::string               stopped;       ///< When no image was finished during the block: how long it was, and when the next one came.
     std::string               clicks;
-    std::string               clickFate;    ///< When the click was not counted in time: whether it came later, and what the page received.
-    std::uint32_t             scene{0};     ///< What the desktop shows at a point of the sky of the scene, whose colour never changes.
-    std::uint32_t             expected{0};  ///< What the scene has there.
-    std::string               coveredBy;    ///< Whose pixel `scene` is when it is not of this window.
+    std::chrono::milliseconds clickTime{0};  ///< Until the page counted the click.
+    std::string               clickFate;     ///< When the click was not counted: what the page received.
+    std::uint32_t             scene{0};      ///< What the desktop shows at a point of the sky of the scene, whose colour never changes.
+    std::uint32_t             expected{0};   ///< What the scene has there.
+    std::string               coveredBy;     ///< Whose pixel `scene` is when it is not of this window.
 };
 
 /// What the desktop shows at a point of the client area is `top` when this is empty, else the class and title of the window over it.
@@ -1574,21 +1667,16 @@ HudRun hudRun(bool overlay, bool animated) {
         PostMessageW(top, WM_MOUSEMOVE, 0, MAKELPARAM(bx, by));
         PostMessageW(top, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(bx, by));
         PostMessageW(top, WM_LBUTTONUP, 0, MAKELPARAM(bx, by));
-        window->pumpFor(300ms);
     } else {
         click(*window, bx - window->panelRect().left, by);
     }
-    result.clicks = view.evaluate("String(window.clicks)", 5s).value_or("none");
+    const auto asked = std::chrono::steady_clock::now();
+    result.clicks    = counted(*window, view, "clicks");
+    result.clickTime = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - asked);
     if (overlay && result.clicks != "1") {
-        // The run fails already. A click that is counted now was late; one that never is was lost on its way, or went elsewhere (#1295).
-        const auto  asked = std::chrono::steady_clock::now();
-        std::string later;
-        const bool  came   = pumpUntil(*window, [&] { return (later = view.evaluate("String(window.clicks)", 5s).value_or("none")) == "1"; }, 10s);
-        const auto  waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - asked);
-        const auto  above  = coveredBy(top, bx, by);
-        result.clickFate   = (came ? "; it was counted " : "; still " + later + " ") + std::to_string(waited.count()) + " ms later, the page received ["
-                             + view.evaluate("window.received.join('; ')", 5s).value_or("no answer") + "]"
-                             + (above.empty() ? "" : ", the desktop shows over the control " + above);
+        const auto above = coveredBy(top, bx, by);
+        result.clickFate = ", the page received [" + view.evaluate("window.received.join('; ')", 5s).value_or("no answer") + "]"
+                           + (above.empty() ? "" : ", the desktop shows over the control " + above);
     }
     // The engine presents with the page mounted: four images accepted by the swapchain from here on, and four finished. A CPU that draws the
     // scene in place of a GPU takes up to 4.2 s for one beside other tests (#1295), so their rate is told and not judged. It still presented two
@@ -1808,7 +1896,8 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
 int overlayHud(bool animated) {
     const auto over = hudRun(true, animated);
     std::cout << (animated ? "animated" : "static") << " HUD: overlay images/s " << over.rate << ", longest wait " << over.longest.count()
-              << " ms, during a blocked script " << over.duringBlock << ", clicks " << over.clicks << ", scene pixel " << std::hex << over.scene << std::dec;
+              << " ms, during a blocked script " << over.duringBlock << ", clicks " << over.clicks << " in " << over.clickTime.count() << " ms, scene pixel "
+              << std::hex << over.scene << std::dec;
     // The same engine beside the page: that it presents there depends on no animation of the page, so one of the two cases runs it (#966).
     if (!animated) {
         const auto side = hudRun(false, animated);
