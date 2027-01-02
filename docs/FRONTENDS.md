@@ -450,6 +450,7 @@ Registry order determines the initial cache default: the first enabled embedded 
 - `no-bridge`: close a page that never connects to the bridge and return from `show()`.
 - `early-close`: close immediately from the page's first script, before any bridge connection.
 - `rejected-ready`: reject `webFront.ready` using an unreachable WebSocket endpoint, handle the rejection and close.
+- `unconnected` (#1295): a page whose first connection fails tells its host with a request (`unconnected.js`), which ends its case at once with the reason.
 - `navigation-failure`: open an unreachable initial URL and require a navigation exception.
 - `path-encoding`: load `encoded path #.html` and verify that its query and fragment survived.
 - `content-policy`: block a popup and a foreign-origin top-level navigation while keeping the original page alive.

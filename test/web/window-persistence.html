@@ -2,6 +2,7 @@
 <meta charset="utf-8">
 <title>Window persistence</title>
 <script src="WebFront.js"></script>
+<script src="unconnected.js"></script>
 <script>
     // First run (?save): moves and resizes the window. Second run: reports where the window opened.
     const call = (name, ...values) => webFront.cppFunction("webfront.services.window." + name)(...values);

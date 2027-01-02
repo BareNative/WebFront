@@ -2,6 +2,7 @@
 <meta charset="utf-8">
 <title>Window services</title>
 <script src="WebFront.js"></script>
+<script src="unconnected.js"></script>
 <script>
     // Drives webfront.services.window.* from the embedded view (ADR-020); the host checks the report.
     const call = (name, ...values) => webFront.cppFunction("webfront.services.window." + name)(...values);
