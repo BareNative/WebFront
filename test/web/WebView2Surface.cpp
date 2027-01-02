@@ -605,7 +605,17 @@ void click(win32::Window& window, int x, int y) {
     PostMessageW(target, WM_MOUSEMOVE, 0, at);
     PostMessageW(target, WM_LBUTTONDOWN, MK_LBUTTON, at);
     PostMessageW(target, WM_LBUTTONUP, 0, at);
-    window.pumpFor(300ms);
+}
+
+/// What the page has in `window.<counter>` once it counted an input, or after 10 s. An input and a script take different ways to the page: when
+/// its process gets no processor time, a script sent after the input is answered before it, whatever time went by in between (#1295).
+std::string counted(win32::Window& window, win32::detail::View& view, const std::string& counter) {
+    std::string value;
+    static_cast<void>(pumpUntil(window, [&] {
+        value = view.evaluate("String(window." + counter + ")", 5s).value_or("no answer");
+        return value != "0" && value != "no answer";
+    }));
+    return value;
 }
 
 #if defined(WEBFRONT_VULKAN_ENGINE)
@@ -667,8 +677,8 @@ int page() {
     const auto scale = run.session.surface().snapshot().geometry->scale;
     // A click on the button, as the window of the web view receives it: the page counts it.
     click(*run.window, static_cast<int>(50 * scale), static_cast<int>(30 * scale));
-    const auto clicks = view.evaluate("String(window.clicks)", 5s);
-    require(clicks && *clicks == "1", "the click did not reach the page: " + clicks.value_or("no answer"));
+    const auto clicks = counted(*run.window, view, "clicks");
+    require(clicks == "1", "the click did not reach the page: " + clicks);
     // A view whose URL the policy refuses is not mounted and leaves nothing behind.
     {
         const auto       viewsBefore = run.window->counters()->views.load();
@@ -1455,22 +1465,21 @@ int overlayInput() {
     };
     // Over a transparent area first: the page sees the pointer, not the scene.
     post(WM_MOUSEMOVE, 0, static_cast<int>(400 * scale), static_cast<int>(300 * scale));
-    const auto moves = view.evaluate("String(window.moves)", 5s);
-    require(moves && std::stol(*moves) > 0, "the page did not see the pointer over a transparent area: " + moves.value_or("no answer"));
+    const auto moves = counted(*window, view, "moves");
+    require(moves != "0" && moves != "no answer", "the page did not see the pointer over a transparent area: " + moves);
     // A click on the control.
     const auto x = static_cast<int>(50 * scale), y = static_cast<int>(30 * scale);
     post(WM_MOUSEMOVE, 0, x, y);
     post(WM_LBUTTONDOWN, MK_LBUTTON, x, y);
     post(WM_LBUTTONUP, 0, x, y);
-    const auto clicks = view.evaluate("String(window.clicks)", 5s);
-    require(clicks && *clicks == "1", "the click did not reach the control: " + clicks.value_or("no answer"));
+    const auto clicks = counted(*window, view, "clicks");
+    require(clicks == "1", "the click did not reach the control: " + clicks);
     // A wheel turn over the page.
     POINT screen{static_cast<int>(400 * scale), static_cast<int>(300 * scale)};
     ClientToScreen(top, &screen);
     PostMessageW(top, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA), MAKELPARAM(screen.x, screen.y));
-    window->pumpFor(200ms);
-    const auto wheels = view.evaluate("String(window.wheels)", 5s);
-    require(wheels && std::stol(*wheels) > 0, "the wheel did not reach the page: " + wheels.value_or("no answer"));
+    const auto wheels = counted(*window, view, "wheels");
+    require(wheels != "0" && wheels != "no answer", "the wheel did not reach the page: " + wheels);
     // A key typed in the field once it has the focus.
     post(WM_LBUTTONDOWN, MK_LBUTTON, static_cast<int>(50 * scale), static_cast<int>(80 * scale));
     post(WM_LBUTTONUP, 0, static_cast<int>(50 * scale), static_cast<int>(80 * scale));
@@ -1496,15 +1505,16 @@ int overlayInput() {
 /// A real Vulkan engine under a transparent HUD: the scene is on the screen behind the page, a control of the page is usable, frames keep
 /// completing while the page's script blocks, and the same engine in the panel layout is the reference.
 struct HudRun {
-    double                    rate{0};      ///< Images finished per second, over the four or more that the run waits for.
-    std::chrono::milliseconds longest{0};   ///< The longest wait for one of them.
+    double                    rate{0};       ///< Images finished per second, over the four or more that the run waits for.
+    std::chrono::milliseconds longest{0};    ///< The longest wait for one of them.
     std::uint32_t             duringBlock{0};
-    std::string               stopped;      ///< When no image was finished during the block: how long it was, and when the next one came.
+    std::string               stopped;       ///< When no image was finished during the block: how long it was, and when the next one came.
     std::string               clicks;
-    std::string               clickFate;    ///< When the click was not counted in time: whether it came later, and what the page received.
-    std::uint32_t             scene{0};     ///< What the desktop shows at a point of the sky of the scene, whose colour never changes.
-    std::uint32_t             expected{0};  ///< What the scene has there.
-    std::string               coveredBy;    ///< Whose pixel `scene` is when it is not of this window.
+    std::chrono::milliseconds clickTime{0};  ///< Until the page counted the click.
+    std::string               clickFate;     ///< When the click was not counted: what the page received.
+    std::uint32_t             scene{0};      ///< What the desktop shows at a point of the sky of the scene, whose colour never changes.
+    std::uint32_t             expected{0};   ///< What the scene has there.
+    std::string               coveredBy;     ///< Whose pixel `scene` is when it is not of this window.
 };
 
 /// What the desktop shows at a point of the client area is `top` when this is empty, else the class and title of the window over it.
@@ -1574,21 +1584,16 @@ HudRun hudRun(bool overlay, bool animated) {
         PostMessageW(top, WM_MOUSEMOVE, 0, MAKELPARAM(bx, by));
         PostMessageW(top, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(bx, by));
         PostMessageW(top, WM_LBUTTONUP, 0, MAKELPARAM(bx, by));
-        window->pumpFor(300ms);
     } else {
         click(*window, bx - window->panelRect().left, by);
     }
-    result.clicks = view.evaluate("String(window.clicks)", 5s).value_or("none");
+    const auto asked = std::chrono::steady_clock::now();
+    result.clicks    = counted(*window, view, "clicks");
+    result.clickTime = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - asked);
     if (overlay && result.clicks != "1") {
-        // The run fails already. A click that is counted now was late; one that never is was lost on its way, or went elsewhere (#1295).
-        const auto  asked = std::chrono::steady_clock::now();
-        std::string later;
-        const bool  came   = pumpUntil(*window, [&] { return (later = view.evaluate("String(window.clicks)", 5s).value_or("none")) == "1"; }, 10s);
-        const auto  waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - asked);
-        const auto  above  = coveredBy(top, bx, by);
-        result.clickFate   = (came ? "; it was counted " : "; still " + later + " ") + std::to_string(waited.count()) + " ms later, the page received ["
-                             + view.evaluate("window.received.join('; ')", 5s).value_or("no answer") + "]"
-                             + (above.empty() ? "" : ", the desktop shows over the control " + above);
+        const auto above = coveredBy(top, bx, by);
+        result.clickFate = ", the page received [" + view.evaluate("window.received.join('; ')", 5s).value_or("no answer") + "]"
+                           + (above.empty() ? "" : ", the desktop shows over the control " + above);
     }
     // The engine presents with the page mounted: four images accepted by the swapchain from here on, and four finished. A CPU that draws the
     // scene in place of a GPU takes up to 4.2 s for one beside other tests (#1295), so their rate is told and not judged. It still presented two
@@ -1808,7 +1813,8 @@ int inputRegression(bool over, bool regions = false, bool byHand = false) {
 int overlayHud(bool animated) {
     const auto over = hudRun(true, animated);
     std::cout << (animated ? "animated" : "static") << " HUD: overlay images/s " << over.rate << ", longest wait " << over.longest.count()
-              << " ms, during a blocked script " << over.duringBlock << ", clicks " << over.clicks << ", scene pixel " << std::hex << over.scene << std::dec;
+              << " ms, during a blocked script " << over.duringBlock << ", clicks " << over.clicks << " in " << over.clickTime.count() << " ms, scene pixel "
+              << std::hex << over.scene << std::dec;
     // The same engine beside the page: that it presents there depends on no animation of the page, so one of the two cases runs it (#966).
     if (!animated) {
         const auto side = hudRun(false, animated);
