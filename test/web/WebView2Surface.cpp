@@ -121,6 +121,9 @@ public:
             KillTimer(nullptr, std::exchange(timer, 0));
         waiting = nullptr;
     }
+    [[nodiscard]] bool resumed() const noexcept {
+        return held.empty() && !timer;
+    }
     /// By a message of this thread, so not before its loop turns: a script that is sent before it waits for the answer is sent to a held page.
     void resumeAfter(std::chrono::milliseconds time) {
         waiting = this;
@@ -1540,9 +1543,10 @@ int overlayInput() {
         HeldPage held;
         post(WM_LBUTTONDOWN, MK_LBUTTON, x, y);
         post(WM_LBUTTONUP, 0, x, y);
-        require(!view.evaluate("1", 200ms), "the page answers while its processes are held");
-        held.resumeAfter(100ms);
+        held.resumeAfter(400ms);
         const auto late = counted(*window, view, "clicks");
+        // Asked afterwards: a script sent to check it before the reading would take the place of the reading in front of the click.
+        require(held.resumed(), "the page answered while its processes were to be held");
         require(late == "1", "the click sent to a held page did not reach the control: " + late);
     }
     // A wheel turn over the page.
