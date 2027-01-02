@@ -38,6 +38,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -78,46 +79,56 @@ bool changeProcess(const char* function, HANDLE process) {
     return process && address && reinterpret_cast<Function>(reinterpret_cast<void*>(address))(process) >= 0;
 }
 
-/// Holds the processes that the browser of this test started, the one of the page among them, for `time`: what a busy machine does to them.
-class PausedPage {
-    std::vector<HANDLE> held;
-    std::jthread        waker;
+/// Holds the processes that the browser of this test started, the one of the page among them, until `resume()`: what a busy machine does to them.
+class HeldPage {
+    std::vector<HANDLE>     held;
+    UINT_PTR                timer{0};
+    static inline HeldPage* waiting{nullptr};  ///< The timer of a thread carries no pointer.
 
 public:
-    explicit PausedPage(std::chrono::milliseconds time) {
+    HeldPage() {
         DWORD browser = 0;
         for (const auto& one : webfront::testdriver::browserProcesses())
             if (one.parent == GetCurrentProcessId())
                 browser = one.id;
         const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if (snapshot != INVALID_HANDLE_VALUE) {
-            PROCESSENTRY32W entry{};
-            entry.dwSize = sizeof(entry);
-            for (BOOL more = browser ? Process32FirstW(snapshot, &entry) : FALSE; more; more = Process32NextW(snapshot, &entry))
-                if (entry.th32ParentProcessID == browser)
-                    if (const HANDLE process = OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, entry.th32ProcessID)) {
-                        if (changeProcess("NtSuspendProcess", process))
-                            held.push_back(process);
-                        else
-                            CloseHandle(process);
-                    }
-            CloseHandle(snapshot);
-        }
-        waker = std::jthread([this, time] {
-            std::this_thread::sleep_for(time);
-            for (const HANDLE process : held)
-                changeProcess("NtResumeProcess", process);
-        });
+        if (snapshot == INVALID_HANDLE_VALUE)
+            return;
+        PROCESSENTRY32W entry{};
+        entry.dwSize = sizeof(entry);
+        for (BOOL more = browser ? Process32FirstW(snapshot, &entry) : FALSE; more; more = Process32NextW(snapshot, &entry))
+            if (entry.th32ParentProcessID == browser)
+                if (const HANDLE process = OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, entry.th32ProcessID)) {
+                    if (changeProcess("NtSuspendProcess", process))
+                        held.push_back(process);
+                    else
+                        CloseHandle(process);
+                }
+        CloseHandle(snapshot);
     }
-    ~PausedPage() {
-        waker.join();
-        for (const HANDLE process : held)
+    ~HeldPage() {
+        resume();
+    }
+    HeldPage(const HeldPage&)            = delete;
+    HeldPage& operator=(const HeldPage&) = delete;
+    void      resume() {
+        for (const HANDLE process : held) {
+            changeProcess("NtResumeProcess", process);
             CloseHandle(process);
+        }
+        held.clear();
+        if (timer)
+            KillTimer(nullptr, std::exchange(timer, 0));
+        waiting = nullptr;
     }
-    PausedPage(const PausedPage&)                   = delete;
-    PausedPage&        operator=(const PausedPage&) = delete;
-    [[nodiscard]] bool any() const noexcept {
-        return !held.empty();
+    /// By a message of this thread, so not before its loop turns: a script that is sent before it waits for the answer is sent to a held page.
+    void resumeAfter(std::chrono::milliseconds time) {
+        waiting = this;
+        timer   = SetTimer(nullptr, 0, static_cast<UINT>(time.count()), [](HWND, UINT, UINT_PTR, DWORD) {
+            if (waiting)
+                waiting->resume();
+        });
+        require(timer != 0, "the page could not be resumed by a timer");
     }
 };
 
@@ -1526,10 +1537,11 @@ int overlayInput() {
     // Another one while the processes of the page get no processor time: it comes late, after the scripts sent behind it (#1295).
     static_cast<void>(view.evaluate("window.clicks=0", 5s));
     {
-        const PausedPage paused{400ms};
-        require(paused.any(), "no process of the page could be held");
+        HeldPage held;
         post(WM_LBUTTONDOWN, MK_LBUTTON, x, y);
         post(WM_LBUTTONUP, 0, x, y);
+        require(!view.evaluate("1", 200ms), "the page answers while its processes are held");
+        held.resumeAfter(100ms);
         const auto late = counted(*window, view, "clicks");
         require(late == "1", "the click sent to a held page did not reach the control: " + late);
     }
