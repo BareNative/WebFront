@@ -82,6 +82,7 @@ bool changeProcess(const char* function, HANDLE process) {
 /// Holds the processes that the browser of this test started, the one of the page among them, until `resume()`: what a busy machine does to them.
 class HeldPage {
     std::vector<HANDLE>     held;
+    bool                    refused{false};    ///< One that still ran could not be held; one that ended since it was listed does not count.
     UINT_PTR                timer{0};
     static inline HeldPage* waiting{nullptr};  ///< The timer of a thread carries no pointer.
 
@@ -98,12 +99,15 @@ public:
         entry.dwSize = sizeof(entry);
         for (BOOL more = browser ? Process32FirstW(snapshot, &entry) : FALSE; more; more = Process32NextW(snapshot, &entry))
             if (entry.th32ParentProcessID == browser)
-                if (const HANDLE process = OpenProcess(PROCESS_SUSPEND_RESUME, FALSE, entry.th32ProcessID)) {
+                if (const HANDLE process = OpenProcess(PROCESS_SUSPEND_RESUME | SYNCHRONIZE, FALSE, entry.th32ProcessID)) {
                     if (changeProcess("NtSuspendProcess", process))
                         held.push_back(process);
-                    else
+                    else {
+                        refused = refused || WaitForSingleObject(process, 0) != WAIT_OBJECT_0;
                         CloseHandle(process);
-                }
+                    }
+                } else
+                    refused = refused || GetLastError() != ERROR_INVALID_PARAMETER;
         CloseHandle(snapshot);
     }
     ~HeldPage() {
@@ -120,6 +124,9 @@ public:
         if (timer)
             KillTimer(nullptr, std::exchange(timer, 0));
         waiting = nullptr;
+    }
+    [[nodiscard]] bool complete() const noexcept {
+        return !held.empty() && !refused;
     }
     [[nodiscard]] bool resumed() const noexcept {
         return held.empty() && !timer;
@@ -1541,6 +1548,7 @@ int overlayInput() {
     static_cast<void>(view.evaluate("window.clicks=0", 5s));
     {
         HeldPage held;
+        require(held.complete(), "the processes of the page could not be held");
         post(WM_LBUTTONDOWN, MK_LBUTTON, x, y);
         post(WM_LBUTTONUP, 0, x, y);
         held.resumeAfter(400ms);
