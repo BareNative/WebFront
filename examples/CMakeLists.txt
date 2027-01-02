@@ -140,6 +140,11 @@ if(WEBFRONT_ENABLE_NATIVE_RENDERING)
             if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 add_test(NAME NativeRenderingWindow COMMAND WebFrontNativeRendering --window --seconds 3)
                 set_tests_properties(NativeRenderingWindow PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
+                if(WIN32)
+                    # The lock of the tests that open a window: without a GPU the processors draw this scene, and the HUD tests, which count
+                    # the images of theirs, get about three times fewer of them beside it (#1295).
+                    set_tests_properties(NativeRenderingWindow PROPERTIES RESOURCE_LOCK webfront_port_9002)
+                endif()
             elseif(native_display_runner)
                 add_test(NAME NativeRenderingWindow COMMAND "${native_display_runner}" -a $<TARGET_FILE:WebFrontNativeRendering> --window --seconds 3)
                 set_tests_properties(NativeRenderingWindow PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77
